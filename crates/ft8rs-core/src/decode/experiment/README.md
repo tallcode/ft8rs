@@ -24,10 +24,11 @@ confirmations.
 
 ## Receive flow
 
-Hybrid starts the v9 worker alongside the three baseline workers. The original
-experimental receiver waits for a snapshot of baseline observations so it can
-fit nearby signals. Both receivers use private audio. Arrows show inputs and outputs.
-Dotted arrows indicate optional data or retry candidates.
+Hybrid starts the v9 worker alongside the three baseline workers. The earlier
+experimental receiver can start cleaning private audio and fitting signals
+while the baseline workers finish. Hybrid checks the model inputs against
+the final baseline before admitting any result. Dotted arrows indicate
+optional data or retry candidates.
 
 ```mermaid
 flowchart TB
@@ -36,7 +37,7 @@ flowchart TB
     input --> original["Original exp<br/>Private audio copy"]
     input --> field["v9 · Private audio copy<br/>Spectrum and candidates"]
     native --> sic["Native output and<br/>Hybrid recovery"]
-    native -->|Snapshot| fit
+    native -->|Verify model inputs| fit
     original --> fit["Weak-signal search<br/>Line cleanup and waveform fits"]
     fit --> drift["Residual search<br/>Pulse and drift recovery"]
     drift --> polar["Gaussian-channel decoding<br/>and limited explicit AP"]
@@ -137,13 +138,31 @@ searches.
 ## Scheduling and output
 
 [Hybrid](../hybrid/mod.rs) controls admission to the shared output ledger.
-In file mode it publishes existing results in their established order before
-adding field results. During live reception, the original experimental worker
-can publish while cooperative recovery continues. Field rows wait for the
-original line-removal and waveform-fit search to finish so a more precise
-existing fit keeps its representative. Hybrid then forwards ready rows and
-drains the remaining field results after the earlier terminal passes. Existing
-callbacks do not wait for the field worker to finish.
+File decoding preserves its established publication order. Live reception
+can overlap three parts of the work on hosts reporting at least six
+available logical processors.
+
+1. When WSJT-X+ has finished and either JTDX worker is still running,
+   two workers can start the initial candidate search on private audio.
+   The receiver also tries a waveform fit with the available baseline.
+   It reuses that fit only if the final ranked set of up to eight seeds
+   matches in order, message, tones, frequency, time offset and SNR.
+   Otherwise it repeats the fits using the final baseline and keeps the
+   audio-only search. No provisional row goes to the display or UDP.
+2. Once the baseline and cooperative searches have finished, a v9 result
+   can pass the ledger while the original exp residual search runs if
+   it lies outside every possible residual fit. A 10 Hz and 450 ms window
+   around each coarse candidate covers refinement, both waveform fits
+   and the duplicate tolerance. Overlapping results wait for the more
+   precise fit. As before, when the original exp search completes,
+   Hybrid forwards ready v9 rows even if cooperative recovery continues.
+3. [Pulse, drift and Gaussian-channel searches](../hybrid/tail.rs) can run
+   while outstanding recovery tasks finish. They use the final baseline
+   and share the remaining FEC budget in the same sequence. Hybrid drains
+   their queue in order after earlier passes have claimed their results.
+
+The other schedules retain the original handoff after the baseline. The
+baseline callbacks never wait for the v9 worker to finish.
 
 | Search | FEC call ceiling per slot |
 | --- | ---: |

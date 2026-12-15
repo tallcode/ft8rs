@@ -143,25 +143,33 @@ impl Worker<'_> {
     }
 }
 
+pub(super) fn duplicate(old: &StreamDecodedMessage, row: &StreamDecodedMessage) -> bool {
+    same_signal(old, row)
+        || (old.itone == row.itone
+            && (old.dt - row.dt).abs() < 0.3
+            && (old.freq - row.freq).abs() < 5.)
+}
+
 pub(super) fn publish_row<F>(
     ledger: &mut OutputLedger,
     rows: &mut Vec<StreamDecodedMessage>,
     row: StreamDecodedMessage,
+    clock: Instant,
+    first: &mut Option<Duration>,
     error: &mut Option<String>,
     emit: &mut F,
 ) where
     F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
 {
     if error.is_some()
-        || ledger.tagged().iter().any(|old| {
-            same_signal(&old.decode, &row)
-                || (old.decode.itone == row.itone
-                    && (old.decode.dt - row.dt).abs() < 0.3
-                    && (old.decode.freq - row.freq).abs() < 5.)
-        })
+        || ledger
+            .tagged()
+            .iter()
+            .any(|old| duplicate(&old.decode, &row))
     {
         return;
     }
+    first.get_or_insert(clock.elapsed());
     publish(
         ledger,
         SignalSource::Recovery,

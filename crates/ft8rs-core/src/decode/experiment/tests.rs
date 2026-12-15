@@ -529,3 +529,92 @@ fn native_models_use_original_tones_and_keep_private_audio() {
     invalid.itone = [0; 79];
     assert!(native_models(&audio, &[invalid], &mut budget).is_empty());
 }
+
+fn preparation_seed() -> StreamDecodedMessage {
+    let (row, _) = waveform_row("CQ K1ABC FN42", 1000.37, 0.143);
+    StreamDecodedMessage {
+        msg: row.msg,
+        freq: row.f,
+        dt: row.dt,
+        snr: -5.,
+        sync: 2.,
+        itone: row.tones.unwrap(),
+    }
+}
+
+#[test]
+fn model_snapshot_requires_exact_ranked_inputs() {
+    let seed = preparation_seed();
+    let before = std::slice::from_ref(&seed);
+    let equivalent = |after: &[StreamDecodedMessage]| same_seeds(before, after, 200., 3000.);
+    assert!(equivalent(before));
+    assert!(!equivalent(&[]));
+    let mut changed = seed.clone();
+    changed.dt = f64::from_bits(changed.dt.to_bits() + 1);
+    assert!(!equivalent(&[changed]));
+    let mut changed = seed.clone();
+    changed.itone[10] ^= 1;
+    assert!(!equivalent(&[changed]));
+    let mut changed = seed.clone();
+    changed.msg.push(' ');
+    assert!(!equivalent(&[changed]));
+    let mut sorted: Vec<_> = (0..9)
+        .map(|i| StreamDecodedMessage {
+            freq: 500. + i as f64 * 20.,
+            snr: 10. - i as f64,
+            ..seed.clone()
+        })
+        .collect();
+    let selected = sorted[..8].to_vec();
+    sorted.reverse();
+    assert!(same_seeds(&selected, &sorted, 200., 3000.));
+    sorted[0].snr = 15.;
+    assert!(!same_seeds(&selected, &sorted, 200., 3000.));
+}
+
+#[test]
+fn residual_guard_includes_fit_and_duplicate_tolerances() {
+    let row = preparation_seed();
+    for sign in [-1., 1.] {
+        let bounds = ResidualWindows(vec![(row.freq + sign * 9.661, row.dt - sign * 0.431)]);
+        assert!(bounds.overlaps(&row));
+        assert!(!ResidualWindows(vec![(row.freq + sign * 10.01, row.dt)]).overlaps(&row));
+        assert!(!ResidualWindows(vec![(row.freq, row.dt + sign * 0.451)]).overlaps(&row));
+    }
+}
+
+#[test]
+fn preparation_rechecks_late_seeds_without_repeating_fec() {
+    let seed = preparation_seed();
+    let (_, wave) = waveform_row(&seed.msg, seed.freq, seed.dt);
+    let samples: Vec<_> = wave.into_iter().map(|y| y as f32).collect();
+    let baseline = std::slice::from_ref(&seed);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let input = ExperimentInput {
+        samples: &samples,
+        baseline,
+        low: 900.,
+        high: 1100.,
+        deadline,
+    };
+    let mut expected = vec![];
+    let oracle = run(input, &mut |row| expected.push(format!("{row:?}")));
+    assert!(oracle.fec_calls > 0);
+    for ready in [true, false] {
+        let snapshot = if ready { baseline.to_vec() } else { Vec::new() };
+        let prepared = prepare(&samples, snapshot, 900., 1100., deadline).unwrap();
+        let mut actual = vec![];
+        let mut exposed = false;
+        let d = prepared.finish(baseline, |_| exposed = true, &mut |row| {
+            actual.push(format!("{row:?}"))
+        });
+        assert_eq!(actual, expected);
+        assert_eq!(exposed, ready && oracle.residual_searches == 1);
+        assert_eq!(d.fec_calls, oracle.fec_calls);
+        assert_eq!(d.native_seed_models, oracle.native_seed_models);
+        assert_eq!(d.rejected_rows, oracle.rejected_rows);
+        assert_eq!(d.accepted_scores, oracle.accepted_scores);
+        assert_eq!(d.accepted_data_scores, oracle.accepted_data_scores);
+        assert_eq!(d.accepted_methods, oracle.accepted_methods);
+    }
+}

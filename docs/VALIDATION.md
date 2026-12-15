@@ -75,8 +75,8 @@ profile markers.
 
 The 2026-12-15 replay retained all 486 required `Hecr` rows and matched three
 more rows already in the CSV. The [review supplement](../crates/ft8rs-core/src/decode/experiment/INTEGRATION.md#recording-review-supplement)
-adds ten manually accepted messages for 499 matches. The chart reports 501
-reviewed rows including two known errors. Three pending rows from the 504
+adds 11 manually accepted messages for 500 matches. The chart reports 502
+reviewed rows including two known errors. Two pending rows from the 504
 raw Hybrid + exp callbacks are excluded. The fixed CSV and regression
 requirements remain unchanged.
 

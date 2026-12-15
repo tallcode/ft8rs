@@ -21,6 +21,7 @@ use crate::stream::time::SlotTimestamp;
 mod context;
 mod evidence;
 mod field;
+mod tail;
 use crate::decode::experiment::field::{Cache, Stage};
 mod report;
 mod shared;
@@ -75,6 +76,7 @@ enum WorkerEvent {
     RetryDone(Result<(), String>),
     Experiment(ExperimentEvent),
     FieldReady,
+    Residual(crate::decode::experiment::ResidualWindows),
     Done(
         SignalSource,
         Result<Vec<StreamDecodedWithProvenance>, String>,
@@ -98,7 +100,7 @@ fn record_experiment(
     start: Duration,
     finish: Duration,
 ) {
-    diagnostics.experiment_start = Some(start);
+    diagnostics.experiment_start.get_or_insert(start);
     diagnostics.experiment_finish = Some(finish);
     match result {
         Ok(report) => diagnostics.experiment = report,
@@ -414,7 +416,7 @@ impl HybridStreamDecodeSession {
         let wsjtx = &mut self.wsjtx;
         let jtdx = &mut self.jtdx;
         let jtdx_agc = &mut self.jtdx_agc;
-        let mut baseline = None;
+        let mut baseline: Option<Vec<StreamDecodedMessage>> = None;
         let mut experiment_rows = Vec::new();
         let mut wsjtx_rows = Some(self.early.clone());
         let stage = if config.hybrid_experiment {
@@ -425,8 +427,15 @@ impl HybridStreamDecodeSession {
         let field_deadline = deadline.unwrap_or(clock + Duration::from_secs(10));
         let history = self.field_history.earlier(timestamp);
         let cache = Cache::default();
+        let parallel_exp = realtime
+            && config.hybrid_experiment
+            && thread::available_parallelism().is_ok_and(|n| n.get() >= 6);
         thread::scope(|scope| {
             let mut experiment_rx = None;
+            let mut prepared = None;
+            let mut tail_worker = None;
+            let mut pending = Vec::<StreamDecodedMessage>::new();
+            let mut windows = None;
             let (tx, rx) = mpsc::channel();
             let (retry_tx, retry_rx) = mpsc::channel();
             let w_tx = tx.clone();
@@ -577,6 +586,7 @@ impl HybridStreamDecodeSession {
                 let event = rx.recv().expect("coordinator retains an event sender");
                 match event {
                     WorkerEvent::FieldReady => {}
+                    WorkerEvent::Residual(bounds) => windows = Some(bounds),
                     WorkerEvent::WsjtxCompatibility(row) => compatibility_rows.push(row),
                     WorkerEvent::A7Checkpoint(snapshot) => {
                         if let Some(checkpoint) = recovery.checkpoint.as_mut() {
@@ -619,6 +629,35 @@ impl HybridStreamDecodeSession {
                     WorkerEvent::Experiment(ExperimentEvent::Done(result, start, finish)) => {
                         finished += 1;
                         record_experiment(&mut diagnostics, result, start, finish);
+                        // The main search fixed its FEC usage. SIC and retries
+                        // can still own the ledger, but do not feed these passes.
+                        if finished < active
+                            && first_error.is_none()
+                            && agc_error.is_none()
+                            && output_error.is_none()
+                            && diagnostics.experiment.error.is_none()
+                            && within_budget()
+                            && parallel_exp
+                        {
+                            if let Some(rows) = &baseline {
+                                let job = tail::Job {
+                                    samples,
+                                    baseline: rows.clone(),
+                                    config: &config,
+                                    deadline: field_deadline,
+                                    cache: &cache,
+                                    previous: diagnostics.experiment.clone(),
+                                };
+                                let (send, recv) = mpsc::channel();
+                                if let Ok(task) =
+                                    thread::Builder::new().spawn_scoped(scope, move || {
+                                        job.run(|pass, row| send.send((pass, row.clone())).is_ok())
+                                    })
+                                {
+                                    tail_worker = Some((task, recv));
+                                }
+                            }
+                        }
                     }
                     WorkerEvent::Row(source, row, provenance) => {
                         if source == SignalSource::Wsjtx {
@@ -790,24 +829,70 @@ impl HybridStreamDecodeSession {
                         let _ = task_tx.send(WorkerEvent::RecoveryDone(result));
                     });
                 }
-                // The existing line-removal pass owns a more precise waveform
-                // fit. Preserve its representative before admitting field hits.
-                // No native or exp callback waits for the field worker.
+                // Start audio-only work after the WSJT-X baseline. A preview
+                // fit uses only original rows; the worker checks all model
+                // inputs again after both JTDX branches finish.
+                if parallel_exp
+                    && prepared.is_none()
+                    && experiment_rx.is_none()
+                    && w_rows.is_some()
+                    && (j_rows.is_none() || !agc_done)
+                    && first_error.is_none()
+                    && within_budget()
+                {
+                    let audio = samples[..samples.len().min(180_000)].to_vec();
+                    let snapshot = baseline_snapshot(&w_seen, &j_seen, &agc_rows);
+                    let (low, high) = (config.nfa, config.nfb);
+                    let start = clock.elapsed();
+                    prepared = thread::Builder::new()
+                        .spawn_scoped(scope, move || {
+                            guard_worker(|| {
+                                Ok(crate::decode::experiment::prepare(
+                                    &audio,
+                                    snapshot,
+                                    low,
+                                    high,
+                                    field_deadline,
+                                ))
+                            })
+                            .ok()
+                            .flatten()
+                        })
+                        .ok();
+                    if prepared.is_some() {
+                        diagnostics.experiment_start = Some(start);
+                    }
+                }
+                // All native paths precede us. When no retry or SIC worker
+                // remains, release only rows outside every still possible
+                // residual fit; keep overlapping field rows in FIFO order.
+                let complete = diagnostics.experiment_finish.is_some();
                 if realtime
-                    && diagnostics.experiment_finish.is_some()
+                    && (complete || (windows.is_some() && active == finished + 1))
                     && diagnostics.experiment.error.is_none()
                     && first_error.is_none()
                 {
                     if let Some(worker) = &field_worker {
-                        for row in worker.available() {
+                        let mut held = Vec::new();
+                        for row in pending.drain(..).chain(worker.available()) {
+                            if !complete
+                                && (windows.as_ref().is_some_and(|w| w.overlaps(&row))
+                                    || held.iter().any(|old| field::duplicate(old, &row)))
+                            {
+                                held.push(row);
+                                continue;
+                            }
                             field::publish_row(
                                 &mut ledger,
                                 &mut experiment_rows,
                                 row,
+                                clock,
+                                &mut diagnostics.experiment_publish_start,
                                 &mut output_error,
                                 &mut on_decode,
                             );
                         }
+                        pending = held;
                     }
                 }
                 if config.hybrid_experiment
@@ -821,15 +906,27 @@ impl HybridStreamDecodeSession {
                     // All three Done events follow their callbacks. Only owned
                     // snapshots cross into exp; no native session or SIC rows do.
                     baseline = Some(baseline_snapshot(&w_seen, &j_seen, &agc_rows));
-                    let input = samples.to_vec();
                     let models = baseline.as_ref().unwrap().clone();
                     let (low, high) = (config.nfa, config.nfb);
                     active += usize::from(realtime);
+                    let prepared = prepared.take();
+                    let bounds_tx = tx.clone();
                     experiment_rx = Some(spawn_experiment(
                         scope,
                         clock,
                         realtime.then(|| tx.clone()),
                         move |emit| {
+                            if let Some(work) = prepared.and_then(|task| task.join().ok().flatten())
+                            {
+                                return Ok(work.finish(
+                                    &models,
+                                    |w| {
+                                        let _ = bounds_tx.send(WorkerEvent::Residual(w));
+                                    },
+                                    emit,
+                                ));
+                            }
+                            let input = samples.to_vec();
                             Ok(crate::decode::experiment::decode(
                                 crate::decode::experiment::ExperimentInput {
                                     samples: &input,
@@ -924,143 +1021,57 @@ impl HybridStreamDecodeSession {
                 && agc_error.is_none()
                 && output_error.is_none()
             {
-                let pulse_deadline = deadline.unwrap_or(clock + Duration::from_secs(10));
-                let result = guard_worker(|| {
-                    Ok(crate::decode::experiment::recover_impulses(
+                let mut deliver = |pass: tail::Pass, row: &StreamDecodedMessage| {
+                    if !ledger
+                        .tagged()
+                        .iter()
+                        .any(|old| pass.duplicate(&old.decode, row))
+                    {
+                        diagnostics
+                            .experiment_publish_start
+                            .get_or_insert(clock.elapsed());
+                        publish(
+                            &mut ledger,
+                            SignalSource::Recovery,
+                            row,
+                            StreamDecodeProvenance::Experiment,
+                            &mut output_error,
+                            &mut on_decode,
+                        );
+                        experiment_rows.push(row.clone());
+                    }
+                    output_error.is_none()
+                };
+                let report = if let Some((task, recv)) = tail_worker {
+                    let mut failed = None;
+                    for (pass, row) in recv {
+                        if failed.is_some_and(|previous| previous != pass) {
+                            break;
+                        }
+                        if !deliver(pass, &row) {
+                            failed = Some(pass);
+                        }
+                    }
+                    task.join()
+                        .unwrap_or_else(|_| Err("experimental tail worker aborted".into()))
+                } else {
+                    tail::Job {
                         samples,
-                        config.nfa,
-                        config.nfb,
-                        pulse_deadline,
-                        &diagnostics.experiment,
-                        &mut |row| {
-                            if ledger
-                                .tagged()
-                                .iter()
-                                .any(|old| same_signal(&old.decode, row))
-                            {
-                                return;
-                            }
-                            diagnostics
-                                .experiment_publish_start
-                                .get_or_insert(clock.elapsed());
-                            publish(
-                                &mut ledger,
-                                SignalSource::Recovery,
-                                row,
-                                StreamDecodeProvenance::Experiment,
-                                &mut output_error,
-                                &mut on_decode,
-                            );
-                            experiment_rows.push(row.clone());
-                        },
-                    ))
-                });
-                match result {
+                        baseline: baseline.clone(),
+                        config: &config,
+                        deadline: field_deadline,
+                        cache: &cache,
+                        previous: diagnostics.experiment.clone(),
+                    }
+                    .run(deliver)
+                };
+                match report {
                     Ok(Some(report)) => {
                         diagnostics.experiment_finish = Some(clock.elapsed());
                         diagnostics.experiment = report;
                     }
                     Ok(None) => {}
                     Err(error) => diagnostics.experiment.error = Some(error),
-                }
-                // Drift recovery follows pulse publication and uses only the
-                // immutable native snapshot, never SIC, retry or exp outputs.
-                if diagnostics.experiment.error.is_none() && output_error.is_none() {
-                    let result = guard_worker(|| {
-                        Ok(crate::decode::experiment::recover_drift(
-                            crate::decode::experiment::ExperimentInput {
-                                samples,
-                                baseline,
-                                low: config.nfa,
-                                high: config.nfb,
-                                deadline: pulse_deadline,
-                            },
-                            &diagnostics.experiment,
-                            &mut |row| {
-                                if ledger
-                                    .tagged()
-                                    .iter()
-                                    .any(|old| same_signal(&old.decode, row))
-                                {
-                                    return;
-                                }
-                                diagnostics
-                                    .experiment_publish_start
-                                    .get_or_insert(clock.elapsed());
-                                publish(
-                                    &mut ledger,
-                                    SignalSource::Recovery,
-                                    row,
-                                    StreamDecodeProvenance::Experiment,
-                                    &mut output_error,
-                                    &mut on_decode,
-                                );
-                                experiment_rows.push(row.clone());
-                            },
-                        ))
-                    });
-                    match result {
-                        Ok(Some(report)) => {
-                            diagnostics.experiment_finish = Some(clock.elapsed());
-                            diagnostics.experiment = report;
-                        }
-                        Ok(None) => {}
-                        Err(error) => diagnostics.experiment.error = Some(error),
-                    }
-                }
-                // Gaussian-channel recovery retains its read-only AP context.
-                if diagnostics.experiment.error.is_none() && output_error.is_none() {
-                    let result = guard_worker(|| {
-                        Ok(crate::decode::experiment::recover_polar(
-                            &cache,
-                            crate::decode::experiment::ExperimentInput {
-                                samples,
-                                baseline,
-                                low: config.nfa,
-                                high: config.nfb,
-                                deadline: pulse_deadline,
-                            },
-                            crate::decode::experiment::PolarApContext {
-                                enabled: config.lft8apon,
-                                mycall: config.mycall.as_deref(),
-                                hiscall: config.hiscall.as_deref(),
-                                tails: matches!(config.nQSOProgress, 3 | 4),
-                                frequency: config.nfqso,
-                                width: config.napwid,
-                            },
-                            &diagnostics.experiment,
-                            &mut |row| {
-                                if ledger.tagged().iter().any(|old| {
-                                    same_signal(&old.decode, row)
-                                        || (old.decode.itone == row.itone
-                                            && (old.decode.dt - row.dt).abs() < 0.3
-                                            && (old.decode.freq - row.freq).abs() < 12.5)
-                                }) {
-                                    return;
-                                }
-                                diagnostics
-                                    .experiment_publish_start
-                                    .get_or_insert(clock.elapsed());
-                                publish(
-                                    &mut ledger,
-                                    SignalSource::Recovery,
-                                    row,
-                                    StreamDecodeProvenance::Experiment,
-                                    &mut output_error,
-                                    &mut on_decode,
-                                );
-                                experiment_rows.push(row.clone());
-                            },
-                        ))
-                    });
-                    match result {
-                        Ok(Some(report)) => {
-                            diagnostics.experiment_finish = Some(clock.elapsed());
-                            diagnostics.experiment = report;
-                        }
-                        Ok(None) => {}
-                        Err(error) => diagnostics.experiment.error = Some(error),
-                    }
                 }
             }
             // Files give every existing path publication priority. Drain even
@@ -1089,6 +1100,8 @@ impl HybridStreamDecodeSession {
                             &mut ledger,
                             &mut experiment_rows,
                             row,
+                            clock,
+                            &mut diagnostics.experiment_publish_start,
                             &mut output_error,
                             &mut on_decode,
                         )

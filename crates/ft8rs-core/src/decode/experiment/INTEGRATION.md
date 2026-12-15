@@ -69,13 +69,64 @@ calls, including 204 with callsign hints and 348 on two-path candidates.
 These two categories can overlap. Three tentative E results and four
 tentative F results failed verification. Neither AP pass admitted a row.
 
+### Scheduling study after v0.0.36
+
+This separate study used the E receiver throughout. Each cumulative change
+ran once on an Apple M6 with the optimized `fast` profile, a private copy
+of the 2022 CallDB, live callbacks, AP enabled and the same 19 slots.
+The 17 `exp` callbacks include the 15 additions measured against A above.
+All times below are seconds after the slot boundary.
+
+| Cumulative change | 15 additions, median | All 17 exp, median | Last exp | All work, median | Slowest slot |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| v0.0.36 | 2.701 | 2.700 | 2.878 | 3.007 | 3.568 |
+| Start line cleanup and candidate search early | 2.543 | 2.543 | 2.724 | 2.885 | 3.617 |
+| Verify and reuse early waveform fits | 2.423 | 2.423 | 2.576 | 2.720 | 3.635 |
+| Reuse interpolation, window weights and spectra | 2.501 | 2.422 | 2.654 | 2.695 | 3.650 |
+| Overlap terminal processing with recovery | 2.468 | 2.407 | 2.619 | 2.671 | 3.279 |
+| Reuse candidate workers within a search | 2.441 | 2.357 | 2.575 | 2.638 | 3.274 |
+| Release results outside residual search windows | 2.343 | 2.320 | 2.588 | 2.604 | 3.304 |
+
+Every run retained all 504 messages and added none. All 17 exp measurements
+matched the baseline. The first reporting path for `4S6NCH S50R JN76`
+varied between A7 memory and an unknown source. In the last run, the median
+shift for the 487 other callbacks was +0.25 ms and the 95th percentile was
++14.64 ms. The median last callback across all 19 slots moved from 1.014
+to 1.057 s. Only nine slots contained an exp callback.
+
+On the separate 62 recordings, the final schedule preserved all 1,708
+messages. The 57 exp callbacks moved from a median of 2.366 to 1.937 s.
+Seven had arrived after 3 s in v0.0.36 and none did in the last run.
+Median completion moved from 3.039 to 2.522 s. These are library timings
+on one host. Adjacent stages can vary with system load.
+
+The production library was also rebuilt with `--release` and compared
+with the archived v0.0.36 release on the continuous 19 slots. Each pair
+used the same CallDB and preserved all 504 messages with no additions.
+
+| CallDB | exp rows | Median exp, s | Last exp, s | Median completion, s | Maximum completion, s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 2022 calibration | 17 | 2.583 → 2.071 | 2.736 → 2.303 | 2.865 → 2.390 | 3.317 → 2.945 |
+| Shipped with v0.0.36 | 15 | 2.554 → 2.122 | 2.899 → 2.498 | 2.941 → 2.501 | 3.414 → 3.046 |
+
+Changing the CallDB alone changes three slot/message pairs in each
+direction. With the shipped database, two of the original 15 additions
+arrived first with unknown provenance. The review below applies to the
+2022 calibration set. Within each release comparison, all exp sources and
+measurements were stable. Two non-exp rows had different measurements in
+the shipped-database run, with a maximum SNR difference of 3.76 dB.
+
 ### Recording review supplement
 
-**504 raw callbacks, 499 matches, 2 known errors, 3 pending.** A fresh
+**504 raw callbacks, 500 matches, 2 known errors, 2 pending.** A fresh
 production-library replay after removing F retained all 504 callbacks.
-The public recording comparison counts **501 reviewed rows** in Hybrid +
-exp, including 499 matches and the two known errors. The three pending
-messages remain visible in the decoder but outside the reviewed total.
+The public chart counts **502 reviewed rows** in Hybrid + exp. The two
+pending messages remain visible in the decoder but outside the reviewed total.
+
+Manual review confirmed K at 14:04:30 UTC after the v0.0.36 release.
+That label adds one reviewed match to the same 504 callbacks. It applies
+only to this slot. A later reception of the same text at 14:05:00 with the
+runtime CallDB remains unclassified.
 
 All modes use the same labels for `230208_140300.wav`. Match the UTC slot
 and normalized message once per mode. Collapse whitespace, uppercase tokens,
@@ -85,7 +136,7 @@ from the stricter location and tone checks used for before/after retention.
 
 Start with the [recording CSV](../../../tests/ft8/230208_140300.csv).
 Hybrid + exp matched 489 of its 496 distinct slot and message pairs.
-Add the ten human-approved pairs below that are absent from that CSV.
+Add the 11 human-approved pairs below that are absent from that CSV.
 The IDs identify messages from the earlier v9 review, independently of the
 stage names. An accepted message can still have an unresolved call.
 
@@ -98,11 +149,12 @@ stage names. An accepted message can still have an unresolved call.
 | F | `230208_140430` | 468.0 | +0.520 | `SP1I G5AT -05` | `window-wide` |
 | G | `230208_140430` | 1044.25 | +0.475 | `FT8WW IC8SQS -05` | `window-wide` |
 | J | `230208_140430` | 1015.625 | +0.520 | `RL6LS DL1LSL R+07` | `null` |
+| K | `230208_140430` | 1349.5 | +0.535 | `I2YBC YC3BMX -06` | `null` |
 | L | `230208_140700` | 1349.46875 | +0.540 | `CU3HN YC3BMX OI62` | `robust` |
 | N | `230208_140400` | 2188.921875 | +0.575 | `SP6AXW W1PY -01` | `track` |
 | O | `230208_140600` | 1158.625 | +0.525 | `CU3HN 5B4YU KM64` | `track` |
 
-Three of the 13 accepted additions already match the CSV at their own
+Three of the 14 accepted additions already match the CSV at their own
 slots. Count each only once. B was `TA9J IW1PUR R-18` at 14:03:00, H was
 `<...> S51TA JN75` at 14:04:45, and M was `CU3HN 5B4YU KM64` at 14:07:00.
 O has the same text as M but belongs to a different slot.
@@ -111,7 +163,6 @@ O has the same text as M but belongs to a different slot.
 | --- | --- | --- |
 | `230208_140315` | `<...> DL1FCU/QRP` | Pending, I |
 | `230208_140345` | `CQ 001 IZ7MMG 549 2025` | Pending, inherited |
-| `230208_140430` | `I2YBC YC3BMX -06` | Pending, K |
 | `230208_140400` | `CQ Z3BZW FL21` | Known baseline error |
 | `230208_140445` | `CQ TL1XFI FK48` | Known baseline error |
 
@@ -139,8 +190,9 @@ AP opportunities differ.
 | 62 separate recordings | 1,663 | 1,706 | 43 | 0 | 42 |
 | Total | 2,152 | 2,210 | 58 | 0 | 57 |
 
-Reviewers accepted 56 additions overall. The two uncertain rows are I and
-K above. In the public set, row 26 repeated `CQ PD1ECA JO32` at a frequency
+Reviewers accepted 57 of the 58 additions, including 14 of 15 in the
+continuous recording and all 43 in the public set. I remains pending.
+In the public set, row 26 repeated `CQ PD1ECA JO32` at a frequency
 about 14.2 Hz away. Row 43 retained its hash placeholder. E used 2,892
 new AP calls on these 62 slots, rejected 18 tentative results and admitted
 none. Neither recording set yielded an addition beyond the historical v9

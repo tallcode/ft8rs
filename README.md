@@ -86,10 +86,10 @@ incorrect message. The recovery rates apply to these controlled conditions.
 ### Real recording test
 
 Each mode replays all 19 slots of `230208_140300.wav` in one continuous session.
-All modes use the same reference set, including 10 messages added after manual
+All modes use the same reference set, including 11 messages added after manual
 review. Totals include reference matches and known errors, excluding pending rows.
 
-![Reviewed recording outputs: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 501.](site/recording.svg)
+![Reviewed recording outputs: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502.](site/recording.svg)
 
 | Mode | Total | Reference matches | Known errors |
 |---|---:|---:|---:|
@@ -97,7 +97,7 @@ review. Totals include reference matches and known errors, excluding pending row
 | WSJT-X+ | 468 | 468 | 0 |
 | JTDX | 455 | 453 | 2 |
 | Hybrid | 486 | 484 | 2 |
-| Hybrid + exp | 501 | 499 | 2 |
+| Hybrid + exp | 502 | 500 | 2 |
 
 JTDX, Hybrid and Hybrid + exp produced the same two known errors through the
 JTDX path. The replay uses the fixed 2022 CallDB and one JTDX partition.

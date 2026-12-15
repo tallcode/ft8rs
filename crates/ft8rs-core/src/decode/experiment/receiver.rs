@@ -75,6 +75,7 @@ pub struct ExperimentDiagnostics {
     pub accepted_methods: Vec<String>,
     pub error: Option<String>,
 }
+#[derive(Clone)]
 struct Budget {
     deadline: Instant,
     low: f64,
@@ -949,6 +950,16 @@ fn search_with_workers(
     }
     let (bands, candidates) = discover(audio, low, high);
     let candidates = &candidates[..candidates.len().min(candidate_limit)];
+    search_candidates(&bands, candidates, budget, width)
+}
+
+fn search_candidates(
+    bands: &[Band],
+    candidates: &[Candidate],
+    budget: &mut Budget,
+    width: usize,
+) -> Vec<Row> {
+    let (low, high) = (budget.low, budget.high);
     let width = width.max(1);
     let worst = candidates.len() * 16 + candidates.len().min(32) * 8;
     let rows = if width == 1 || worst >= MAX_FEC - budget.diagnostics.fec_calls {
@@ -962,79 +973,84 @@ fn search_with_workers(
         }
         rows
     } else {
-        let mut result = vec![None::<Vec<Row>>; candidates.len()];
-        let mut todo = candidates.len();
-        while todo > 0 && !budget.exhausted() {
-            // Each hypothesis stays within 2.625 Hz of its coarse candidate;
-            // a prior row affects this candidate only within 5 Hz. Unfinished
-            // candidates more than 11 Hz apart can therefore run independently.
-            let ready: Vec<_> = candidates
-                .iter()
-                .enumerate()
-                .filter(|(i, c)| {
-                    result[*i].is_none()
-                        && candidates[..*i].iter().enumerate().all(|(j, previous)| {
-                            result[j].is_some() || (c.f - previous.f).abs() > 11.0
-                        })
-                })
-                .map(|(i, _)| i)
-                .take(width)
-                .collect();
-            assert!(!ready.is_empty());
-            let finished = &result;
-            let deadline = budget.deadline;
-            let solve = |ci: usize| {
-                let c = &candidates[ci];
-                let prior: Vec<_> = finished[..ci]
-                    .iter()
-                    .flatten()
-                    .flatten()
-                    .filter(|r| (r.f - c.f).abs() <= 12.0)
-                    .cloned()
-                    .collect();
-                let mut local = Budget {
-                    deadline,
-                    low,
-                    high,
-                    diagnostics: ExperimentDiagnostics::default(),
-                };
-                let rows = search_one(&bands[c.band], c, ci, &prior, &mut local);
-                (
-                    ci,
-                    rows,
-                    local.diagnostics.fec_calls,
-                    local.diagnostics.budget_exhausted,
-                )
-            };
-            let work = std::thread::scope(|scope| {
-                let children: Vec<_> = ready[1..]
-                    .iter()
-                    .map(|&ci| {
-                        let solve = &solve;
-                        (
-                            ci,
-                            std::thread::Builder::new().spawn_scoped(scope, move || solve(ci)),
-                        )
-                    })
-                    .collect();
-                let head = solve(ready[0]);
-                std::iter::once(head)
-                    .chain(children.into_iter().map(|(ci, task)| match task {
-                        Ok(task) => task.join().expect("experimental candidate worker panicked"),
-                        Err(_) => solve(ci),
-                    }))
-                    .collect::<Vec<_>>()
-            });
-            todo -= work.len();
-            for (ci, rows, calls, cut) in work {
-                let max_calls = if ci < 32 { MAX_FEC_PER_CANDIDATE } else { 16 };
-                assert!(calls <= max_calls);
-                budget.diagnostics.fec_calls += calls;
-                budget.diagnostics.budget_exhausted |= cut;
-                result[ci] = Some(rows);
-            }
+        // The bound above reserves every possible FEC call. Each worker
+        // takes the first unclaimed candidate with all relevant predecessors
+        // finished. A hypothesis can move 2.625 Hz, and rows matter within
+        // 5 Hz, so unfinished candidates >11 Hz apart remain independent.
+        #[derive(Default)]
+        struct Queue {
+            claimed: Vec<bool>,
+            rows: Vec<Option<Vec<Row>>>,
+            calls: usize,
+            exhausted: bool,
         }
-        result.into_iter().flatten().flatten().collect()
+        let queue = std::sync::Mutex::new(Queue {
+            claimed: vec![false; candidates.len()],
+            rows: vec![None; candidates.len()],
+            ..Queue::default()
+        });
+        let deadline = budget.deadline;
+        let solve = || loop {
+            let (ci, prior) = {
+                let mut q = queue.lock().expect("experimental candidate queue poisoned");
+                if Instant::now() >= deadline {
+                    q.exhausted |= q.claimed.contains(&false);
+                    return;
+                }
+                let Some(ci) = candidates.iter().enumerate().position(|(i, c)| {
+                    !q.claimed[i]
+                        && candidates[..i]
+                            .iter()
+                            .enumerate()
+                            .all(|(j, other)| q.rows[j].is_some() || (c.f - other.f).abs() > 11.0)
+                }) else {
+                    // The last worker to complete a dependency will also pick
+                    // up the candidates it unlocks. No barrier or wakeup.
+                    return;
+                };
+                q.claimed[ci] = true;
+                let prior = q.rows[..ci]
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|r| (r.f - candidates[ci].f).abs() <= 12.0)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                (ci, prior)
+            };
+            let mut local = Budget {
+                deadline,
+                low,
+                high,
+                diagnostics: ExperimentDiagnostics::default(),
+            };
+            let c = &candidates[ci];
+            let rows = search_one(&bands[c.band], c, ci, &prior, &mut local);
+            let max_calls = if ci < 32 { MAX_FEC_PER_CANDIDATE } else { 16 };
+            assert!(local.diagnostics.fec_calls <= max_calls);
+            let mut q = queue.lock().expect("experimental candidate queue poisoned");
+            q.calls += local.diagnostics.fec_calls;
+            q.exhausted |= local.diagnostics.budget_exhausted;
+            q.rows[ci] = Some(rows);
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..width.min(candidates.len()) {
+                // The calling thread drains the queue even if creation fails.
+                if std::thread::Builder::new()
+                    .spawn_scoped(scope, solve)
+                    .is_err()
+                {
+                    break;
+                }
+            }
+            solve();
+        });
+        let q = queue
+            .into_inner()
+            .expect("experimental candidate queue poisoned");
+        budget.diagnostics.fec_calls += q.calls;
+        budget.diagnostics.budget_exhausted |= q.exhausted;
+        q.rows.into_iter().flatten().flatten().collect()
     };
     budget.diagnostics.tentative_rows += rows.len();
     rows
@@ -1053,8 +1069,19 @@ fn clean_lines(audio: &[f64]) -> Vec<f64> {
                     && fft[i].norm_sqr() > fft[i + 1].norm_sqr()
             })
             .collect();
-        peaks.sort_by(|&a, &b| fft[b].norm_sqr().total_cmp(&fft[a].norm_sqr()));
-        peaks.truncate(16);
+        // The previous stable full sort broke ties by ascending bin. Use
+        // the same total order while selecting only the peaks we inspect.
+        let strongest = |&a: &usize, &b: &usize| {
+            fft[b]
+                .norm_sqr()
+                .total_cmp(&fft[a].norm_sqr())
+                .then_with(|| a.cmp(&b))
+        };
+        if peaks.len() > 16 {
+            peaks.select_nth_unstable_by(16, strongest);
+            peaks.truncate(16);
+        }
+        peaks.sort_unstable_by(strongest);
         let mut accepted = None;
         for bin in peaks {
             let local = median(
@@ -1067,7 +1094,7 @@ fn clean_lines(audio: &[f64]) -> Vec<f64> {
                 continue;
             }
             let coarse = bin as f64 / 15.0;
-            let band = Band::new(&out, coarse);
+            let band = Band::from_fft(&fft, coarse, out.len());
             let evaluate = |f: f64| -> (f64, Vec<C>) {
                 let mut phase = C::new(1.0, 0.0);
                 let step = C::from_polar(1.0, -TAU * (f - band.center) / 200.0);
@@ -1233,14 +1260,11 @@ fn admit(
         outputs.push(row);
     }
 }
-/// Bounded, independently checked nuisance models. Neither the native rows nor
-/// their provenance, audio or state are changed by this fit. Exp rows cannot
-/// become native seeds, and these models are never published or fed back to AP.
-fn native_models(
-    audio: &[f64],
+fn selected_seeds(
     baseline: &[StreamDecodedMessage],
-    budget: &mut Budget,
-) -> Vec<ExplainedSignal> {
+    low: f64,
+    high: f64,
+) -> Vec<&StreamDecodedMessage> {
     let mut seeds: Vec<_> = baseline
         .iter()
         .filter(|row| {
@@ -1248,7 +1272,7 @@ fn native_models(
                 && row.dt.is_finite()
                 && row.snr.is_finite()
                 && row.dt.abs() <= 2.5
-                && (budget.low - 80.0..=budget.high + 80.0).contains(&row.freq)
+                && (low - 80.0..=high + 80.0).contains(&row.freq)
                 && valid_tones(&row.itone)
         })
         .collect();
@@ -1258,6 +1282,31 @@ fn native_models(
             .then_with(|| a.freq.total_cmp(&b.freq))
     });
     seeds.truncate(8);
+    seeds
+}
+
+fn same_seeds(a: &[StreamDecodedMessage], b: &[StreamDecodedMessage], low: f64, high: f64) -> bool {
+    let a = selected_seeds(a, low, high);
+    let b = selected_seeds(b, low, high);
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            x.msg == y.msg
+                && x.itone == y.itone
+                && x.freq.to_bits() == y.freq.to_bits()
+                && x.dt.to_bits() == y.dt.to_bits()
+                && x.snr.to_bits() == y.snr.to_bits()
+        })
+}
+
+/// Bounded, independently checked nuisance models. Neither the native rows nor
+/// their provenance, audio or state are changed by this fit. Exp rows cannot
+/// become native seeds, and these models are never published or fed back to AP.
+fn native_models(
+    audio: &[f64],
+    baseline: &[StreamDecodedMessage],
+    budget: &mut Budget,
+) -> Vec<ExplainedSignal> {
+    let seeds = selected_seeds(baseline, budget.low, budget.high);
     budget.diagnostics.native_seed_candidates = seeds.len();
     let mut models = Vec::new();
     for seed in seeds {
@@ -1308,7 +1357,196 @@ pub(crate) fn valid_tones(tones: &[i32; 79]) -> bool {
             .all(|&base| (0..7).all(|k| tones[base + k] == COSTAS[k] as i32))
 }
 
-/// Called only by Hybrid, after all original workers have emitted their rows.
+fn cancel_models(audio: &[f64], models: &[ExplainedSignal]) -> Vec<f64> {
+    let mut order: Vec<usize> = (0..models.len()).collect();
+    order.sort_by(|&a, &b| models[b].score.total_cmp(&models[a].score));
+    order.truncate(8);
+    let mut residual = audio.to_vec();
+    for i in order {
+        for (x, &y) in residual.iter_mut().zip(&models[i].wave) {
+            *x -= y;
+        }
+    }
+    residual
+}
+
+/// A residual candidate may move at most 1.625 Hz and 45 ms in refine,
+/// 1 Hz and 40 ms in coherent refinement, and 1.0175 Hz and 22.5 ms
+/// in each of two fits. Include the 5 Hz / 300 ms duplicate window.
+pub(crate) struct ResidualWindows(Vec<(f64, f64)>);
+impl ResidualWindows {
+    pub(crate) fn overlaps(&self, row: &StreamDecodedMessage) -> bool {
+        self.0
+            .iter()
+            .any(|&(f, dt)| (f - row.freq).abs() <= 10. && (dt - row.dt).abs() <= 0.45)
+    }
+}
+struct Residual {
+    audio: Vec<f64>,
+    bands: Vec<Band>,
+    candidates: Vec<Candidate>,
+}
+/// Candidate search depends only on audio. Waveform fits may use a partial
+/// snapshot, but remain private until verified against the final model inputs.
+pub(crate) struct Prepared {
+    audio: Vec<f64>,
+    candidates: Vec<Row>,
+    budget: Budget,
+    trial: Trial,
+}
+struct Trial {
+    residual: Option<Residual>,
+    snapshot: Vec<StreamDecodedMessage>,
+    models: Vec<ExplainedSignal>,
+    outputs: Vec<Row>,
+    rows: Vec<StreamDecodedMessage>,
+    budget: Budget,
+}
+
+pub(crate) fn prepare(
+    samples: &[f32],
+    snapshot: Vec<StreamDecodedMessage>,
+    low: f64,
+    high: f64,
+    deadline: Instant,
+) -> Option<Prepared> {
+    let samples = &samples[..samples.len().min(180_000)];
+    if samples.len() < 120_000
+        || samples.iter().any(|x| !x.is_finite())
+        || samples.iter().all(|x| *x == 0.)
+        || !low.is_finite()
+        || !high.is_finite()
+        || low.max(200.) >= high.min(3000.)
+        || Instant::now() >= deadline
+    {
+        return None;
+    }
+    let mut budget = Budget {
+        deadline,
+        low: low.max(200.),
+        high: high.min(3000.),
+        diagnostics: ExperimentDiagnostics::default(),
+    };
+    let t = Instant::now();
+    let audio = clean_lines(&samples.iter().copied().map(f64::from).collect::<Vec<_>>());
+    budget.diagnostics.conditioning = t.elapsed();
+    let t = Instant::now();
+    // Leave cores for the two JTDX workers, retries, SIC and blind search.
+    let candidates = search_with_workers(
+        &audio,
+        budget.low,
+        budget.high,
+        MAX_CANDIDATES,
+        &mut budget,
+        2,
+    );
+    budget.diagnostics.initial_search = t.elapsed();
+    let mut fits = budget.clone();
+    let t = Instant::now();
+    let mut models = native_models(&audio, &snapshot, &mut fits);
+    fits.diagnostics.conditioning += t.elapsed();
+    let (mut outputs, mut rows) = (Vec::new(), Vec::new());
+    let t = Instant::now();
+    admit(
+        &audio,
+        &audio,
+        candidates.clone(),
+        &mut models,
+        &mut outputs,
+        &mut fits,
+        &mut |r| rows.push(r.clone()),
+    );
+    fits.diagnostics.initial_search += t.elapsed();
+    let residual = if !models.is_empty() && !fits.exhausted() {
+        let t = Instant::now();
+        let audio = cancel_models(&audio, &models);
+        let (bands, candidates) = discover(&audio, fits.low, fits.high);
+        fits.diagnostics.residual_search = t.elapsed();
+        Some(Residual {
+            audio,
+            bands,
+            candidates,
+        })
+    } else {
+        None
+    };
+    let trial = Trial {
+        residual,
+        snapshot,
+        models,
+        outputs,
+        rows,
+        budget: fits,
+    };
+    Some(Prepared {
+        trial,
+        audio,
+        candidates,
+        budget,
+    })
+}
+
+impl Prepared {
+    pub(crate) fn finish(
+        self,
+        baseline: &[StreamDecodedMessage],
+        reserved: impl FnOnce(ResidualWindows),
+        emit: &mut dyn FnMut(&StreamDecodedMessage),
+    ) -> ExperimentDiagnostics {
+        let Self {
+            audio,
+            candidates,
+            mut budget,
+            mut trial,
+        } = self;
+        let start = Instant::now();
+        if same_seeds(&trial.snapshot, baseline, budget.low, budget.high) {
+            let prior = trial.budget.diagnostics.conditioning
+                + trial.budget.diagnostics.initial_search
+                + trial.budget.diagnostics.residual_search;
+            for r in &trial.rows {
+                emit(r);
+            }
+            let mut budget = trial.budget;
+            if let Some(residual) = trial.residual {
+                let t = Instant::now();
+                budget.diagnostics.residual_searches = 1;
+                reserved(ResidualWindows(
+                    residual.candidates.iter().map(|c| (c.f, c.dt)).collect(),
+                ));
+                let candidates = search_candidates(
+                    &residual.bands,
+                    &residual.candidates,
+                    &mut budget,
+                    worker_count(),
+                );
+                admit(
+                    &audio,
+                    &residual.audio,
+                    candidates,
+                    &mut trial.models,
+                    &mut trial.outputs,
+                    &mut budget,
+                    emit,
+                );
+                budget.diagnostics.residual_search += t.elapsed();
+            }
+            budget.diagnostics.elapsed = prior + start.elapsed();
+            return budget.diagnostics;
+        }
+        // The original workers selected a different model. Keep only the
+        // independent audio search; these discarded fits used no extra FEC.
+        let earlier = trial.budget.diagnostics.conditioning
+            + trial.budget.diagnostics.initial_search
+            + trial.budget.diagnostics.residual_search;
+        drop(trial);
+        let models = native_models(&audio, baseline, &mut budget);
+        budget.diagnostics.conditioning += start.elapsed();
+        admit_and_search(&audio, models, candidates, budget, start, earlier, emit)
+    }
+}
+
+/// Non-overlapped path, including deterministic file decoding.
 /// A finite search can finish an in-flight FEC/fit slightly beyond the deadline.
 pub(super) fn run(
     input: ExperimentInput<'_>,
@@ -1344,32 +1582,46 @@ pub(super) fn run(
     }
     let conditioning = Instant::now();
     let audio = clean_lines(&original);
-    let mut models = native_models(&audio, baseline, &mut budget);
+    let models = native_models(&audio, baseline, &mut budget);
     budget.diagnostics.conditioning = conditioning.elapsed();
     let initial_search = Instant::now();
     let candidates = search(&audio, budget.low, budget.high, MAX_CANDIDATES, &mut budget);
+    budget.diagnostics.initial_search = initial_search.elapsed();
+    admit_and_search(
+        &audio,
+        models,
+        candidates,
+        budget,
+        start,
+        Duration::ZERO,
+        emit,
+    )
+}
+
+fn admit_and_search(
+    audio: &[f64],
+    mut models: Vec<ExplainedSignal>,
+    candidates: Vec<Row>,
+    mut budget: Budget,
+    start: Instant,
+    earlier: Duration,
+    emit: &mut dyn FnMut(&StreamDecodedMessage),
+) -> ExperimentDiagnostics {
+    let initial_search = Instant::now();
     let mut outputs = Vec::new();
     admit(
-        &audio,
-        &audio,
+        audio,
+        audio,
         candidates,
         &mut models,
         &mut outputs,
         &mut budget,
         emit,
     );
-    budget.diagnostics.initial_search = initial_search.elapsed();
+    budget.diagnostics.initial_search += initial_search.elapsed();
     if !models.is_empty() && !budget.exhausted() {
         let residual_search = Instant::now();
-        let mut order: Vec<usize> = (0..models.len()).collect();
-        order.sort_by(|&a, &b| models[b].score.total_cmp(&models[a].score));
-        order.truncate(8);
-        let mut residual = audio.clone();
-        for i in order {
-            for (x, &y) in residual.iter_mut().zip(&models[i].wave) {
-                *x -= y;
-            }
-        }
+        let residual = cancel_models(audio, &models);
         budget.diagnostics.residual_searches = 1;
         let candidates = search(
             &residual,
@@ -1379,7 +1631,7 @@ pub(super) fn run(
             &mut budget,
         );
         admit(
-            &audio,
+            audio,
             &residual,
             candidates,
             &mut models,
@@ -1389,7 +1641,7 @@ pub(super) fn run(
         );
         budget.diagnostics.residual_search = residual_search.elapsed();
     }
-    budget.diagnostics.elapsed = start.elapsed();
+    budget.diagnostics.elapsed = earlier + start.elapsed();
     budget.diagnostics
 }
 

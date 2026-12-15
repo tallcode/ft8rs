@@ -21,28 +21,23 @@ impl WaveformFit {
     }
 }
 
-pub(super) fn fit_message(audio: &[f64], row: &Row, deadline: Instant) -> Option<WaveformFit> {
-    let tones = row.tones?;
-    if !valid_tones(&tones) || !row.f.is_finite() || !row.dt.is_finite() {
-        return None;
-    }
-    let (re, im) = crate::decode::gen_ft8wave::gen_ft8wave(&tones, 0.0);
-    let band = Band::new(audio, row.f + 22.0);
-    let evaluate = |f: f64, dt: f64| -> f64 {
+/// Interpolate the 12 kHz reference once per timing hypothesis. All frequency
+/// trials at this delay see the same unrotated template and observation span.
+struct FitTemplate {
+    start: f64,
+    first: usize,
+    values: Vec<C>,
+}
+
+impl FitTemplate {
+    fn new(re: &[f64], im: &[f64], observed_end: usize, dt: f64) -> Self {
         let start = (dt + 0.5) * 200.0;
-        let rotation = C::from_polar(1.0, TAU * (f - band.center) / 200.0);
         let first = start.ceil().max(0.0) as usize;
         let last = (start + re.len() as f64 / 60.0)
             .floor()
-            .min(band.observed_end as f64 - 1.0) as usize;
-        let mut phase = C::from_polar(
-            1.0,
-            TAU * (f - band.center) * (first as f64 - start) / 200.0,
-        );
-        let mut z = C::new(0.0, 0.0);
-        let mut en = 0.0;
-        // Interpolate the known 12-kHz template, never the 200-Hz observation.
-        // Interpolating the observation biases timing toward integer sample positions.
+            .min(observed_end as f64 - 1.0) as usize;
+        let mut values = Vec::with_capacity((last + 1).saturating_sub(first));
+        // Interpolating the observation would bias timing toward integer samples.
         for j in first..=last {
             let source = (j as f64 - start) * 60.0;
             let i = source.floor() as usize;
@@ -50,49 +45,71 @@ pub(super) fn fit_message(audio: &[f64], row: &Row, deadline: Instant) -> Option
             if i + 1 >= re.len() {
                 break;
             }
-            let v = C::new(
+            values.push(C::new(
                 re[i] * (1.0 - x) + re[i + 1] * x,
                 im[i] * (1.0 - x) + im[i + 1] * x,
-            ) * phase;
-            z += band.samples[j] * v.conj();
+            ));
+        }
+        Self {
+            start,
+            first,
+            values,
+        }
+    }
+
+    fn score(&self, band: &Band, f: f64) -> f64 {
+        let rotation = C::from_polar(1.0, TAU * (f - band.center) / 200.0);
+        let mut phase = C::from_polar(
+            1.0,
+            TAU * (f - band.center) * (self.first as f64 - self.start) / 200.0,
+        );
+        let mut z = C::new(0.0, 0.0);
+        let mut en = 0.0;
+        let observed = band.samples.get(self.first..).unwrap_or_default();
+        for (&sample, &reference) in observed.iter().zip(&self.values) {
+            let v = reference * phase;
+            z += sample * v.conj();
+            // Keep the energy after rotation, including the original rounding.
             en += v.norm_sqr();
             phase *= rotation;
         }
         z.norm_sqr() / en.max(1e-15)
-    };
+    }
+}
+
+pub(super) fn fit_message(audio: &[f64], row: &Row, deadline: Instant) -> Option<WaveformFit> {
+    let tones = row.tones?;
+    if !valid_tones(&tones) || !row.f.is_finite() || !row.dt.is_finite() {
+        return None;
+    }
+    let (re, im) = crate::decode::gen_ft8wave::gen_ft8wave(&tones, 0.0);
+    let band = Band::new(audio, row.f + 22.0);
     let mut best = (0.0, row.f, row.dt);
-    for df in -40..=40 {
-        if Instant::now() >= deadline {
-            return None;
-        }
-        for dt in -4..=4 {
-            let f = row.f + df as f64 * 0.025;
-            let t = row.dt + dt as f64 * 0.005;
-            let score = evaluate(f, t);
-            if score > best.0 {
-                best = (score, f, t);
+    // Preserve the three anchors, frequency-major tie order and deadline checks.
+    let grids = [
+        (40, 4, 0.025, 0.005),
+        (3, 2, 0.005, 0.001),
+        (5, 2, 0.0005, 0.00025),
+    ];
+    for (level, (nf, nt, df, dt)) in grids.into_iter().enumerate() {
+        let (_, anchor_f, anchor_t) = best;
+        let mut templates = Vec::with_capacity(9);
+        for fi in -nf..=nf {
+            if level == 0 && Instant::now() >= deadline {
+                return None;
             }
-        }
-    }
-    let anchor = best;
-    for df in -3..=3 {
-        for dt in -2..=2 {
-            let f = anchor.1 + df as f64 * 0.005;
-            let t = anchor.2 + dt as f64 * 0.001;
-            let score = evaluate(f, t);
-            if score > best.0 {
-                best = (score, f, t);
+            if templates.is_empty() {
+                templates.extend((-nt..=nt).map(|ti| {
+                    let t = anchor_t + ti as f64 * dt;
+                    (t, FitTemplate::new(&re, &im, band.observed_end, t))
+                }));
             }
-        }
-    }
-    let anchor = best;
-    for df in -5..=5 {
-        for dt in -2..=2 {
-            let f = anchor.1 + df as f64 * 0.0005;
-            let t = anchor.2 + dt as f64 * 0.00025;
-            let score = evaluate(f, t);
-            if score > best.0 {
-                best = (score, f, t);
+            let f = anchor_f + fi as f64 * df;
+            for (t, template) in &templates {
+                let score = template.score(&band, f);
+                if score > best.0 {
+                    best = (score, f, *t);
+                }
             }
         }
     }
@@ -155,6 +172,20 @@ pub(super) fn fit_message(audio: &[f64], row: &Row, deadline: Instant) -> Option
         minimum_block,
     })
 }
+
+const CANCEL_RADIUS: isize = 1920;
+
+fn cancellation_window() -> &'static [f64] {
+    static WEIGHTS: OnceLock<Vec<f64>> = OnceLock::new();
+    WEIGHTS.get_or_init(|| {
+        (-CANCEL_RADIUS..=CANCEL_RADIUS)
+            .map(|offset| {
+                0.5 + 0.5 * (std::f64::consts::PI * offset as f64 / CANCEL_RADIUS as f64).cos()
+            })
+            .collect()
+    })
+}
+
 pub(super) fn cancel_smooth(audio: &[f64], row: &Row, f: f64, dt: f64) -> Vec<f64> {
     let tones = row.tones.expect("validated original tones");
     let (re, im) = crate::decode::gen_ft8wave::gen_ft8wave(&tones, f);
@@ -177,7 +208,7 @@ pub(super) fn cancel_smooth(audio: &[f64], row: &Row, f: f64, dt: f64) -> Vec<f6
     let prior_a = (global[3] * global[1] - global[4] * global[2]) / det;
     let prior_b = (global[4] * global[0] - global[3] * global[2]) / det;
     let hop = 1920usize;
-    let radius = 1920isize;
+    let window = cancellation_window();
     let nodes = re.len().div_ceil(hop) + 1;
     let mut coeff = Vec::new();
     for node in 0..nodes {
@@ -187,13 +218,13 @@ pub(super) fn cancel_smooth(audio: &[f64], row: &Row, f: f64, dt: f64) -> Vec<f6
         let mut ab = 0.0;
         let mut ya = 0.0;
         let mut yb = 0.0;
-        for offset in -radius..=radius {
+        for (index, &w) in window.iter().enumerate() {
+            let offset = index as isize - CANCEL_RADIUS;
             let i = center + offset;
             let j = start + i;
             if i < 0 || i >= re.len() as isize || j < 0 || j >= audio.len() as isize {
                 continue;
             }
-            let w = 0.5 + 0.5 * (std::f64::consts::PI * offset as f64 / radius as f64).cos();
             let a = re[i as usize];
             let b = im[i as usize];
             let y = audio[j as usize];
@@ -226,4 +257,70 @@ pub(super) fn cancel_smooth(audio: &[f64], row: &Row, f: f64, dt: f64) -> Vec<f6
         out[j as usize] -= a * re[i] + b * im[i];
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_template_matches_direct_fit_at_fractional_and_clipped_delays() {
+        let re: Vec<_> = (0..601).map(|i| (i as f64 * 0.17).cos()).collect();
+        let im: Vec<_> = (0..601).map(|i| (i as f64 * 0.17).sin()).collect();
+        let band = Band {
+            samples: (0..23)
+                .map(|i| C::from_polar(1.0, i as f64 * 0.31))
+                .collect(),
+            observed_end: 23,
+            center: 1240.5,
+        };
+        for dt in [-0.56, -0.5125, -0.5, -0.49475, -0.415, -0.35] {
+            let template = FitTemplate::new(&re, &im, band.observed_end, dt);
+            for f in [1218.125, 1240.5, 1242.001] {
+                let start = (dt + 0.5) * 200.0;
+                let first = start.ceil().max(0.0) as usize;
+                let last = (start + re.len() as f64 / 60.0)
+                    .floor()
+                    .min(band.observed_end as f64 - 1.0) as usize;
+                let rotation = C::from_polar(1.0, TAU * (f - band.center) / 200.0);
+                let mut phase = C::from_polar(
+                    1.0,
+                    TAU * (f - band.center) * (first as f64 - start) / 200.0,
+                );
+                let mut z = C::new(0.0, 0.0);
+                let mut en = 0.0;
+                for j in first..=last {
+                    let source = (j as f64 - start) * 60.0;
+                    let i = source.floor() as usize;
+                    if i + 1 >= re.len() {
+                        break;
+                    }
+                    let x = source - i as f64;
+                    let v = C::new(
+                        re[i] * (1.0 - x) + re[i + 1] * x,
+                        im[i] * (1.0 - x) + im[i + 1] * x,
+                    ) * phase;
+                    z += band.samples[j] * v.conj();
+                    en += v.norm_sqr();
+                    phase *= rotation;
+                }
+                let direct = z.norm_sqr() / en.max(1e-15);
+                assert_eq!(
+                    template.score(&band, f).to_bits(),
+                    direct.to_bits(),
+                    "{dt} {f}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cancellation_window_matches_all_original_offsets() {
+        let window = cancellation_window();
+        assert_eq!(window.len(), 3841);
+        for offset in -1920..=1920 {
+            let weight = 0.5 + 0.5 * (std::f64::consts::PI * offset as f64 / 1920.0).cos();
+            assert_eq!(window[(offset + 1920) as usize].to_bits(), weight.to_bits());
+        }
+    }
 }
