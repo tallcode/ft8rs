@@ -20,6 +20,8 @@ use crate::stream::time::SlotTimestamp;
 
 mod context;
 mod evidence;
+mod field;
+use crate::decode::experiment::field::{Cache, Stage};
 mod report;
 mod shared;
 pub use crate::decode::experiment::ExperimentDiagnostics;
@@ -72,6 +74,7 @@ enum WorkerEvent {
     JtdxCheckpoint(JtdxBranch, JtdxCheckpoint),
     RetryDone(Result<(), String>),
     Experiment(ExperimentEvent),
+    FieldReady,
     Done(
         SignalSource,
         Result<Vec<StreamDecodedWithProvenance>, String>,
@@ -200,6 +203,7 @@ pub struct HybridStreamDecodeSession {
     early: Vec<StreamDecodedWithProvenance>,
     last_evidence_store: SharedEvidenceStore,
     active_call_context: ActiveCallContext,
+    field_history: field::History,
     diagnostics: HybridSlotDiagnostics,
 }
 
@@ -217,6 +221,7 @@ impl HybridStreamDecodeSession {
             early: Vec::new(),
             last_evidence_store: SharedEvidenceStore::new(),
             active_call_context: ActiveCallContext::new(4),
+            field_history: field::History::default(),
             diagnostics: HybridSlotDiagnostics::default(),
         }
     }
@@ -412,6 +417,14 @@ impl HybridStreamDecodeSession {
         let mut baseline = None;
         let mut experiment_rows = Vec::new();
         let mut wsjtx_rows = Some(self.early.clone());
+        let stage = if config.hybrid_experiment {
+            Stage::current()
+        } else {
+            Stage::Baseline
+        };
+        let field_deadline = deadline.unwrap_or(clock + Duration::from_secs(10));
+        let history = self.field_history.earlier(timestamp);
+        let cache = Cache::default();
         thread::scope(|scope| {
             let mut experiment_rx = None;
             let (tx, rx) = mpsc::channel();
@@ -546,10 +559,24 @@ impl HybridStreamDecodeSession {
                 });
                 let _ = agc_tx.send(WorkerEvent::AgcDone(result));
             });
+            // Blind reception has no dependency on a native snapshot.
+            let field_worker = (stage >= Stage::Shared && within_budget()).then(|| {
+                field::launch(
+                    scope,
+                    stage,
+                    realtime.then(|| tx.clone()),
+                    samples,
+                    &config,
+                    history,
+                    field_deadline,
+                    &cache,
+                )
+            });
             let (mut active, mut finished) = (3 + usize::from(realtime), 0);
             while finished < active {
                 let event = rx.recv().expect("coordinator retains an event sender");
                 match event {
+                    WorkerEvent::FieldReady => {}
                     WorkerEvent::WsjtxCompatibility(row) => compatibility_rows.push(row),
                     WorkerEvent::A7Checkpoint(snapshot) => {
                         if let Some(checkpoint) = recovery.checkpoint.as_mut() {
@@ -763,6 +790,26 @@ impl HybridStreamDecodeSession {
                         let _ = task_tx.send(WorkerEvent::RecoveryDone(result));
                     });
                 }
+                // The existing line-removal pass owns a more precise waveform
+                // fit. Preserve its representative before admitting field hits.
+                // No native or exp callback waits for the field worker.
+                if realtime
+                    && diagnostics.experiment_finish.is_some()
+                    && diagnostics.experiment.error.is_none()
+                    && first_error.is_none()
+                {
+                    if let Some(worker) = &field_worker {
+                        for row in worker.available() {
+                            field::publish_row(
+                                &mut ledger,
+                                &mut experiment_rows,
+                                row,
+                                &mut output_error,
+                                &mut on_decode,
+                            );
+                        }
+                    }
+                }
                 if config.hybrid_experiment
                     && experiment_rx.is_none()
                     && first_error.is_none()
@@ -961,11 +1008,11 @@ impl HybridStreamDecodeSession {
                         Err(error) => diagnostics.experiment.error = Some(error),
                     }
                 }
-                // Gaussian-channel recovery is terminal: all previous messages
-                // have already been published, and its AP context is read-only.
+                // Gaussian-channel recovery retains its read-only AP context.
                 if diagnostics.experiment.error.is_none() && output_error.is_none() {
                     let result = guard_worker(|| {
                         Ok(crate::decode::experiment::recover_polar(
+                            &cache,
                             crate::decode::experiment::ExperimentInput {
                                 samples,
                                 baseline,
@@ -1016,10 +1063,53 @@ impl HybridStreamDecodeSession {
                     }
                 }
             }
+            // Files give every existing path publication priority. Drain even
+            // when a deadline was reached during a previous tail recovery.
+            if first_error.is_none()
+                && output_error.is_none()
+                && diagnostics.experiment.error.is_none()
+            {
+                let worker = field_worker.or_else(|| {
+                    (stage == Stage::Serial && within_budget()).then(|| {
+                        field::launch(
+                            scope,
+                            stage,
+                            None,
+                            samples,
+                            &config,
+                            history,
+                            field_deadline,
+                            &cache,
+                        )
+                    })
+                });
+                if let Some(worker) = worker {
+                    match worker.finish(|row| {
+                        field::publish_row(
+                            &mut ledger,
+                            &mut experiment_rows,
+                            row,
+                            &mut output_error,
+                            &mut on_decode,
+                        )
+                    }) {
+                        Ok(report) => diagnostics.experiment.field = report,
+                        Err(e) => diagnostics.experiment.error = Some(e),
+                    }
+                }
+            }
         });
         let baseline = baseline.unwrap_or_default();
         let w_rows = w_rows.unwrap_or_default();
         let j_rows = j_rows.unwrap_or_default();
+        if stage >= Stage::Terminal
+            && config.lft8apon
+            && !config.lapcqonly
+            && first_error.is_none()
+            && output_error.is_none()
+        {
+            self.field_history.observe(timestamp, &w_rows, &j_rows);
+        }
         diagnostics.recovered_rows = ledger
             .tagged()
             .iter()
@@ -1596,3 +1686,6 @@ mod tests {
         assert!(!evidence.rows()[0].import_eligible);
     }
 }
+
+#[cfg(test)]
+mod stage_replay_tests;

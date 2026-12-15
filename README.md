@@ -76,7 +76,7 @@ Each mode replays the same 144 synthetic FT8 recordings under selected
 weak-signal and interference conditions. The test scores known targets by
 message, frequency and timing.
 
-![Known targets recovered out of 144: WSJT-X 50, WSJT-X+ 66, JTDX 30, Hybrid 66, Hybrid + exp 104.](site/synthetic.svg)
+![Known targets recovered out of 144: WSJT-X 50, WSJT-X+ 66, JTDX 30, Hybrid 66, Hybrid + exp 119.](site/synthetic.svg)
 
 *Each 15-second input starts a fresh session.*
 
@@ -86,9 +86,10 @@ incorrect message. The recovery rates apply to these controlled conditions.
 ### Real recording test
 
 Each mode replays all 19 slots of `230208_140300.wav` in one continuous session.
-The total adds reference matches and known errors per slot.
+All modes use the same reference set, including 10 messages added after manual
+review. Totals include reference matches and known errors, excluding pending rows.
 
-![Reviewed recording outputs: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 488.](site/recording.svg)
+![Reviewed recording outputs: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 501.](site/recording.svg)
 
 | Mode | Total | Reference matches | Known errors |
 |---|---:|---:|---:|
@@ -96,12 +97,13 @@ The total adds reference matches and known errors per slot.
 | WSJT-X+ | 468 | 468 | 0 |
 | JTDX | 455 | 453 | 2 |
 | Hybrid | 486 | 484 | 2 |
-| Hybrid + exp | 488 | 486 | 2 |
+| Hybrid + exp | 501 | 499 | 2 |
 
 JTDX, Hybrid and Hybrid + exp produced the same two known errors through the
 JTDX path. The replay uses the fixed 2022 CallDB and one JTDX partition.
 
 [Recording reference rows](crates/ft8rs-core/tests/ft8/230208_140300.csv) ·
+[Review supplement](crates/ft8rs-core/src/decode/experiment/INTEGRATION.md#recording-review-supplement) ·
 [Validation conditions](docs/VALIDATION.md#historical-recordings) ·
 [Homepage comparison](https://ft8.rs/en/#sensitivity)
 

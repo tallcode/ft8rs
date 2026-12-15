@@ -5,7 +5,8 @@ mod receiver;
 use crate::stream::session::StreamDecodedMessage;
 use std::time::Instant;
 
-pub use receiver::ExperimentDiagnostics;
+pub(crate) use receiver::{field, valid_tones};
+pub use receiver::{field::FieldDiagnostics, ExperimentDiagnostics};
 pub(crate) use receiver::{recover_drift, recover_impulses, recover_polar, PolarApContext};
 
 /// Immutable slot inputs. Baseline rows supply original tones, never re-encoded

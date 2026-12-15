@@ -5,6 +5,12 @@ use super::ExperimentInput;
 use crate::stream::session::StreamDecodedMessage;
 #[path = "drift.rs"]
 mod drift;
+#[path = "field/mod.rs"]
+pub(crate) mod field;
+#[path = "field_ap.rs"]
+mod field_ap;
+#[path = "field_floor.rs"]
+mod field_floor;
 #[path = "impulse.rs"]
 mod impulse;
 pub(crate) use drift::recover_drift;
@@ -12,7 +18,7 @@ pub(crate) use drift::recover_drift;
 mod polar;
 #[path = "waveform.rs"]
 mod waveform;
-pub(crate) use polar::{recover as recover_polar, ApContext as PolarApContext};
+pub(crate) use polar::{recover_cached as recover_polar, ApContext as PolarApContext};
 use rustfft::{num_complex::Complex64 as C, FftPlanner};
 use std::cell::OnceCell;
 use std::f64::consts::TAU;
@@ -32,6 +38,8 @@ const PULSE_CANDIDATES: usize = 32;
 const MAX_FEC_PER_CANDIDATE: usize = 4 * 4 + 8;
 #[derive(Clone, Debug, Default)]
 pub struct ExperimentDiagnostics {
+    /// Separate finite budget, overlapped with baseline reception.
+    pub field: field::FieldDiagnostics,
     pub fec_calls: usize,
     pub tentative_rows: usize,
     pub rejected_rows: usize,
@@ -657,16 +665,30 @@ fn row_identity(a: &Row, b: &Row) -> bool {
                 && px != "...")
     })
 }
-fn discover(audio: &[f64], low: f64, high: f64) -> (Vec<Band>, Vec<Candidate>) {
-    let mut bands = Vec::new();
-    let mut candidates = Vec::new();
-    let mut planner = FftPlanner::<f64>::new();
-    let fft = planner.plan_fft_forward(64);
+fn slot_fft(audio: &[f64]) -> Vec<C> {
     let mut input: Vec<C> = audio.iter().map(|&x| C::new(x, 0.0)).collect();
     input.resize(180000, C::new(0.0, 0.0));
-    planner.plan_fft_forward(180000).process(&mut input);
+    FftPlanner::new()
+        .plan_fft_forward(180000)
+        .process(&mut input);
+    input
+}
+
+fn discover(audio: &[f64], low: f64, high: f64) -> (Vec<Band>, Vec<Candidate>) {
+    discover_spectrum(&slot_fft(audio), audio.len(), low, high)
+}
+
+fn discover_spectrum(
+    input: &[C],
+    observed: usize,
+    low: f64,
+    high: f64,
+) -> (Vec<Band>, Vec<Candidate>) {
+    let mut bands = Vec::new();
+    let mut candidates = Vec::new();
+    let fft = FftPlanner::<f64>::new().plan_fft_forward(64);
     for bi in 0..28 {
-        let band = Band::from_fft(&input, 250.0 + 100.0 * bi as f64, audio.len());
+        let band = Band::from_fft(input, 250.0 + 100.0 * bi as f64, observed);
         let mut powers = vec![[0.0; 64]; 372];
         for (step, row) in powers.iter_mut().enumerate() {
             let mut z = vec![C::new(0.0, 0.0); 64];
@@ -1279,7 +1301,7 @@ fn native_models(
     models
 }
 
-fn valid_tones(tones: &[i32; 79]) -> bool {
+pub(crate) fn valid_tones(tones: &[i32; 79]) -> bool {
     tones.iter().all(|&tone| (0..8).contains(&tone))
         && [0, 36, 72]
             .iter()

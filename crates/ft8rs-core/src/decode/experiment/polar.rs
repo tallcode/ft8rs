@@ -112,7 +112,18 @@ pub(super) fn hints(context: ApContext<'_>, frequency: f64) -> Vec<Hint> {
 }
 
 /// Runs after all previous experimental publications; accepted rows never seed AP.
-pub(crate) fn recover(
+#[cfg(test)]
+pub(super) fn recover(
+    input: ExperimentInput<'_>,
+    context: ApContext<'_>,
+    previous: &ExperimentDiagnostics,
+    emit: &mut dyn FnMut(&StreamDecodedMessage),
+) -> Option<ExperimentDiagnostics> {
+    recover_cached(&field::Cache::default(), input, context, previous, emit)
+}
+
+pub(crate) fn recover_cached(
+    cache: &field::Cache,
     input: ExperimentInput<'_>,
     context: ApContext<'_>,
     previous: &ExperimentDiagnostics,
@@ -137,7 +148,15 @@ pub(crate) fn recover(
         return None;
     }
     let audio: Vec<f64> = samples.iter().map(|&x| f64::from(x)).collect();
-    let (bands, candidates) = discover(&audio, input.low, input.high);
+    // Never wait for a slower independent worker.
+    let own;
+    let (bands, candidates) = match cache.prepared() {
+        Some(raw) => raw,
+        None => {
+            own = discover(&audio, input.low, input.high);
+            &own
+        }
+    };
     let mut report = previous.clone();
     let initial_calls = report.fec_calls;
     let mut emitted: Vec<Row> = Vec::new();

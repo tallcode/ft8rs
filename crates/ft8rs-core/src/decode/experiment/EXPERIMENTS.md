@@ -1,6 +1,8 @@
 # Hybrid 自研专项分支实验 2026 10 29
 
-本文记录整理前冻结版本的测量。其源码、参数、旧命名和数值保持为历史记录；当前模块位于 `decode/experiment/`，使用 `--hybrid-experiment` 和 `exp` 日志标记，见 [当前基础说明](README.md)。
+本文记录 2026 年 10 月冻结版本的测量，保留当时的源码名称、参数和数值。
+当前实现见[接收流程](README.md)和 [v9 集成评测](INTEGRATION.md)。
+下文的归档路径均相对于本地 `experiments/single-slot/campaigns/`，该目录不随 Git 分发。
 
 第一版自研接收 DSP 已接入 Hybrid 的私有可选分支。新种子确认支持保留三类能力：稳定相位弱信号、稳定 CW 干扰下的解码，以及部分强 FT8 重叠恢复。在 144 个有目标的合成组合中，现有 Hybrid 恢复 50 个目标，加入分支后恢复 102 个，新增 52 个；全部 192 个合成组合未观察到错误消息，原有 Hybrid 输出逐条保留。这个场景组合有意覆盖专项，不代表一般无线电接收性能翻倍。
 
@@ -20,7 +22,7 @@
 
 ## 确认条件
 
-- 冻结版本为 `hybrid-specialist-v1`，源文件及可执行文件哈希保存在 [冻结清单](../../../../../experiments/single-slot/campaigns/02-hybrid-specialist/freeze-hybrid-specialist-v1.json)。
+- 冻结版本为 `hybrid-specialist-v1`，源文件及可执行文件哈希保存在 冻结清单 `02-hybrid-specialist/freeze-hybrid-specialist-v1.json`。
 - 开发根种子为 2026106991；冻结后才使用确认根种子 2026108991，三个负例根种子为 2026109041、2026109051、2026109061。冻结后没有改变 DSP 参数。
 - 共 192 个合成组合，包含 144 个有目标组合和 48 个无目标控制组合。相同种子在不同 SNR 和场景间复用，不能把所有组合视为独立概率样本。
 - 音频为 12 kHz 单声道，完整时隙 180000 个样本。先量化为同一份 float32 音频再交给每条路径，确认输入另存完整 WAV。没有将生成器的呼号、目标频率、时间、漂移或发送比特传给自研搜索。
@@ -73,7 +75,7 @@
 
 原有一条 E 标记输出继续保留，没有计入正确参考。缺少标注不能证明上述新增是真的，也不能仅凭呼号外观判为错误。当前真实录音结果支持保留研究分支和继续核验，默认开关保持关闭。
 
-冷启动逐时隙回放不能直接与产品持久会话的历史 430/431 等基线比较。完整逐条差异在 [录音分析](../../../../../experiments/single-slot/campaigns/02-hybrid-specialist/analysis/hybrid-specialist-files-v1.json)。
+冷启动逐时隙回放不能直接与产品持久会话的历史 430/431 等基线比较。完整逐条差异在 录音分析 `02-hybrid-specialist/analysis/hybrid-specialist-files-v1.json`。
 
 ## 回调和计算时间
 
@@ -87,11 +89,17 @@
 
 本机检查已完成：核心 fast 回归 198 项通过；最终频带边界检查后新增三项专项测试再次通过；workspace fast 单测除首次沙箱禁止创建 UDP socket 外均通过，该单项在允许本机回环后重跑通过。核心 release 完整回归包含所有 ignored 门禁，共 209 项通过、零失败。格式检查和 workspace all-target Clippy 的 `-D warnings` 通过。
 
-[完成审计](../../../../../experiments/single-slot/campaigns/02-hybrid-specialist/analysis/hybrid-specialist-v1-audit.json) 核对了 117 个冻结源文件、全部 82 个受保护原版文件、二进制和 CallDB 哈希、192 个输入 WAV、36 个录音任务与逐条输出保留，均通过。第一次沙箱 socket 失败记录与成功重跑日志均保留，不删除失败记录。
+完成审计 `02-hybrid-specialist/analysis/hybrid-specialist-v1-audit.json` 核对了 117 个冻结源文件、全部 82 个受保护原版文件、二进制和 CallDB 哈希、192 个输入 WAV、36 个录音任务与逐条输出保留，均通过。第一次沙箱 socket 失败记录与成功重跑日志均保留，不删除失败记录。
 
-两轮实验永久入口位于 [实验目录](../../../../../experiments/single-slot/README.md) 的 `campaigns/`：第一轮 `01-single-slot-research` 保留全部现存初始资料的完整压缩包与哈希清单，包括失败版本和中断记录；第二轮 `02-hybrid-specialist` 保留当前冻结代码、二进制、私有 CallDB、输入、输出和诊断。生成音频与构建产物被 Git 忽略，但实际保存在仓库磁盘目录中。仅推送源代码不能替代对这些文件的备份。新合成音频属于可再生资源，不提交 Git；生成器、种子、参数、哈希与小型结果进入版本管理，现存本地音频仍保留。历史录音与已有参考夹具沿用原有管理。
+两轮实验入口保存在本机 `experiments/single-slot/README.md`。第一轮
+`01-single-slot-research` 保留现存初始资料的完整压缩包与哈希清单，包括失败版本和中断记录。
+第二轮 `02-hybrid-specialist` 保留冻结代码、二进制、私有 CallDB、输入、输出和诊断。
+实验目录由 Git 忽略，源代码提交不能替代这些本地文件的独立备份。
+历史录音和已有参考夹具沿用其原有管理方式。
 
-原始 [合成分析](../../../../../experiments/single-slot/campaigns/02-hybrid-specialist/analysis/hybrid-specialist-v1.json) 和 [录音分析](../../../../../experiments/single-slot/campaigns/02-hybrid-specialist/analysis/hybrid-specialist-files-v1.json) 可逐格核对上面的数字。没有删除、改写此前完成的原始运行目录，也没有用新增结果抵消丢失或错误。
+第二轮 `analysis/` 中的 `hybrid-specialist-v1.json` 与
+`hybrid-specialist-files-v1.json` 分别记录合成分析和录音分析，可逐格核对。
+此前完成的原始运行目录保持不变。新增结果、丢失与错误分别计数。
 
 ## 后续人工补充标注（2026-10-29）
 
@@ -99,4 +107,4 @@
 `ON7RED CU3HN HM68`、`EA1HBW CU3HN HM68`，以及第三轮新增的
 `G5AT SP9WZO R-10` 为补充标注。来源记为 `user-review`；原始 CSV、
 两轮冻结数据和测量输出保持原样。详见[第三轮开发报告](DEVELOPMENT.md)及
-[补充标注记录](../../../../../experiments/single-slot/campaigns/03-experiment-development/annotations/recordings-user-review.json)。
+补充标注记录 `03-experiment-development/annotations/recordings-user-review.json`。

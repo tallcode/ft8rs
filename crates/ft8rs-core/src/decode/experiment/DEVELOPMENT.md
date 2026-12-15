@@ -1,9 +1,12 @@
 # Hybrid experiment full development — 2026-10-29
 
+This report describes the October build. See the [current receiver](README.md)
+and [v9 evaluation](INTEGRATION.md) for the production flow and later results.
+
 The pre-development checkpoint `e692a160e7d14fa1a27afa147be9b0aa7706c7d7`
 was committed and pushed before product work. Campaigns 01 and 02 are unchanged.
-The new work and all successful/failed measurement builds belong to
-[campaign 03](../../../../../experiments/single-slot/campaigns/03-experiment-development/README.md).
+The local archive `experiments/single-slot/campaigns/03-experiment-development/`
+contains the work and all successful and failed measurement builds.
 The earlier [campaign 02 report](EXPERIMENTS.md) remains historical evidence.
 
 ## Delivered behavior

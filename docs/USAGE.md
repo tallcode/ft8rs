@@ -292,8 +292,9 @@ geographic filter are documented in [validation](VALIDATION.md) and the
 
 For Hybrid, the GUI exposes **Exp. decoder** at the bottom of Decode
 settings.
-It is disabled by default and saved across restarts. Enabling it adds the
-independent stable weak-signal/interference receiver; supplementary lines end in
+It is disabled by default and saved across restarts. It adds weak-signal,
+interference and time-varying multipath recovery. With AP enabled, it can also
+retry weak candidates using limited callsign hints. Supplementary lines end in
 `exp`. Native callbacks still arrive first. The branch uses the remaining soft
 budget up to roughly ten seconds from slot processing start in file/CLI mode.
 GUI monitoring additionally enforces the hard process deadline below. See the [receiver design and evidence](../crates/ft8rs-core/src/decode/experiment/README.md).

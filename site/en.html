@@ -53,16 +53,16 @@
         <h3 id="synthetic">Synthetic data test</h3>
         <p>We replayed the same 144 FT8 recordings with the five decoder configurations shown below. They cover stable weak signals and selected interference conditions, with known target messages, frequencies and timing.</p>
         <figure class="sensitivity-chart">
-          <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="348" alt="Of 144 test cases, WSJT-X recovered 50 targets, WSJT-X+ recovered 66 targets, JTDX recovered 30 targets, Hybrid recovered 66 targets, Hybrid + exp recovered 104 targets.">
+          <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="348" alt="Of 144 test cases, WSJT-X recovered 50 targets, WSJT-X+ recovered 66 targets, JTDX recovered 30 targets, Hybrid recovered 66 targets, Hybrid + exp recovered 119 targets.">
           <figcaption>The chart shows known targets recovered out of 144. Each 15-second input starts a fresh session.</figcaption>
         </figure>
         <p>Each recording combines a generated FT8 waveform (produced by an implementation based on WSJT-X's <code>gen_ft8wave.f90</code>) with synthetic noise, a continuous tone, or overlapping signals. The generator chooses target callsigns and grids independently. The original message, frequency and timing provide the reference for scoring. Another 48 recordings without target messages check for false decodes. The chart counts the 144 known targets. No incorrect messages were observed from any mode across these 192 recordings.</p>
         <p>These conditions were deliberately chosen for the experiment. In everyday reception, weak signals often face changing fading, drift and interference; they are rarely this stable or controlled. The increase shown here cannot be used to predict real-world decode rates, and it does not mean every receive slot will yield more messages.</p>
 
         <h3 id="recording">Real recording test</h3>
-        <p>Each mode replays the same 19 slots from a real recording in one continuous session. Totals in the chart and table are the sum of reference matches and known errors.</p>
+        <p>Each mode replays the same 19 slots in one continuous session. The reference set includes 10 additional messages accepted on manual review. Totals include reference matches and known errors, excluding pending rows.</p>
         <figure class="sensitivity-chart">
-          <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="348" alt="Reviewed output rows from the long recording replay: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 488.">
+          <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="348" alt="Reviewed output rows from the long recording replay: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 501.">
         </figure>
         <div class="comparison-table-scroll">
           <table class="comparison-table">
@@ -72,7 +72,7 @@
               <tr><th scope="row">WSJT-X+</th><td>468</td><td>468</td><td>0</td></tr>
               <tr><th scope="row">JTDX</th><td>455</td><td>453</td><td>2</td></tr>
               <tr><th scope="row">Hybrid</th><td>486</td><td>484</td><td>2</td></tr>
-              <tr><th scope="row">Hybrid + exp</th><td>488</td><td>486</td><td>2</td></tr>
+              <tr><th scope="row">Hybrid + exp</th><td>501</td><td>499</td><td>2</td></tr>
             </tbody>
           </table>
         </div>
@@ -135,7 +135,7 @@
           <dd>
             Runs one WSJT-X+ path and two JTDX paths, then merges their results and removes duplicates. The primary WSJT-X+ path automatically uses compatibility recovery (Pc) and candidate retry (Pr), including the weak CQ search. The JTDX paths use the original audio and audio with automatic gain adjustment. Running these paths together uses more computing resources. Hybrid automatically runs <strong>cross cancellation (SIC)</strong>: it cancels an already decoded signal from a copy of the audio, then searches for messages that signal may have masked.
             <ul>
-              <li><strong>Experimental decoder:</strong> Off by default. Enable <strong>Exp. decoder</strong> in <strong>Settings → Decode</strong> to use the <strong>Hybrid + exp</strong> benchmark mode. It tries to recover stable weak signals and messages affected by single-tone interference or overlapping FT8 signals. Baseline results appear first. Additional results may appear several seconds later. Background work for the slot may take around 10 seconds or longer.</li>
+              <li><strong>Experimental decoder:</strong> Off by default. Enable <strong>Exp. decoder</strong> in <strong>Settings → Decode</strong> to use the <strong>Hybrid + exp</strong> benchmark mode. It can recover weak signals affected by interference, fading or multipath. Baseline results appear first. Additional results may appear several seconds later. Background work for the slot may take around 10 seconds or longer.</li>
             </ul>
           </dd>
           <dt>DX</dt>

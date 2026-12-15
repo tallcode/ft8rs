@@ -28,30 +28,32 @@ for the current allocation and the split of overlapping research plans.
 
 ## Optional specialist branch
 
-`--profile hybrid --hybrid-experiment` enables the ft8rs single-slot receive DSP.
+`--profile hybrid --hybrid-experiment` enables the ft8rs experimental receiver.
 It is disabled by default and has no standalone profile or public decoder API.
-The GUI exposes **Experimental decoder** in Hybrid's Decode settings.
+The GUI exposes **Exp. decoder** in Hybrid's Decode settings.
 The recording marker with the experimental decoder and both Plus recovery
 steps enabled is `Hecr`. Hybrid starts downstream work when the Plus baseline
 and compatibility callbacks finish. Final-stage retry results stay out of SIC
 inputs, passive evidence and the live a7 history. Both Hybrid modes run the
 standalone Plus weak-CQ search after the local and adaptive retry, with a
 private bank for soft information from the preceding same-sequence slot.
-See [specialist implementation](src/decode/experiment/README.md)
-for the independent front end, soft metrics, conditional waveform admission,
-single residual search and known limitations.
+See the [experimental receiver](src/decode/experiment/README.md) for the
+signal path, acceptance checks and evidence.
 
-The specialist starts after the three native workers and their streaming
-callbacks finish, using isolated audio and a baseline snapshot. It can run
-alongside the SIC tail. In supervised live mode, it uses the remaining slot
-budget and sends accepted rows through the same ledger as the other branches.
-File mode buffers specialist output until native/SIC publications complete. Tagged rows use
-`Experiment` / CLI/GUI marker `exp`; passive specialist evidence cannot create
-independent confirmation or import a hash entry. `StreamDecodeConfig::hybrid_sic`
-controls the cross-decoder cancellation; the specialist has its own residual
-search. The specialist diagnostic is available in
-`HybridSlotDiagnostics.experiment`. Neither its work budget nor an in-flight
-native call guarantees a hard wall-clock completion limit.
+The field worker starts alongside native decoding on a private audio copy.
+Its blind search uses only the current slot. With AP enabled, terminal retries
+can use a corroborated sender from 30 seconds earlier. The original experimental
+worker starts after the three native workers finish, using a separate copy
+and a baseline snapshot. It can overlap the SIC tail. Both workers can reuse
+read-only spectrum data without waiting for each other.
+
+Native callbacks keep priority. The existing experimental pass publishes
+before field results, preserving its waveform fits. All supplementary rows
+use the Hybrid ledger and carry `Experiment` (CLI/GUI suffix `exp`). They
+cannot establish independent confirmation or update native AP or hash memory.
+`StreamDecodeConfig::hybrid_sic` controls cross-decoder cancellation independently
+of these searches. `HybridSlotDiagnostics.experiment.field` reports field work
+separately from the original experimental pass. Their elapsed times can overlap.
 
 ## Baseline and ownership
 

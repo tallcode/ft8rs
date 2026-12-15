@@ -32,8 +32,8 @@ target rows. Explicit zero is machine-dependent automatic selection. The
 shipped runtime CallDB is a different snapshot and can change results. Do not
 replace either database to make a test pass.
 
-CSV `Extra` lists the decoders that produced each reference row in the fixed
-replay, separated by `|`:
+CSV `Extra` records the profiles required to retain each row in the fixed
+regression suite. The markers are separated by `|`.
 
 | Marker | Interpretation |
 |---|---|
@@ -43,7 +43,7 @@ replay, separated by `|`:
 | `J` | JTDX |
 | `H` | Hybrid with the shared `Pc` and `Pr` enabled |
 | `Hecr` | Hybrid with experimental decoding and the shared `Pc` and `Pr` enabled |
-| blank | Reviewed reference message, absent from this fixed replay |
+| blank | Reviewed reference message without a required profile |
 
 The current fixed replay uses `ALLCALL7.TXT.2022`, 100–3000 Hz for the short
 recording, 200–3000 Hz for the long recording, and one JTDX partition. Reviewed
@@ -64,15 +64,25 @@ records the observations. On the long recording, `Hecr` retains
 all 479 reference rows from experimental Hybrid before candidate retry was
 enabled, and adds seven reference rows through `Pr`.
 
-The homepage replays use the GUI defaults for all five modes, with AP on and
-SWL off. Ordinary Hybrid and Hybrid + exp both enable compatibility recovery,
-candidate retry and cross cancellation. The shared weak-CQ search recovered
-the synthetic `CQ EA9SQY MQ71` target at −22 dB in ordinary Hybrid, matching
-standalone WSJT-X+ at 66 of 144 known targets. The synthetic callsign and grid
-are generated independently. The staged 19-slot replay with the 2022 CallDB
-added eight already-reviewed reference rows to ordinary Hybrid when its
-candidate retry was enabled. The experimental mode found two further
-reference rows. Sharing the weak-CQ search preserved those recording results.
+### Homepage comparison
+
+The five profiles use the GUI defaults, with AP on and SWL off. Ordinary
+Hybrid and Hybrid + exp enable compatibility recovery, candidate retry and
+cross cancellation. The 19-slot replay uses one continuous session per
+profile, the staged receive calls and the 2022 CallDB. Each output is checked
+against the same set of UTC slot and message pairs regardless of its CSV
+profile markers.
+
+The 2026-12-15 replay retained all 486 required `Hecr` rows and matched three
+more rows already in the CSV. The [review supplement](../crates/ft8rs-core/src/decode/experiment/INTEGRATION.md#recording-review-supplement)
+adds ten manually accepted messages for 499 matches. The chart reports 501
+reviewed rows including two known errors. Three pending rows from the 504
+raw Hybrid + exp callbacks are excluded. The fixed CSV and regression
+requirements remain unchanged.
+
+The [synthetic replay](../crates/ft8rs-core/src/decode/experiment/INTEGRATION.md#homepage-synthetic-replay)
+uses a fresh session for each of 144 target inputs and 48 controls. Hybrid +
+exp recovered 119 targets. The chart counts target recoveries only.
 
 The 2026-11-09 review leaves `CQ 001 IZ7MMG 549 2025` at 14:03:45 UTC
 unconfirmed. The known errors remain `CQ Z3BZW FL21` at 14:04:00 UTC and
