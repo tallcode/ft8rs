@@ -86,7 +86,7 @@ cat > "$CONTENTS/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>ft8.rs captures audio from your selected input device to decode FT8 signals.</string>
+    <string>ft8.rs captures audio from your selected input device to decode FT8 and FT4 signals.</string>
 </dict>
 </plist>
 PLIST

@@ -126,6 +126,10 @@ class PackageReleaseTests(unittest.TestCase):
                 self.assertIn(info["version"], readme)
                 self.assertIn(info["commit"], readme)
                 self.assertIn("--start-time 261103_120000", readme)
+                self.assertIn("7.5 seconds for FT4", readme)
+                self.assertIn("--mode ft4 --profile hybrid", readme)
+                self.assertIn("--mode ft4 --start-time 120007.5", readme)
+                self.assertIn("DX requires FT8", readme)
                 if platform == "windows":
                     self.assertIn("Double-click ft8rs.exe", readme)
                     self.assertIn(r".\ft8rs-cli.exe monitor", readme)
