@@ -67,7 +67,10 @@ work here. Keep the following order.
    on the input and, when available, the native residual. Tracking may also
    refine the frequency of the first reported native row in step 1. Only
    the callback copy receives that frequency and `Experiment` provenance.
-   Cancellation retains the original hit.
+   Cancellation retains the original hit. The same switch enables
+   [waveform checks](../experiment/ft4/trial.rs) for weak shifted-window
+   and drift retries. Keep DT relative to the supplied samples and retain
+   the original retry provenance when publishing an accepted hit.
 
 A supplied recovery deadline limits optional work. The FT4 coordinator
 checks it between passes and during recovery, leaving native searches intact.

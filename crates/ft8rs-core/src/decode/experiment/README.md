@@ -44,7 +44,7 @@ time through the return of the slot call.
 ## FT4
 
 The [FT4 session](../../stream/ft4.rs) processes a 7.5 s slot in one stage
-(90,000 samples at 12 kHz). Hybrid calls the receiver at two points.
+(90,000 samples at 12 kHz). Hybrid calls the receiver at three points.
 
 1. **Frequency tracking during publication.** For a previously unseen
    native message, [tracking](ft4/tracking.rs) uses the original codeword
@@ -53,7 +53,12 @@ The [FT4 session](../../stream/ft4.rs) processes a 7.5 s slot in one stage
    copy receives the corrected frequency and `Experiment` provenance.
    The stored native hit keeps its frequency and codeword for cancellation.
    Message text, SNR and DT stay unchanged.
-2. **Supplemental recovery.** After the ordinary retries,
+2. **Shifted windows.** After restoring DT, [trial checks](ft4/trial.rs)
+   verify weak supplemental hits against the original samples. Nearby
+   native energy can dominate a phase test, so skip that test when a
+   native carrier overlaps the retry. The same module checks weak drift
+   hits on the corresponding compensated samples.
+3. **Supplemental recovery.** After the ordinary retries,
    [FT4 Hybrid](../hybrid/ft4.rs) runs linear [drift compensation](ft4.rs),
    [coherent acquisition](ft4/coherent.rs) and quadratic compensation in
    that order, subject to the supplied deadline. Compensated views use
@@ -69,6 +74,24 @@ pass requires AP, depth of at least three and `ncontest < 6`. With
 `lapcqonly`, this pass considers only the CQ subcode. CRC is part
 of the code construction, so acceptance also checks received signal support.
 Repeated trials on one recording do not supply independent confirmations.
+
+[Verification](ft4/coherent/verify.rs) compares ambiguous subcodes
+against [rival codewords](ft4/subcode/rivals.rs) using shared observations.
+It checks the payload margin, [whole-frame fit](ft4/coherent/verify/frame_fit.rs)
+and [tone transitions](ft4/coherent/verify/edges.rs). The latter use
+forward and backward likelihoods over the four tones. A weak local margin
+on a non-CQ word requires a clear lead over a competing transition fit.
+Only marginal non-CQ results enter the extended list search. A smoothed,
+bounded call-shape weight uses aggregate prefix and suffix-length counts.
+It can favor common prefixes, so preserve rare-call coverage when changing
+it. No complete calls are looked up for this check.
+
+For weak unassisted FEC, check for a stronger synchronization position a
+tone away. When both calls remain unresolved, compare the raw waveform
+score with strictly repacked alternatives without using call-shape weights.
+All rivals stay private. Only the original candidate may be published.
+A deadline can truncate optional comparisons. Never treat an incomplete
+comparison as evidence against a hit.
 
 Deep searches can run concurrently. Only the caller accepts results in
 candidate order and publishes the ready prefix. FT4 deduplicates by message

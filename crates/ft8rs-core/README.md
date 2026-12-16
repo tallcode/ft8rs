@@ -49,7 +49,8 @@ Use one `ProfileStreamDecodeSession` per stream. Supply 90,000 mono samples
 at 12 kHz per 7.5-second UTC slot. FT4 supports WSJT-X, WSJT-X+, JTDX and Hybrid.
 The optional `hybrid_experiment` field enables coherent weak-signal recovery,
 searches for stations masked by stronger signals and compensation for linear
-and quadratic frequency drift in Hybrid. Results marked `Experiment` include
+and quadratic frequency drift in Hybrid. The branch checks weak retries
+and ambiguous codewords against the slot audio before delivery. Results marked `Experiment` include
 messages for which the experimental branch refined only the frequency.
 FT4 does not support DX. Check `mode.supports(profile)` before creating a
 session. Select a new session when changing modes. A time such as `120007.5`

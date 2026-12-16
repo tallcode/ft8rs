@@ -222,12 +222,23 @@ impl Stability {
     }
 }
 
+mod rivals;
+pub(super) use rivals::{add_rivals, extend, gap, opposition, standard, weight};
+
+pub(super) struct Candidate {
+    pub msg: String,
+    pub score: f32,
+    pub word: Bits,
+    pub suffix: u16,
+    pub check_margin: bool,
+}
+
 pub(super) fn search(
     d: &[[f32; 4]; 87],
     sync: f32,
     cq_only: bool,
     peaks: &mut Stability,
-) -> Option<(String, f32)> {
+) -> Option<Candidate> {
     let scale = rms(d);
     if sync < 2.55 || !(0.01..=2.5).contains(&scale) {
         return None;
@@ -299,7 +310,22 @@ pub(super) fn search(
                 b == bits
             })
         {
-            return Some((msg, score));
+            // The report subcode also admits non-report fields. Recheck
+            // marginal candidates against the unconstrained payload.
+            let field = bits[59..74].iter().fold(0u16, |v, &b| 2 * v + b as u16);
+            let clear = if cq {
+                margin >= 0.55 && margin * (sync / scale).min(6.0) >= 3.0
+            } else {
+                (payload >= 9.0 || strong && payload >= 8.9 && sync >= 3.7 * scale)
+                    && (32402..=32505).contains(&field)
+            };
+            return Some(Candidate {
+                msg,
+                score,
+                word,
+                suffix: code.suffix,
+                check_margin: !clear && matches!(code.suffix, 0 | REPORTS | 32402..=32404),
+            });
         }
     }
     None
@@ -357,7 +383,9 @@ mod tests {
             });
             assert_eq!(best_word(code, &d).map(|a| a.0), Some(word), "{msg}");
             assert_eq!(
-                search(&d, 6., false, &mut Stability::default()).unwrap().0,
+                search(&d, 6., false, &mut Stability::default())
+                    .unwrap()
+                    .msg,
                 msg
             );
         }

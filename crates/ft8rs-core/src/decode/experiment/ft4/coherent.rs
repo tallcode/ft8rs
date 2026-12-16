@@ -194,13 +194,20 @@ pub(super) fn code_score(d: &[[f32; 4]], code: &[u8]) -> f32 {
         / (d.len() as f32 * 0.75).sqrt()
 }
 
+mod verify;
+struct Decoded {
+    msg: String,
+    score: f32,
+    unassisted: Option<[u8; 174]>,
+}
+
 fn decode(
     d: &[[f32; 4]; 87],
     gain: f32,
     book: &HashCallBook,
     quality: f32,
     cfg: &StreamDecodeConfig,
-) -> Option<(String, f32)> {
+) -> Option<Decoded> {
     let raw = likelihood(d, gain);
     // Only protocol fields are constrained. Never guess a station or grid.
     // Unconstrained, standard CQ, then RR73, RRR and 73.
@@ -241,10 +248,22 @@ fn decode(
             continue;
         }
         if let Some(msg) = packjt77::unpack77(&bits, Some(&book.clone_book())) {
-            return Some((msg, score));
+            return Some(Decoded {
+                msg,
+                score,
+                unassisted: if suffix == 0 {
+                    r.cw.as_slice().try_into().ok()
+                } else {
+                    None
+                },
+            });
         }
     }
-    super::cq::search(d, &raw, quality)
+    super::cq::search(d, &raw, quality).map(|(msg, score)| Decoded {
+        msg,
+        score,
+        unassisted: None,
+    })
 }
 
 // Refine the timing by 1/36 symbol and the carrier by 1/40 Hz on
@@ -368,21 +387,38 @@ fn search(
                 continue;
             }
             let d = data(frame);
-            let result = if deep {
-                let regular = if regular_sync && (fade || !c.primary) {
-                    decode(&d, gain, book, quality, cfg)
+            let observation = verify::Observation {
+                audio,
+                t: t0,
+                hz: freq,
+                sigma: c.sigma,
+                deadline,
+            };
+            let regular = if !deep || regular_sync && (fade || !c.primary) {
+                decode(&d, gain, book, quality, cfg)
+            } else {
+                None
+            };
+            let result = if let Some(hit) = regular {
+                if let Some(word) = &hit.unassisted {
+                    if observation.ambiguous_fec(word, &hit.msg, hit.score < 10. * energy) {
+                        return None;
+                    }
+                }
+                Some((hit.msg, hit.score))
+            } else if deep && cfg.lft8apon && cfg.ndepth >= 3 && cfg.ncontest < 6 {
+                if let Some(hit) = super::subcode::search(&d, quality, cfg.lapcqonly, &mut peaks) {
+                    // Stop this carrier on a conflict. Another projection
+                    // of the same samples cannot resolve the ambiguity.
+                    if observation.ambiguous_subcode(&hit) {
+                        return None;
+                    }
+                    Some((hit.msg, hit.score))
                 } else {
                     None
-                };
-                regular.or_else(|| {
-                    if cfg.lft8apon && cfg.ndepth >= 3 && cfg.ncontest < 6 {
-                        super::subcode::search(&d, quality, cfg.lapcqonly, &mut peaks)
-                    } else {
-                        None
-                    }
-                })
+                }
             } else {
-                decode(&d, gain, book, quality, cfg)
+                None
             };
             if let Some((msg, score)) = result {
                 // Per-symbol real projection SNR is twice Es/N0. Report

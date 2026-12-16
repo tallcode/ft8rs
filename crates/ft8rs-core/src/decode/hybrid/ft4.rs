@@ -1,6 +1,7 @@
 //! Cross-cancel original FT4 codewords once. Neither retries nor experiments
 //! can become cancellation seeds, callbook entries or independent votes.
 use crate::decode::{
+    experiment::ft4::Trial,
     ft4::{receive, subtract::subtract, Hit, Wsjtx},
     jtdx4::Jtdx,
 };
@@ -68,6 +69,11 @@ pub(crate) fn recover(
             &samples[shift..],
             |mut hit| {
                 hit.row.decode.dt += shift as f64 / 12000.;
+                if cfg.hybrid_experiment
+                    && !Trial::Shifted.supported(samples, &hit, native, deadline)
+                {
+                    return Ok(());
+                }
                 hit.row.provenance = StreamDecodeProvenance::CandidateRetry;
                 emit(&hit.row)
             },
@@ -79,6 +85,9 @@ pub(crate) fn recover(
         const SHIFT: usize = 1550;
         receive(&mut state, cfg, &samples[SHIFT..], |mut hit| {
             hit.row.decode.dt += SHIFT as f64 / 12000.;
+            if cfg.hybrid_experiment && !Trial::Shifted.supported(samples, &hit, native, deadline) {
+                return Ok(());
+            }
             hit.row.provenance = StreamDecodeProvenance::CandidateRetry;
             emit(&hit.row)
         })?;
@@ -94,6 +103,9 @@ pub(crate) fn recover(
                     (h.row.decode.freq - hit.row.decode.freq).abs() < 5.
                         && (h.row.decode.dt - hit.row.decode.dt).abs() < 0.048
                 }) {
+                    return Ok(());
+                }
+                if !Trial::Linear.supported(corrected, &hit, native, deadline) {
                     return Ok(());
                 }
                 hit.row.provenance = StreamDecodeProvenance::Experiment;
@@ -127,6 +139,7 @@ pub(crate) fn recover(
                         || native
                             .iter()
                             .any(|h| (h.row.decode.freq - hit.row.decode.freq).abs() < 32.)
+                        || !Trial::Quadratic.supported(corrected, &hit, native, deadline)
                     {
                         return Ok(());
                     }

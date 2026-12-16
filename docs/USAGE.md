@@ -120,7 +120,8 @@ window by about 129 ms. It reports DT relative to the original slot start
 and keeps the first occurrence of each message text in that slot.
 [Hybrid + exp](decoders/HYBRID_EXP.md) adds coherent weak-signal detection,
 recovery near stronger stations and tracking through fading and frequency
-drift. An `exp` row can also be a frequency correction to a native decode.
+drift. It checks weak retries against the received signal and can suppress
+ambiguous supplemental messages. It preserves native results. An `exp` row can also be a frequency correction to a native decode.
 
 Live FT4 decoding starts at the end of capture and streams rows as they
 become available. See [live deadlines](#gui-real-time-deadline-and-comparison-ordering)

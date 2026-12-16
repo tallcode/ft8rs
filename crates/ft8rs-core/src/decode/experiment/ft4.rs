@@ -68,3 +68,19 @@ pub(crate) fn standard_message(msg: &str) -> bool {
     !msg.contains(['<', '>'])
         && crate::decode::packjt77::pack77_strict(msg).is_some_and(|bits| bits[74..] == [0, 0, 1])
 }
+
+mod trial;
+pub(crate) use trial::Trial;
+
+// Map the scrambled codeword to the 87 Gray-coded data tones interleaved
+// with four synchronization blocks. Keep the native codeword untouched.
+fn tones(word: &[u8; 174]) -> [usize; 103] {
+    std::array::from_fn(|i| {
+        if i % 33 < 4 {
+            return coherent::SYNC[i / 33][i % 33];
+        }
+        let j = 2 * (i - 4 * (1 + i / 33));
+        let b = (2 * word[j] + word[j + 1]) as usize;
+        b ^ (b >> 1)
+    })
+}
