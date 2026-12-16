@@ -1,7 +1,7 @@
 #[cfg(feature = "fftw")]
 mod fftw_backend {
+    use crate::util::fft_fftw::{destroy_plan, plan_guard};
     use std::collections::HashMap;
-    use std::sync::Mutex;
 
     const FFTW_ESTIMATE_PATIENT: u32 = 1 << 7;
 
@@ -23,10 +23,7 @@ mod fftw_backend {
         ) -> PlanHandle;
         fn fftw_execute_dft(plan: PlanHandle, input: *const f64, output: *mut f64);
         fn fftw_execute_dft_r2c(plan: PlanHandle, input: *const f64, output: *mut f64);
-        fn fftw_destroy_plan(plan: PlanHandle);
     }
-
-    static PLANNING_MUTEX: Mutex<()> = Mutex::new(());
 
     struct PlanAndBuffers {
         plan: PlanHandle,
@@ -37,17 +34,17 @@ mod fftw_backend {
     impl Drop for PlanAndBuffers {
         fn drop(&mut self) {
             if !self.plan.is_null() {
-                unsafe { fftw_destroy_plan(self.plan) };
+                unsafe { destroy_plan(self.plan) };
             }
         }
     }
 
     impl PlanAndBuffers {
         fn r2c(n: usize) -> Self {
-            let _g = PLANNING_MUTEX.lock().unwrap();
             let mut buf_in = vec![0.0f64; n];
             let mut buf_out = vec![0.0f64; n + 2];
             let plan = unsafe {
+                let _guard = plan_guard();
                 fftw_plan_dft_r2c_1d(
                     n as i32,
                     buf_in.as_mut_ptr(),
@@ -66,11 +63,11 @@ mod fftw_backend {
         }
 
         fn c2c(n: usize, forward: bool) -> Self {
-            let _g = PLANNING_MUTEX.lock().unwrap();
             let mut buf_in = vec![0.0f64; n * 2];
             let mut buf_out = vec![0.0f64; n * 2];
             let sign = if forward { -1 } else { 1 };
             let plan = unsafe {
+                let _guard = plan_guard();
                 fftw_plan_dft_1d(
                     n as i32,
                     buf_in.as_mut_ptr(),
@@ -178,6 +175,8 @@ mod fftw_backend {
                 }
             }
         });
+        re[nh..].fill(0.0);
+        im[nh..].fill(0.0);
     }
 }
 

@@ -30,11 +30,11 @@ extern "C" {
 }
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
-/// Mutex protecting FFTW plan creation (FFTW planner is not thread-safe).
-/// Plan *execution* is thread-safe with ESTIMATE flag, but creating plans
-/// requires serialization. We use a single global mutex for all planning.
+/// FFTW shares planner state across both four2a implementations. Serialize
+/// initialization, configuration, planning and teardown, including TLS drops.
+/// Each worker can still execute its own cached plans without this lock.
 static PLANNING_MUTEX: Mutex<()> = Mutex::new(());
 static FFT_THREADS: AtomicUsize = AtomicUsize::new(1);
 static FFT_PATIENCE: AtomicUsize = AtomicUsize::new(1);
@@ -49,6 +49,7 @@ pub fn set_fft_threads(threads: usize) -> Result<(), String> {
         return Err(format!("--fft-threads is too large: {threads}"));
     }
 
+    let _guard = PLANNING_MUTEX.lock().unwrap();
     let previous = FFT_THREADS.load(Ordering::SeqCst);
     if PLANS_CREATED.load(Ordering::SeqCst) && previous != threads {
         return Err(
@@ -66,6 +67,7 @@ pub fn set_fft_patience(patience: usize) -> Result<(), String> {
         return Err("--patience must be in 0..=4".to_string());
     }
 
+    let _guard = PLANNING_MUTEX.lock().unwrap();
     let previous = FFT_PATIENCE.load(Ordering::SeqCst);
     if PLANS_CREATED.load(Ordering::SeqCst) && previous != patience {
         return Err(
@@ -96,19 +98,17 @@ struct PlanAndBuffers {
 impl Drop for PlanAndBuffers {
     fn drop(&mut self) {
         if !self.plan.is_null() {
-            unsafe { fftw_destroy_plan(self.plan) };
+            unsafe { destroy_plan(self.plan) };
         }
     }
 }
 
 impl PlanAndBuffers {
     fn r2c(n: usize) -> Self {
-        // FFTW planner is not thread-safe — serialize creation
-        let _g = PLANNING_MUTEX.lock().unwrap();
-        prepare_plan_threads();
         let mut buf_in = vec![0.0f64; n];
         let mut buf_out = vec![0.0f64; n + 2]; // (n/2+1) complex = n+2 reals
         let plan = unsafe {
+            let _guard = plan_guard();
             fftw_plan_dft_r2c_1d(
                 n as i32,
                 buf_in.as_mut_ptr(),
@@ -127,13 +127,12 @@ impl PlanAndBuffers {
     }
 
     fn c2c(n: usize, forward: bool) -> Self {
-        let _g = PLANNING_MUTEX.lock().unwrap();
-        prepare_plan_threads();
         let len = n * 2;
         let mut buf_in = vec![0.0f64; len];
         let mut buf_out = vec![0.0f64; len];
         let sign = if forward { -1 } else { 1 };
         let plan = unsafe {
+            let _guard = plan_guard();
             fftw_plan_dft_1d(
                 n as i32,
                 buf_in.as_mut_ptr(),
@@ -164,11 +163,20 @@ fn planning_flags() -> u32 {
     }
 }
 
-fn prepare_plan_threads() {
+pub(crate) fn plan_guard() -> MutexGuard<'static, ()> {
+    let guard = PLANNING_MUTEX.lock().unwrap();
     ensure_fftw_threads_initialized().expect("fftw_init_threads failed");
     let threads = FFT_THREADS.load(Ordering::SeqCst).max(1);
     unsafe { fftw_plan_with_nthreads(threads as i32) };
     PLANS_CREATED.store(true, Ordering::SeqCst);
+    guard
+}
+
+/// # Safety
+/// The caller owns the plan and no transform may still be using it.
+pub(crate) unsafe fn destroy_plan(plan: PlanHandle) {
+    let _guard = PLANNING_MUTEX.lock().unwrap();
+    unsafe { fftw_destroy_plan(plan) };
 }
 
 use std::collections::HashMap;
@@ -278,6 +286,9 @@ pub fn four2a_r2c(re: &mut [f64], im: &mut [f64]) {
             }
         }
     });
+    // FFTW writes only the nonnegative bins. Match four2a's full buffer layout.
+    re[nh..].fill(0.0);
+    im[nh..].fill(0.0);
 }
 
 // ──────────────────────────────── Tests ─────────────────────────────────────
@@ -285,6 +296,49 @@ pub fn four2a_r2c(re: &mut [f64], im: &mut [f64]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::decode::lib_jtdx::four2a as jtdx;
+
+    #[test]
+    fn r2c_clears_unused_bins_in_both_backends() {
+        for transform in [four2a_r2c, jtdx::four2a_r2c] {
+            for n in [31, 32] {
+                let mut re = vec![1.0; n];
+                let mut im = vec![f64::NAN; n];
+                transform(&mut re, &mut im);
+                assert!((re[0] - n as f64).abs() < 1e-9);
+                let nh = n / 2 + 1;
+                assert!(re[nh..].iter().chain(&im[nh..]).all(|&v| v == 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn concurrent_planning_and_teardown_across_decoders() {
+        // Fresh workers exercise both cold caches and thread-local plan drops.
+        let start = std::sync::Barrier::new(4);
+        for _ in 0..3 {
+            std::thread::scope(|scope| {
+                for worker in 0..4 {
+                    let start = &start;
+                    scope.spawn(move || {
+                        let mut re = vec![0.0; 1024];
+                        let mut im = vec![0.0; 1024];
+                        re[0] = 1.0;
+                        start.wait();
+                        if worker % 2 == 0 {
+                            four2a_r2c(&mut re, &mut im);
+                            four2a_c2c(&mut re, &mut im, 1);
+                        } else {
+                            jtdx::four2a_r2c(&mut re, &mut im);
+                            jtdx::four2a_c2c(&mut re, &mut im, 1);
+                        }
+                        assert!((re[0] - 513.0).abs() < 1e-9);
+                        assert!(im[0].abs() < 1e-9);
+                    });
+                }
+            });
+        }
+    }
 
     #[test]
     fn c2c_roundtrip_3840() {

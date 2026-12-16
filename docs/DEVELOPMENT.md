@@ -105,9 +105,10 @@ These changes do not alter decoding, native sessions or the process watchdog.
 
 ## FFT backend
 
-RustFFT is the default. WSJT-X FT8 uses a 3840-point synchronization FFT.
-FT4 candidate searches use RustFFT with 2304 points for WSJT-X and 2560 for
-JTDX. The optional FFTW backend for FT8 is selected at build time.
+Official GUI and CLI packages use the default RustFFT backend. Enable the
+optional `fftw` feature only for FT8 tests and comparisons with the original
+decoders. WSJT-X FT8 uses a 3840-point synchronization FFT. FT4 candidate
+searches always use RustFFT with 2304 points for WSJT-X and 2560 for JTDX.
 
 ```sh
 cargo build --release -p ft8rs-cli --features fftw
