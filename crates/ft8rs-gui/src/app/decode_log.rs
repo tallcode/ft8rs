@@ -13,14 +13,26 @@ const MAX_ROWS: usize = 20_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SlotKey {
     pub(super) clock_segment: u64,
-    pub(super) utc_slot: u64,
+    pub(super) utc_slot: u64, // enclosing 15-second UTC interval
+    second_half: bool,
+    ft4: bool,
 }
 
 impl SlotKey {
+    pub(super) fn start_ms(self) -> u64 {
+        self.utc_slot * 15_000 + u64::from(self.second_half) * 7500
+    }
+    fn set_mode(&mut self, mode: ft8rs::DecodeMode, ms: u32) {
+        self.ft4 = mode == ft8rs::DecodeMode::Ft4;
+        // Native six-digit UTC text can label a 7.5 s slot with second 07.
+        self.second_half = self.ft4 && ms % 15_000 >= 7000;
+    }
     fn utc(utc_slot: u64) -> Self {
         Self {
             clock_segment: 0,
             utc_slot,
+            second_half: false,
+            ft4: false,
         }
     }
 }
@@ -196,8 +208,14 @@ fn matches_contest_filter(message: &str) -> bool {
     false
 }
 
+#[cfg(test)]
 pub(super) fn separator_label(utc_slot: u64, band: Option<&str>) -> String {
-    let seconds = utc_slot * 15;
+    slot_label(SlotKey::utc(utc_slot), band)
+}
+pub(super) fn slot_label(slot: SlotKey, band: Option<&str>) -> String {
+    let seconds = slot.start_ms() / 1000;
+    let frac = if slot.second_half { ".5" } else { "" };
+    let mode = if slot.ft4 { "FT4" } else { "FT8" };
     let days = (seconds / 86_400) as i64;
     let time = seconds % 86_400;
     // Civil date from Unix days (Gregorian calendar).
@@ -213,7 +231,7 @@ pub(super) fn separator_label(utc_slot: u64, band: Option<&str>) -> String {
     year += i64::from(month <= 2);
     let band = band.map_or_else(String::new, |band| format!("{band} - "));
     format!(
-        "------ {year:04}-{month:02}-{day:02} - {:02}:{:02}:{:02} UTC - {band}FT8 ------",
+        "------ {year:04}-{month:02}-{day:02} - {:02}:{:02}:{:02}{frac} UTC - {band}{mode} ------",
         time / 3_600,
         time / 60 % 60,
         time % 60,
@@ -245,7 +263,13 @@ fn provenance_tag(provenance: StreamDecodeProvenance) -> &'static str {
 /// (matching `SlotTimestamp::format_time`), for external decode rows.
 fn format_ms_time(ms: u32) -> String {
     let s = ms / 1000;
-    format!("{:02}{:02}{:02}", s / 3600, (s / 60) % 60, s % 60)
+    format!(
+        "{:02}{:02}{:02}{}",
+        s / 3600,
+        (s / 60) % 60,
+        s % 60,
+        if ms % 1000 == 500 { ".5" } else { "" }
+    )
 }
 
 /// JTDX can remove brackets around resolved hashes. Unpack without a callbook
@@ -444,6 +468,8 @@ pub(super) fn local_decode_row(record: ft8rs_engine::protocol::DecodeRecord) -> 
         DecodeSource::Local,
         filterable_message(payload.as_ref(), &record.row.msg),
     );
+    row.slot
+        .set_mode(record.mode, record.timestamp.milliseconds_since_midnight());
     if let Some(seconds) = record
         .timestamp
         .unix_seconds_utc()
@@ -455,7 +481,7 @@ pub(super) fn local_decode_row(record: ft8rs_engine::protocol::DecodeRecord) -> 
 }
 
 pub(super) fn external_decode_row(decode: crate::wsjtx_udp::ExternalDecode) -> Row {
-    decode_row(
+    let mut row = decode_row(
         decode.ms_since_midnight / 15_000,
         decode.freq as f64,
         decode.dt,
@@ -463,7 +489,9 @@ pub(super) fn external_decode_row(decode: crate::wsjtx_udp::ExternalDecode) -> R
         norm_tokens(&decode.message),
         DecodeSource::External,
         None,
-    )
+    );
+    row.slot.set_mode(decode.mode, decode.ms_since_midnight);
+    row
 }
 
 /// Merge repeated observations of the same transmission. SNR and annotation

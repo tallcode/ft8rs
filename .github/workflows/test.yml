@@ -58,14 +58,14 @@ jobs:
           path: dist/linux-deps/snapshot
           key: ${{ steps.deb-install.outputs.cache-key }}
 
-      - name: Run default short stream test
-        run: cargo test --release -p ft8rs test_stream_decode_short_audio -- --nocapture
+      - name: Run default decoder tests
+        run: >-
+          cargo test --release -p ft8rs
+          --lib --test decoder_test --test ft4_test
+          -- --test-threads=1
 
-      - name: Run default long stream test
-        run: cargo test --release -p ft8rs test_stream_decode_long_audio -- --nocapture
-
-      - name: Run FFTW short stream test
-        run: cargo test --release -p ft8rs --features fftw test_stream_decode_short_audio -- --nocapture
-
-      - name: Run FFTW long stream test
-        run: cargo test --release -p ft8rs --features fftw test_stream_decode_long_audio -- --nocapture
+      - name: Run FFTW decoder tests
+        run: >-
+          cargo test --release -p ft8rs --features fftw
+          --lib --test decoder_test --test ft4_test
+          -- --test-threads=1

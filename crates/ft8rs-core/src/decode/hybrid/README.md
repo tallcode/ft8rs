@@ -1,0 +1,75 @@
+# Hybrid receive architecture
+
+Select `DecodeProfile::Hybrid` through the [stream facade](../../stream/profile.rs).
+The mode selects the coordinator. [FT8](mod.rs) runs cooperating workers.
+[FT4](../../stream/ft4.rs) runs a sequence of passes over a single slot.
+Both support an optional [specialist receiver](../experiment/README.md)
+through `hybrid_experiment`, which defaults to `false`.
+
+## Ownership and invariants
+
+- Hybrid selects tasks, controls budgets, resolves duplicates and delivers
+  callbacks. Receiver algorithms belong to [WSJT-X+](../lib_wsjtx_plus/README.md)
+  or the specialist module. Keep the [WSJT-X](../lib_wsjtx/README.md) and
+  [JTDX](../lib_jtdx/README.md) ports aligned with their sources, including
+  arithmetic, thresholds, candidate order and a priori (AP) scheduling.
+- Keep each persistent decoder's mutable state private. Recovery borrows
+  immutable input or uses private buffers and disposable decoder state.
+  Preserve baseline messages. Derived results cannot seed another cancellation
+  round, change native AP or callsign memory, or create independent confirmation.
+  Both JTDX variants belong to one family.
+- Keep provenance separate from message text and UDP payloads. Preserve
+  unknown provenance. `Experiment` is rendered as `exp` in the receive log.
+  Measure message delivery separately from worker completion.
+
+## FT8
+
+[HybridStreamDecodeSession](mod.rs) maintains a Plus primary session and
+two JTDX sessions with AGC off and on. Both JTDX sessions inherit the same
+SWL and logical partition settings. The staged monitor runs the Plus early
+pass at N41, subtracts at N47 and runs the final Plus pass alongside both
+JTDX sessions at N50.
+
+- The [output ledger](../cooperative/ledger.rs) keeps the first presentation
+  and tracks source agreement separately. Matching uses message identity,
+  frequency and time. A hash expansion requires matching complete native
+  payloads. The supervised live path can forward repeats for parent-side
+  deduplication. File processing uses a fixed publication order.
+- With `hybrid_sic`, the Plus primary and non-AGC JTDX path may each supply
+  one bounded set of seeds for a private re-decode by the other path.
+  [Waveform checks](../cooperative/recovery.rs) gate subtraction. Keep
+  compatibility and retry rows outside the baseline and cancellation inputs.
+- Only the baseline snapshot supplies peer hints for the next same-parity
+  A7 search. [Evidence](evidence.rs) and [context diagnostics](context.rs)
+  retain the distinction between observations and derived results.
+- When enabled, the [field worker](field.rs) can start its blind search
+  alongside the baseline. Terminal AP can use a corroborated sender from
+  exactly 30 seconds earlier. The other specialist search finalizes its
+  models against all three baseline paths. Its [terminal passes](tail.rs)
+  never consume cancellation or retry results.
+
+## FT4
+
+The [FT4 session](../../stream/ft4.rs) decodes at the final stage of a
+7.5-second slot (90,000 samples at 12 kHz). The FT8 early stages do no
+work here. Keep the following order.
+
+1. Run WSJT-X, JTDX without AGC, then JTDX with AGC. Keep each original
+   codeword and measurement available internally. Emit the first occurrence
+   of each exact message string in the slot.
+2. When `wsjtx_plus_candidate_retry` permits it, run the
+   [Plus late-window retry](../lib_wsjtx_plus/ft4.rs).
+3. [Hybrid recovery](ft4.rs) can subtract each distinct native codeword
+   once from a private copy when `hybrid_sic` is enabled, then run WSJT-X
+   and JTDX on that residual. Additional shifted-window searches use the
+   retry switch and restore DT to the original slot origin.
+4. With `hybrid_experiment`, run the [FT4 specialist](../experiment/ft4.rs)
+   on the input and, when available, the native residual. Tracking may also
+   refine the frequency of the first reported native row in step 1. Only
+   the callback copy receives that frequency and `Experiment` provenance.
+   Cancellation retains the original hit.
+
+A supplied recovery deadline limits optional work. The FT4 coordinator
+checks it between passes and during recovery, leaving native searches intact.
+The FT8 peer ledger, A7 history and per-direction cancellation limits belong
+to FT8 only.

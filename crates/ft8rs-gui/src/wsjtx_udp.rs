@@ -32,6 +32,7 @@ const RECEIVE_POLL: Duration = Duration::from_millis(100);
 /// A decode received from WSJT-X over UDP.
 #[derive(Clone, Debug)]
 pub struct ExternalDecode {
+    pub mode: ft8rs::DecodeMode,
     pub ms_since_midnight: u32,
     pub snr: i32,
     pub dt: f64,
@@ -332,9 +333,11 @@ fn parse_decode(buf: &[u8]) -> Option<ExternalDecode> {
     let freq = p.u32()?;
     // WSJT-X/JTDX postDecode forwards the decoded-line mode symbol (`~` for
     // FT8), whereas ft8.rs and some other senders use the full mode name.
-    if !matches!(p.string()?.as_str(), "~" | "FT8") {
-        return None;
-    }
+    let mode = match p.string()?.as_str() {
+        "~" | "FT8" => ft8rs::DecodeMode::Ft8,
+        "+" | "FT4" => ft8rs::DecodeMode::Ft4,
+        _ => return None,
+    };
     let message = p.string()?;
     // Low confidence is metadata, not grounds for dropping a comparison row.
     // WSJT-X postDecode sends it separately as well as in the message tail.
@@ -344,6 +347,7 @@ fn parse_decode(buf: &[u8]) -> Option<ExternalDecode> {
         return None;
     }
     Some(ExternalDecode {
+        mode,
         ms_since_midnight,
         snr,
         dt,
@@ -678,7 +682,9 @@ mod tests {
 
         // Other single-character decoder modes must still be rejected.
         let mode_offset = 12 + 4 + "WSJT-X".len() + 1 + 4 + 4 + 8 + 4 + 4;
-        for mode in *b"+#@&" {
+        packet[mode_offset] = b'+';
+        assert_eq!(parse_decode(&packet).unwrap().mode, ft8rs::DecodeMode::Ft4);
+        for mode in *b"#@&" {
             packet[mode_offset] = mode;
             assert!(parse_decode(&packet).is_none());
         }
@@ -728,11 +734,11 @@ mod tests {
     }
 
     #[test]
-    fn excludes_non_ft8_off_air_and_invalid_times() {
+    fn accepts_ft4_and_excludes_off_air_and_invalid_times() {
         let mut packet = decode_packet(true, 0, -8, 0.2, 1000, "CQ K1ABC FN42");
         let mode = packet.windows(3).position(|w| w == b"FT8").unwrap();
         packet[mode..mode + 3].copy_from_slice(b"FT4");
-        assert!(parse_decode(&packet).is_none());
+        assert_eq!(parse_decode(&packet).unwrap().mode, ft8rs::DecodeMode::Ft4);
         for low_confidence in [0, 1] {
             let mut packet = decode_packet(true, 0, -8, 0.2, 1000, "CQ K1ABC FN42");
             let flags = packet.len() - 2;

@@ -1,23 +1,6 @@
 //! Bounded terminal Gaussian-channel demapping and out-of-sample data support.
 use super::*;
 
-#[cfg(test)]
-thread_local! {static DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };}
-
-#[cfg(test)]
-pub(super) fn without_polar<T>(f: impl FnOnce() -> T) -> T {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            DISABLED.set(self.0);
-        }
-    }
-    let reset = Reset(DISABLED.replace(true));
-    let result = f();
-    drop(reset);
-    result
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct Model {
     pub width: f64,
@@ -129,10 +112,6 @@ pub(crate) fn recover_cached(
     previous: &ExperimentDiagnostics,
     emit: &mut dyn FnMut(&StreamDecodedMessage),
 ) -> Option<ExperimentDiagnostics> {
-    #[cfg(test)]
-    if DISABLED.get() {
-        return None;
-    }
     let clock = Instant::now();
     let deadline = input.deadline.min(clock + Duration::from_millis(500));
     let samples = &input.samples[..input.samples.len().min(180000)];

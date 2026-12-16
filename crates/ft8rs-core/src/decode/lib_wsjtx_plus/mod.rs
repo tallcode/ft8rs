@@ -16,6 +16,7 @@ pub(crate) mod decode174_91;
 
 mod compatibility;
 mod fft;
+pub(crate) mod ft4;
 mod metrics;
 #[path = "ft8/osd174_91.rs"]
 mod osd174_91;

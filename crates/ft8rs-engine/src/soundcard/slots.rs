@@ -3,9 +3,7 @@ use ft8rs::input::audio::downsample_12k;
 use ft8rs::SlotTimestamp;
 
 const TARGET_SAMPLE_RATE: u32 = 12_000;
-pub(super) const SLOT_SECONDS: u64 = 15;
 const NZHSYM_STRIDE: usize = 3456;
-const SLOT_MS: i64 = SLOT_SECONDS as i64 * 1000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum SlotStage {
@@ -41,7 +39,8 @@ pub(crate) struct AccOutput {
 /// are not hardware sampling timestamps and do not split straddling blocks.
 pub(crate) struct PeriodAccumulator {
     sample_rate: u32,
-    boundary: Option<i64>, // current slot's start (unix seconds, multiple of 15)
+    mode: ft8rs::DecodeMode,
+    boundary: Option<i64>, // UTC start in milliseconds
     native: Vec<f32>,      // native-rate samples accumulated for the current slot
     stage: u8,             // 0 none, 1 N41 fired, 2 N47 fired, 3 N50 fired
     peak: f32,             // running peak amplitude of the current slot
@@ -52,9 +51,14 @@ pub(crate) struct PeriodAccumulator {
 }
 
 impl PeriodAccumulator {
+    #[cfg(test)]
     pub(crate) fn new(sample_rate: u32) -> Self {
+        Self::with_mode(sample_rate, ft8rs::DecodeMode::Ft8)
+    }
+    pub(crate) fn with_mode(sample_rate: u32, mode: ft8rs::DecodeMode) -> Self {
         Self {
             sample_rate,
+            mode,
             boundary: None,
             native: Vec::new(),
             stage: 0,
@@ -80,7 +84,8 @@ impl PeriodAccumulator {
         if chunk.is_empty() {
             return out;
         }
-        let slot = capture_ms.div_euclid(SLOT_MS) * SLOT_SECONDS as i64;
+        let period = self.mode.slot_ms();
+        let slot = capture_ms.div_euclid(period) * period;
         match self.boundary {
             None => self.boundary = Some(slot),
             Some(b) if slot > b => {
@@ -122,6 +127,15 @@ impl PeriodAccumulator {
     fn append(&mut self, samples: &[f32], out: &mut AccOutput) {
         self.peak = self.peak.max(peak_level(samples));
         self.native.extend_from_slice(samples);
+        if self.mode == ft8rs::DecodeMode::Ft4 {
+            // Open the slot without running FT8 progressive passes. Finalize
+            // at the boundary to retain the tail for delayed-signal recovery.
+            if self.stage == 0 && self.native.len() >= self.sample_rate as usize * 6 {
+                out.stages.push((SlotStage::N41, self.ts(), Vec::new()));
+                self.stage = 2;
+            }
+            return;
+        }
         // Stream the early stages as soon as enough audio has arrived.
         if self.stage == 0 && self.native.len() >= native_samples_for_nzhsym(self.sample_rate, 41) {
             out.stages.push((
@@ -184,7 +198,7 @@ impl PeriodAccumulator {
     }
 
     fn ts(&self) -> SlotTimestamp {
-        SlotTimestamp::from_unix_seconds_utc(self.boundary.unwrap())
+        SlotTimestamp::from_slot_boundary_ms(self.boundary.unwrap())
     }
 }
 

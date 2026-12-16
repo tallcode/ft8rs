@@ -1,9 +1,5 @@
 //! Decode session and stage handling inside the supervised worker process.
-#[cfg(test)]
-use std::sync::mpsc::{self, SyncSender};
 use std::sync::mpsc::{Receiver, Sender};
-#[cfg(test)]
-use std::thread;
 use std::time::Instant;
 
 use ft8rs::stream::profile::{
@@ -15,12 +11,8 @@ use ft8rs::stream::session::{
 };
 use ft8rs::SlotTimestamp;
 
-#[cfg(test)]
-use super::DECODE_QUEUE_CAP;
 use crate::protocol::{DecodeRecord, DecodeStage, DxContextSnapshot, EngineEvent, HisgridSource};
 use crate::soundcard::SlotStage;
-#[cfg(test)]
-use crate::worker::pause_fixture_after_confirmation;
 
 pub(crate) enum DecodeCmd {
     Stage {
@@ -57,7 +49,7 @@ enum DecodeSession {
 }
 
 fn build_session(config: &StreamDecodeConfig) -> DecodeSession {
-    if config.profile == DecodeProfile::Wsjtx {
+    if config.mode == ft8rs::DecodeMode::Ft8 && config.profile == DecodeProfile::Wsjtx {
         DecodeSession::Wsjtx(StreamDecodeSession::new(config.clone()))
     } else {
         DecodeSession::Profile(ProfileStreamDecodeSession::new(config.clone()))
@@ -73,7 +65,7 @@ fn reconfigure_session(
     reset_dx_target: bool,
     reset_dx_operator: bool,
 ) -> DecodeSession {
-    if config.profile == DecodeProfile::Wsjtx {
+    if config.mode == ft8rs::DecodeMode::Ft8 && config.profile == DecodeProfile::Wsjtx {
         return DecodeSession::Wsjtx(StreamDecodeSession::new(config));
     }
     match old {
@@ -116,12 +108,14 @@ fn map_dx_snapshot(snapshot: ft8rs::decode::dx::DxSnapshot) -> DxContextSnapshot
 }
 
 fn send_record(
+    mode: ft8rs::DecodeMode,
     evt_tx: &Sender<EngineEvent>,
     timestamp: &SlotTimestamp,
     row: &StreamDecodedWithProvenance,
     stage: DecodeStage,
 ) {
     let _ = evt_tx.send(EngineEvent::Decode(DecodeRecord {
+        mode,
         timestamp: timestamp.clone(),
         row: row.decode.clone(),
         provenance: row.provenance,
@@ -129,23 +123,12 @@ fn send_record(
     }));
 }
 
-#[cfg(test)]
-pub(super) fn spawn_decode_actor(
-    config: StreamDecodeConfig,
-) -> (SyncSender<DecodeCmd>, Receiver<EngineEvent>) {
-    // Test-only in-process actor queue. Tests feed with blocking sends;
-    // production uses the supervised worker and responsive `send_stage` loop.
-    let (cmd_tx, cmd_rx) = mpsc::sync_channel::<DecodeCmd>(DECODE_QUEUE_CAP);
-    let (evt_tx, evt_rx) = mpsc::channel::<EngineEvent>();
-    thread::spawn(move || decode_actor(config, cmd_rx, evt_tx));
-    (cmd_tx, evt_rx)
-}
-
 pub(crate) fn decode_actor(
     config: StreamDecodeConfig,
     cmd_rx: Receiver<DecodeCmd>,
     evt_tx: Sender<EngineEvent>,
 ) {
+    let mut mode = config.mode;
     let mut experiment_enabled = config.hybrid_experiment;
     let mut session = build_session(&config);
     // Classic WSJT-X preserves staged audio and duplicate tracking through N50.
@@ -166,7 +149,12 @@ pub(crate) fn decode_actor(
                 reset_dx_operator,
             } => {
                 experiment_enabled = config.hybrid_experiment;
-                let calls = export_hash(&session);
+                let calls = if mode == config.mode {
+                    export_hash(&session)
+                } else {
+                    vec![]
+                };
+                mode = config.mode;
                 session = reconfigure_session(session, config, reset_dx_target, reset_dx_operator);
                 import_hash(&mut session, &calls);
                 slot_state = None;
@@ -192,7 +180,7 @@ pub(crate) fn decode_actor(
                         &mut state,
                         &samples_12k,
                         |row| {
-                            send_record(&evt_tx, &timestamp, row, DecodeStage::Early);
+                            send_record(mode, &evt_tx, &timestamp, row, DecodeStage::Early);
                             Ok(())
                         },
                     ) {
@@ -210,9 +198,7 @@ pub(crate) fn decode_actor(
                 (DecodeSession::Wsjtx(s), SlotStage::N50) => {
                     if let Some(state) = slot_state.take() {
                         match s.decode_slot_nzhsym50_tagged(state, &samples_12k, |row| {
-                            send_record(&evt_tx, &timestamp, row, DecodeStage::Final);
-                            #[cfg(test)]
-                            pause_fixture_after_confirmation(&timestamp, &row.decode.msg);
+                            send_record(mode, &evt_tx, &timestamp, row, DecodeStage::Final);
                             Ok(())
                         }) {
                             Ok(count) => {
@@ -237,7 +223,7 @@ pub(crate) fn decode_actor(
                         &mut state,
                         &samples_12k,
                         |row| {
-                            send_record(&evt_tx, &timestamp, row, DecodeStage::Early);
+                            send_record(mode, &evt_tx, &timestamp, row, DecodeStage::Early);
                             Ok(())
                         },
                     ) {
@@ -263,23 +249,12 @@ pub(crate) fn decode_actor(
                             });
                         };
                         let mut jtdx_checkpoint = |branch, update, publish| {
-                            #[cfg(test)]
-                            let message = match &update {
-                                ft8rs::stream::profile::JtdxCheckpoint::Row(entry) => {
-                                    Some(entry.row.decode.msg.clone())
-                                }
-                                _ => None,
-                            };
                             let _ = evt_tx.send(EngineEvent::JtdxCheckpoint {
                                 timestamp: timestamp.clone(),
                                 branch,
                                 update,
                                 publish,
                             });
-                            #[cfg(test)]
-                            if let Some(message) = message {
-                                pause_fixture_after_confirmation(&timestamp, &message);
-                            }
                         };
                         let result = p.finish_slot_nzhsym50(
                             &timestamp,
@@ -291,9 +266,7 @@ pub(crate) fn decode_actor(
                                 jtdx_checkpoint: supervised.then_some(&mut jtdx_checkpoint),
                             },
                             |row| {
-                                send_record(&evt_tx, &timestamp, row, DecodeStage::Final);
-                                #[cfg(test)]
-                                pause_fixture_after_confirmation(&timestamp, &row.decode.msg);
+                                send_record(mode, &evt_tx, &timestamp, row, DecodeStage::Final);
                                 Ok(())
                             },
                         );

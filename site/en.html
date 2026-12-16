@@ -3,9 +3,9 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="ft8.rs reimplements FT8 decoding from WSJT-X and JTDX in Rust, with additional experimental decoding features.">
-    <meta name="keywords" content="ft8.rs, ft8rs, FT8, FT8 decoding, Rust, WSJT-X, JTDX, amateur radio, weak-signal reception, high-performance decoding, high sensitivity">
-    <title>ft8.rs — A Rust implementation of an FT8 decoder</title>
+    <meta name="description" content="ft8.rs reimplements FT8 and FT4 decoding from WSJT-X and JTDX in Rust, with additional experimental decoding features.">
+    <meta name="keywords" content="ft8.rs, ft8rs, FT8, FT4, FT8 decoding, FT4 decoding, Rust, WSJT-X, JTDX, amateur radio, weak-signal reception, high-performance decoding, high sensitivity">
+    <title>ft8.rs — FT8 and FT4 decoding in Rust</title>
     <link rel="stylesheet" href="${asset_prefix}style.css?v=$style_version">
     <link rel="alternate" hreflang="zh" href="${language_prefix}zh/">
     <link rel="alternate" hreflang="en" href="${language_prefix}en/">
@@ -15,7 +15,7 @@
       <div class="site-heading">
         <div>
           <h1>ft8.rs</h1>
-          <p>A high-sensitivity FT8 decoder written in Rust</p>
+          <p>A high-sensitivity FT8 and FT4 decoder written in Rust</p>
         </div>
         <img src="${asset_prefix}ft8rs.png?v=$logo_version" width="84" height="84" alt="">
       </div>
@@ -31,26 +31,29 @@
     <main>
       <section aria-labelledby="about">
         <h2 id="about">About</h2>
-        <p>ft8.rs is an FT8 decoder based on WSJT-X and JTDX, reimplemented in Rust with additional experimental decoding features developed for this project.</p>
-        <p>For developers, <a href="https://docs.rs/ft8rs/latest/ft8rs/"><code>ft8rs</code></a> is the Rust FT8 decoding library used by the ft8.rs application.</p>
-        <p>Listen to activity across the band or follow a particular callsign. The five decoding modes are WSJT-X, WSJT-X+, JTDX, Hybrid and DX.</p>
+        <p>ft8.rs is an FT8 and FT4 decoder based on WSJT-X and JTDX, reimplemented in Rust with additional experimental decoding features developed for this project.</p>
+        <p>For developers, <a href="https://docs.rs/ft8rs/latest/ft8rs/"><code>ft8rs</code></a> is the Rust FT8 and FT4 decoding library used by the ft8.rs application.</p>
+        <p>Listen to activity across the band or follow a particular callsign. Both FT8 and FT4 support WSJT-X, WSJT-X+, JTDX and Hybrid. DX is available for FT8 only.</p>
 
         <h3 id="design">Design philosophy</h3>
-        <p>We put decoding sensitivity first. ft8.rs uses available CPU power to search received audio more thoroughly and recover as many weak-signal FT8 messages as possible. Deeper searches take more processing power and time, so we designed ft8.rs for <strong>receive-only operation</strong> on computers with <strong>ample CPU capacity</strong>. Small devices with limited processing power are outside the supported scope.</p>
+        <p>We put decoding sensitivity first. ft8.rs uses available CPU power to search received audio more thoroughly and recover as many weak-signal messages as possible. Deeper searches take more processing power and time, so we designed ft8.rs for <strong>receive-only operation</strong> on computers with <strong>ample CPU capacity</strong>. Small devices with limited processing power are outside the supported scope.</p>
         <ul>
-          <li><strong>WSJT-X and JTDX</strong> are Rust ports of the original FT8 receive decoders, preserving each decoder's search and decoding behavior.</li>
+          <li><strong>WSJT-X and JTDX</strong> are Rust ports of the original FT8 and FT4 receive decoders, preserving each decoder's search and decoding behavior.</li>
           <li><strong>WSJT-X+</strong> extends the WSJT-X decoder with a broader candidate search and retries to recover more weak-signal messages.</li>
-          <li><strong>Hybrid</strong> runs one WSJT-X+ path and two JTDX paths in parallel. It combines their strengths to find more messages and uses substantially more CPU than a single decoder path.</li>
+          <li><strong>Hybrid</strong> combines one WSJT-X+ path with two JTDX paths to find more messages. This uses substantially more CPU than a single decoder path.</li>
         </ul>
 
         <h3 id="ft8">About FT8</h3>
         <p>FT8 is an amateur-radio digital mode for weak-signal communication. It uses 15-second transmit/receive slots and short, structured messages to exchange callsigns, grid locators, signal reports and contact acknowledgements. It is intended for basic exchanges rather than voice or long conversations. See the <a href="https://wsjt.sourceforge.io/wsjtx-doc/wsjtx-main-3.0.0.html">official WSJT-X User Guide</a> for background.</p>
+
+        <h3 id="ft4">About FT4</h3>
+        <p>FT4 uses 7.5-second slots. Hybrid displays the original decodes first, then searches shifted time windows and the audio left after cancelling strong signals. The optional experimental decoder also searches for weak signals affected by fading and nonlinear frequency drift.</p>
       </section>
 
       <section aria-labelledby="sensitivity">
         <h2 id="sensitivity">Sensitivity comparison</h2>
-        <p>Both tests use the ft8.rs GUI profile defaults. AP is on and SWL is off in all five modes. WSJT-X+ and both Hybrid modes use compatibility recovery (Pc) and candidate retry (Pr). Both Hybrid modes use cross cancellation, and Hybrid + exp also enables the experimental decoder.</p>
-        <h3 id="synthetic">Synthetic data test</h3>
+        <p>Both FT8 tests use the ft8.rs GUI profile defaults. AP is on and SWL is off in all five modes. WSJT-X+ and both Hybrid modes use compatibility recovery (Pc) and candidate retry (Pr). Both Hybrid modes use cross cancellation, and Hybrid + exp also enables the experimental decoder.</p>
+        <h3 id="synthetic">FT8 synthetic data test</h3>
         <p>We replayed the same 144 FT8 recordings with the five decoder configurations shown below. They cover stable weak signals and selected interference conditions, with known target messages, frequencies and timing.</p>
         <figure class="sensitivity-chart">
           <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="348" alt="Of 144 test cases, WSJT-X recovered 50 targets, WSJT-X+ recovered 66 targets, JTDX recovered 30 targets, Hybrid recovered 66 targets, Hybrid + exp recovered 119 targets.">
@@ -59,7 +62,7 @@
         <p>Each recording combines a generated FT8 waveform (produced by an implementation based on WSJT-X's <code>gen_ft8wave.f90</code>) with synthetic noise, a continuous tone, or overlapping signals. The generator chooses target callsigns and grids independently. The original message, frequency and timing provide the reference for scoring. Another 48 recordings without target messages check for false decodes. The chart counts the 144 known targets. No incorrect messages were observed from any mode across these 192 recordings.</p>
         <p>These conditions were deliberately chosen for the experiment. In everyday reception, weak signals often face changing fading, drift and interference; they are rarely this stable or controlled. The increase shown here cannot be used to predict real-world decode rates, and it does not mean every receive slot will yield more messages.</p>
 
-        <h3 id="recording">Real recording test</h3>
+        <h3 id="recording">FT8 real recording test</h3>
         <p>Each mode replays the same 19 slots in one continuous session. The reference set includes 11 additional messages accepted on manual review. Totals include reference matches and known errors, excluding pending rows.</p>
         <figure class="sensitivity-chart">
           <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="348" alt="Reviewed output rows from the long recording replay: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502.">
@@ -76,7 +79,21 @@
             </tbody>
           </table>
         </div>
-        <p class="comparison-note">Both known errors in this replay came from the JTDX decode path. Standalone JTDX, Hybrid, and Hybrid + exp all produced the same two errors. The replay uses the fixed 2022 callsign database and one JTDX partition, with counts tallied per slot.</p>
+        <p class="comparison-note">Both known errors in this replay came from the JTDX decode path. Standalone JTDX, Hybrid, and Hybrid + exp all produced the same two errors. The replay uses one JTDX partition, with counts tallied per slot.</p>
+
+        <h3 id="ft4-synthetic">FT4 synthetic data test</h3>
+        <p>The 237 known signals include weak stations down to −21 dB, overlapping signals, fading and nonlinear frequency drift. We require exact text, timing error below 40 ms and frequency error below 3 Hz.</p>
+        <figure class="sensitivity-chart">
+          <img src="${asset_prefix}ft4-synthetic.svg?v=$ft4_synthetic_version" width="680" height="348" loading="lazy" alt="Of 237 FT4 targets, WSJT-X recovered 82, WSJT-X+ 84, JTDX 72, Hybrid 100 and Hybrid + exp 211.">
+          <figcaption>For drifting signals we compare frequencies 3 seconds into the slot. Five hits in Hybrid + exp came from correcting the frequency of messages Hybrid had already decoded.</figcaption>
+        </figure>
+
+        <h3 id="ft4-recording">FT4 real recording test</h3>
+        <p>Each configuration replayed 40 shortwave recordings and two QO-100 recordings. WSJT-X+ and both Hybrid configurations matched all 172 available log entries.</p>
+        <figure class="sensitivity-chart">
+          <img src="${asset_prefix}ft4-recording.svg?v=$ft4_recording_version" width="680" height="348" loading="lazy" alt="Across 42 FT4 recordings, WSJT-X reported 222 messages, WSJT-X+ 225, JTDX 224, Hybrid 236 and Hybrid + exp 247. Totals include unverified messages.">
+          <figcaption>The chart counts each distinct message once per slot. Totals include messages the available logs cannot verify.</figcaption>
+        </figure>
       </section>
 
       <section aria-labelledby="download">
@@ -100,11 +117,11 @@
         <h2 id="usage">Getting started</h2>
         <p>These steps are for the Windows graphical app.</p>
         <ol>
-          <li><strong>Connect your audio.</strong> Tune your radio or SDR to the FT8 frequency you want to receive. Route its audio to your computer using a soundcard, USB audio or a virtual audio cable. Keep your computer's clock accurate.</li>
+          <li><strong>Connect your audio.</strong> Tune your radio or SDR to the FT8 or FT4 frequency you want to receive. Route its audio to your computer using a soundcard, USB audio or a virtual audio cable. Keep your computer's clock accurate.</li>
           <li><strong>Open the app.</strong> Extract the entire ZIP archive and run <code>ft8rs.exe</code>.</li>
           <li><strong>Select the input.</strong> In <strong>Settings → Audio</strong>, choose your receiver's input device and channel. Check that an audio level is shown. If the signal is present on only one channel, choose Left or Right as appropriate.</li>
-          <li><strong>Choose a mode.</strong> Start with the default WSJT-X mode. You can try other modes in <strong>Settings → Decode</strong>.</li>
-          <li><strong>Start listening.</strong> Click the play button in the main window. FT8 reception follows 15-second slots; decoded messages appear as they become available after each slot. Click stop to finish.</li>
+          <li><strong>Choose a mode and profile.</strong> Select FT8 or FT4 in the <strong>Mode</strong> menu and a decoder in <strong>Profile</strong>. The defaults are FT8 and WSJT-X.</li>
+          <li><strong>Start listening.</strong> Click the play button in the main window. FT8 uses 15-second slots and FT4 uses 7.5-second slots. Messages appear as the decoder finds them. Click stop to finish.</li>
         </ol>
         <figure class="app-screenshot">
           <img src="${asset_prefix}gui-screenshot.png?v=$gui_screenshot_version" width="1490" height="1318" loading="lazy" alt="The main window lists decoded messages with their UTC time, signal strength, time offset and frequency.">
@@ -115,8 +132,8 @@
         <p>Entering your own callsign can help decode some weak messages containing that callsign and resolve its hashed representations. The message list also highlights your callsign.</p>
         <p>Entering a callsign does not enable transmission; ft8.rs remains receive-only.</p>
 
-        <h3 id="modes">Decoding modes</h3>
-        <p>Select a mode in <strong>Settings → Decode → Profile</strong> or use the <strong>Profile</strong> menu.</p>
+        <h3 id="modes">Decoder profiles</h3>
+        <p>Select a profile in <strong>Settings → Decode → Profile</strong> or use the <strong>Profile</strong> menu. The details below describe FT8. For FT4, see <a href="#ft4">About FT4</a>.</p>
         <dl>
           <dt>WSJT-X</dt>
           <dd>The default mode uses WSJT-X FT8 decoding. It is suitable for getting started and general band monitoring.</dd>
@@ -135,7 +152,7 @@
           <dd>
             Runs one WSJT-X+ path and two JTDX paths, then merges their results and removes duplicates. The primary WSJT-X+ path automatically uses compatibility recovery (Pc) and candidate retry (Pr), including the weak CQ search. The JTDX paths use the original audio and audio with automatic gain adjustment. Running these paths together uses more computing resources. Hybrid automatically runs <strong>cross cancellation (SIC)</strong>: it cancels an already decoded signal from a copy of the audio, then searches for messages that signal may have masked.
             <ul>
-              <li><strong>Experimental decoder:</strong> Off by default. Enable <strong>Exp. decoder</strong> in <strong>Settings → Decode</strong> to use the <strong>Hybrid + exp</strong> benchmark mode. It can recover weak signals affected by interference, fading or multipath. Baseline results appear first. Additional results may appear several seconds later. Background work for the slot may take around 10 seconds or longer.</li>
+              <li><strong>Experimental decoder:</strong> Off by default. Enable <strong>Exp. decoder</strong> in <strong>Settings → Decode</strong> to use the <strong>Hybrid + exp</strong> benchmark mode. It can recover weak signals affected by interference, fading or multipath. Baseline results appear first. Additional results may appear several seconds later. The live processing budget per slot is 10 seconds for FT8 and 5 seconds for FT4.</li>
             </ul>
           </dd>
           <dt>DX</dt>
@@ -164,7 +181,7 @@
           <img src="${asset_prefix}cli-screenshot.png?v=$cli_screenshot_version" width="2044" height="1290" loading="lazy" alt="Windows PowerShell showing live FT8 decodes from ft8rs-cli.">
           <figcaption>Live FT8 decoding in Windows PowerShell.</figcaption>
         </figure>
-        <p>The command-line tool also decodes WAV recordings. See the <a href="https://github.com/tallcode/ft8rs/blob/main/docs/USAGE.md">full user guide</a> for more audio settings, recording playback and UDP options.</p>
+        <p>The command-line tool also decodes WAV recordings. Add <code>--mode ft4</code> to <code>monitor</code> or <code>file</code> to receive FT4. See the <a href="https://github.com/tallcode/ft8rs/blob/main/docs/USAGE.md">full user guide</a> for more audio settings, recording playback and UDP options.</p>
       </section>
     </main>
 

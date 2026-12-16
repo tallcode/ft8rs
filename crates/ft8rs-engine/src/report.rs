@@ -9,7 +9,6 @@ const MAGIC: u32 = 0xadbccbda;
 const SCHEMA: u32 = 2;
 const TYPE_DECODE: u32 = 2;
 const CLIENT_ID: &str = "ft8rs";
-const MODE: &str = "FT8";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UdpConfig {
@@ -66,7 +65,15 @@ impl UdpOutput {
         timestamp: SlotTimestamp,
         row: &StreamDecodedMessage,
     ) -> Result<(), String> {
-        let packet = build_decode_packet(timestamp, row);
+        self.on_decode_mode(timestamp, row, ft8rs::DecodeMode::Ft8)
+    }
+    pub fn on_decode_mode(
+        &self,
+        timestamp: SlotTimestamp,
+        row: &StreamDecodedMessage,
+        mode: ft8rs::DecodeMode,
+    ) -> Result<(), String> {
+        let packet = build_decode_packet(timestamp, row, mode);
         self.socket
             .send_to(&packet, self.destination)
             .map_err(|err| {
@@ -84,8 +91,9 @@ impl UdpOutput {
         &self,
         timestamp: SlotTimestamp,
         row: &StreamDecodedMessage,
+        mode: ft8rs::DecodeMode,
     ) {
-        if let Err(error) = self.on_decode(timestamp, row) {
+        if let Err(error) = self.on_decode_mode(timestamp, row, mode) {
             if let Some(count) = self.failures.lock().unwrap().record(Instant::now()) {
                 log::warn!("{error}; UDP send failures since output opened: {count}");
             }
@@ -101,7 +109,11 @@ fn resolve_destination(host: &str, port: u16) -> Result<SocketAddr, String> {
         .ok_or_else(|| format!("invalid UDP report address {host}:{port}"))
 }
 
-fn build_decode_packet(timestamp: SlotTimestamp, row: &StreamDecodedMessage) -> Vec<u8> {
+fn build_decode_packet(
+    timestamp: SlotTimestamp,
+    row: &StreamDecodedMessage,
+    mode: ft8rs::DecodeMode,
+) -> Vec<u8> {
     let mut packet = Vec::with_capacity(96 + row.msg.len());
     put_u32(&mut packet, MAGIC);
     put_u32(&mut packet, SCHEMA);
@@ -113,7 +125,7 @@ fn build_decode_packet(timestamp: SlotTimestamp, row: &StreamDecodedMessage) -> 
     put_i32(&mut packet, row.snr.round() as i32);
     put_f64(&mut packet, row.dt);
     put_u32(&mut packet, row.freq.round().max(0.0) as u32);
-    put_byte_array(&mut packet, MODE.as_bytes());
+    put_byte_array(&mut packet, mode.as_str().as_bytes());
     put_byte_array(&mut packet, row.msg.as_bytes());
     put_bool(&mut packet, false);
     put_bool(&mut packet, false);
@@ -175,7 +187,11 @@ mod tests {
             sync: 0.0,
             itone: [0; 79],
         };
-        let packet = build_decode_packet(SlotTimestamp::parse("230208_140300").unwrap(), &row);
+        let packet = build_decode_packet(
+            SlotTimestamp::parse("230208_140300").unwrap(),
+            &row,
+            ft8rs::DecodeMode::Ft8,
+        );
 
         assert_eq!(&packet[0..4], &0xadbccbda_u32.to_be_bytes());
         assert_eq!(&packet[4..8], &2_u32.to_be_bytes());
@@ -193,5 +209,13 @@ mod tests {
             &3_u32.to_be_bytes()
         );
         assert_eq!(&packet[mode_len_offset + 4..mode_len_offset + 7], b"FT8");
+        let packet = build_decode_packet(
+            SlotTimestamp::parse("000007.5").unwrap(),
+            &row,
+            ft8rs::DecodeMode::Ft4,
+        );
+        assert_eq!(&packet[22..26], &7500u32.to_be_bytes());
+        assert_eq!(&packet[46..49], b"FT4");
+        assert_eq!(&packet[53..packet.len() - 2], row.msg.as_bytes());
     }
 }

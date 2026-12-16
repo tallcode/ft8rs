@@ -3,7 +3,7 @@ name = "ft8rs-cli"
 version = "0.0.0"
 edition = "2021"
 license = "GPL-3.0-only"
-description = "FT8 streaming decoder CLI"
+description = "FT8 and FT4 streaming decoder CLI"
 
 [[bin]]
 name = "ft8rs-cli"

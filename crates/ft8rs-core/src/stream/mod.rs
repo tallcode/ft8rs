@@ -1,3 +1,6 @@
+pub mod ft4;
+pub mod mode;
+pub use mode::DecodeMode;
 pub mod profile;
 pub mod session;
 pub mod slot;

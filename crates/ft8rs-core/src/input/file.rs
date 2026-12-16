@@ -20,6 +20,9 @@ pub fn decode_wav_file(
     path: impl AsRef<Path>,
     options: FileDecodeOptions,
 ) -> Result<Vec<TimestampedDecode>, String> {
+    if !options.config.mode.supports(options.config.profile) {
+        return Err("DX is only available for FT8".into());
+    }
     let samples_12k = read_wav_12k(path)?;
     Ok(decode_12k_slots(
         &samples_12k,
@@ -91,8 +94,14 @@ pub fn infer_start_time_from_path(path: impl AsRef<Path>) -> Option<SlotTimestam
         .as_bytes()
         .windows(13)
         .rposition(is_timestamp_bytes)
-        .map(|idx| &stem[idx..idx + 13])?;
-    SlotTimestamp::parse(suffix).ok()
+        .map(|idx| &stem[idx..])?;
+    let timestamp = if suffix[13..].starts_with(".5") {
+        &suffix[..15]
+    } else {
+        &suffix[..13]
+    };
+    // WSJT-X sample files use a zero date. Keep the six-digit time only.
+    SlotTimestamp::parse(timestamp.strip_prefix("000000_").unwrap_or(timestamp)).ok()
 }
 
 fn read_wav_12k(path: impl AsRef<Path>) -> Result<Vec<f32>, String> {
@@ -116,7 +125,13 @@ mod tests {
 
     #[test]
     fn infers_start_time_from_timestamped_filename() {
-        let ts = infer_start_time_from_path("tests/ft8/230208_140300.wav").unwrap();
-        assert_eq!(ts.format(), "230208_140300");
+        let ts = infer_start_time_from_path("recordings/261103_140300.wav").unwrap();
+        assert_eq!(ts.format(), "261103_140300");
+        assert_eq!(
+            infer_start_time_from_path("g1_261231_235952.5.wav")
+                .unwrap()
+                .format(),
+            "261231_235952.5"
+        );
     }
 }

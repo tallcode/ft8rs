@@ -82,7 +82,7 @@ class BuildSiteTests(unittest.TestCase):
                 for url in screenshot_urls:
                     self.assertIn(f'src="../{url}"', html)
                 self.assertRegex(html, r'href="\.\./style\.css\?v=[0-9a-f]{8}"')
-                for chart in ("synthetic", "recording"):
+                for chart in ("synthetic", "recording", "ft4-synthetic", "ft4-recording"):
                     digest = hashlib.sha256((output / f"{chart}.svg").read_bytes()).hexdigest()[:8]
                     self.assertIn(f'src="../{chart}.svg?v={digest}"', html)
                 self.assertNotIn("<script", html)

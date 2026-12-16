@@ -7,8 +7,8 @@ jtdx
 /ft8rs.afdesign
 /ft8rs.png
 
-# Research code, results, and generated assets are archived locally only.
 /experiments/
+/tests/
 
 # Local agent instructions and working notes.
 AGENTS.md

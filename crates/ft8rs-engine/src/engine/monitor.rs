@@ -10,14 +10,12 @@ use crate::protocol::{CapturedSlot, EngineCommand, EngineEvent, EngineStatus};
 use crate::reconfig::{plan_reconfig, EngineState, StateBucket};
 use crate::report::{UdpConfig, UdpOutput};
 use crate::soundcard::{
-    capture_now_ms, peak_level, start_input_stream, AudioCapture, CaptureRecvError, InputChannel,
-    PeriodAccumulator, SlotStage, CAPTURE_TIMEOUT,
+    capture_now_ms, capture_timeout, peak_level, start_input_stream, AudioCapture,
+    CaptureRecvError, InputChannel, PeriodAccumulator, SlotStage,
 };
 
 use super::{refresh_devices, DecodeCmd};
 
-const SLOT_SECONDS: u64 = 15;
-const SLOT_MS: i64 = SLOT_SECONDS as i64 * 1000;
 const CLOCK_STEP_MS: u64 = 100;
 /// Mirrors the CLI's per-slot focused-decode budget for DX live (`main.rs`).
 const DX_MONITOR_WATCHDOG_MS: u64 = 12_000;
@@ -38,6 +36,7 @@ struct PendingChanges {
 
 #[derive(Default)]
 pub(super) struct CaptureClock {
+    mode: ft8rs::DecodeMode,
     previous: Option<(Instant, i64)>,
     last_step: Option<Instant>,
     next_boundary_ms: Option<i64>,
@@ -70,7 +69,8 @@ impl CaptureClock {
         });
         if reported.take().is_some() || external_step {
             self.last_step = Some(captured_at);
-            self.next_boundary_ms = Some((wall_ms.div_euclid(SLOT_MS) + 1) * SLOT_MS);
+            self.next_boundary_ms =
+                Some((wall_ms.div_euclid(self.mode.slot_ms()) + 1) * self.mode.slot_ms());
             return ClockAction::Restart;
         }
         match self.next_boundary_ms {
@@ -122,9 +122,12 @@ fn run_monitor_with<S>(
 
     // Whole callback blocks are assigned to UTC slots by callback wall-clock
     // time and appended by sample count; there is no sample-level boundary split.
-    let mut acc = PeriodAccumulator::new(sample_rate);
+    let mut acc = PeriodAccumulator::with_mode(sample_rate, config.mode);
     let mut aligned = false;
-    let mut capture_clock = CaptureClock::default();
+    let mut capture_clock = CaptureClock {
+        mode: config.mode,
+        ..Default::default()
+    };
     let mut pending = PendingChanges::default();
     let mut last_audio = Instant::now();
     let mut last_level = Instant::now();
@@ -161,7 +164,7 @@ fn run_monitor_with<S>(
                         // work. This keeps old AP/history and late rows out of
                         // the new UTC timeline while the audio stream stays open.
                         (dec_cmd_tx, dec_evt_rx) = crate::worker::spawn(config.clone());
-                        acc = PeriodAccumulator::new(sample_rate);
+                        acc = PeriodAccumulator::with_mode(sample_rate, config.mode);
                         aligned = false;
                         event_tx.send(EngineEvent::ClockDiscontinuity {
                             at_ms: chunk.capture_ms,
@@ -276,6 +279,13 @@ fn run_monitor_with<S>(
                                 reset_dx_operator: outcome.reset.contains(&StateBucket::DxOperator),
                             });
                         }
+                        if state.config.mode != config.mode {
+                            capture_clock.mode = config.mode;
+                            acc = PeriodAccumulator::with_mode(sample_rate, config.mode);
+                            // push() assigned the first block to the old cadence.
+                            acc.push(&chunk.samples, chunk.capture_ms);
+                            aligned = chunk.capture_ms.rem_euclid(config.mode.slot_ms()) < 1000;
+                        }
                         if outcome.restart_capture {
                             // Open the new device *before* dropping the working one, so
                             // a failed switch keeps the current capture running.
@@ -294,7 +304,7 @@ fn run_monitor_with<S>(
                                         device_name: device_name.clone(),
                                         format: format.clone(),
                                     });
-                                    acc = PeriodAccumulator::new(sample_rate);
+                                    acc = PeriodAccumulator::with_mode(sample_rate, config.mode);
                                     aligned = false;
                                     last_audio = Instant::now();
                                 }
@@ -323,7 +333,7 @@ fn run_monitor_with<S>(
                 continue;
             }
             Err(CaptureRecvError::Timeout) => {
-                if last_audio.elapsed() < CAPTURE_TIMEOUT {
+                if last_audio.elapsed() < capture_timeout(config.mode) {
                     continue;
                 }
                 return MonitorExit::CaptureFailed(format!("No audio received from {device_name}"));
@@ -430,7 +440,7 @@ fn forward_decode_events(
     while let Ok(evt) = dec_evt_rx.try_recv() {
         if let EngineEvent::Decode(record) = &evt {
             if let Some(sink) = udp.as_ref() {
-                sink.on_decode_best_effort(record.timestamp.clone(), &record.row);
+                sink.on_decode_best_effort(record.timestamp.clone(), &record.row, record.mode);
             }
         }
         event_tx.send(evt);

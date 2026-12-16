@@ -9,7 +9,7 @@
 pub const NAME: &str = "ft8.rs";
 
 /// One-line description.
-pub const DESCRIPTION: &str = "A streaming FT8 decoder.";
+pub const DESCRIPTION: &str = "A streaming FT8 and FT4 decoder.";
 
 /// Copyright holder line for this project.
 pub const COPYRIGHT: &str = "Copyright (C) 2026 Tao Xu (BG5ATV)";
@@ -48,7 +48,7 @@ Pereira, PY2SDR; Philip Karn, KA9Q; Uwe Risse, DG2YCB; Brian Moran, N9ADG; \
 Roger Rehr, W3SZ; John Nelson, G4KLA; Charlie Suckling, DL3WDG; Terrell Deppe, \
 KJ5HST; and other members of the WSJT Development Group.";
 
-/// An upstream work this project derives from. The FT8 decoder is a Rust port
+/// An upstream work this project derives from. The FT8 and FT4 decoders are Rust ports
 /// of WSJT-X / JTDX, so those works' GPL terms flow through to this one.
 pub struct Attribution {
     /// Project name.
@@ -67,7 +67,7 @@ pub struct Attribution {
 pub const ATTRIBUTIONS: &[Attribution] = &[
     Attribution {
         name: "WSJT-X",
-        detail: "FT8 protocol and the original decoder, ported here from Fortran.",
+        detail: "FT8 and FT4 protocols and the original decoders, ported here from Fortran.",
         copyright: "Copyright (C) 2001-2026 Joe Taylor (K1JT), Bill Somerville (G4WJS), Steven Franke (K9AN), Nico Palermo (IV3NWV), and the WSJT Development Group",
         license: "GPL-3.0",
         url: "https://wsjt.sourceforge.io/",
@@ -84,6 +84,7 @@ pub const ATTRIBUTIONS: &[Attribution] = &[
 /// Other (permissively licensed) third-party crates, credited for goodwill.
 pub const LIBRARIES: &[(&str, &str)] = &[
     ("RustFFT", "FFT engine"),
+    ("libm", "error function for FT4 signal subtraction"),
     ("egui / eframe", "user interface"),
     ("cpal", "audio capture"),
 ];
@@ -107,7 +108,7 @@ pub fn notice(version: &str) -> String {
 
     // Why it is GPL: it is a port of WSJT-X / JTDX.
     out.push_str(
-        "\nft8.rs's FT8 decoder is a Rust port of the WSJT-X and JTDX decoders, so it\n\
+        "\nft8.rs uses FT8 and FT4 decoders ported from WSJT-X and JTDX, so it\n\
          is distributed under the same GNU GPL terms as the works it derives from:\n",
     );
     for a in ATTRIBUTIONS {

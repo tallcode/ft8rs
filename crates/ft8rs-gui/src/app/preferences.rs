@@ -25,6 +25,7 @@ pub(super) struct Preferences {
     pub(super) hisgrid: String,
     pub(super) nfqso: String,
     pub(super) language: Language,
+    pub(super) mode: ft8rs::DecodeMode,
     pub(super) profile: DecodeProfile,
     pub(super) swl: bool,
     pub(super) hybrid_experiment: bool,
@@ -45,6 +46,12 @@ pub(super) struct Preferences {
 }
 
 impl Preferences {
+    pub(super) fn select_mode(&mut self, mode: ft8rs::DecodeMode) {
+        self.mode = mode;
+        if !mode.supports(self.profile) {
+            self.profile = DecodeProfile::Hybrid;
+        }
+    }
     pub(super) fn load(storage: Option<&dyn eframe::Storage>) -> Self {
         // Restore IDs; legacy names migrate after enumeration only if unique.
         // Missing or ambiguous selections are reported instead of falling back.
@@ -61,8 +68,12 @@ impl Preferences {
         };
         let language = Language::parse(&load("language", "auto"));
         let device = load("device", "");
-        let profile =
+        let mode: ft8rs::DecodeMode = load("mode", "FT8").parse().unwrap_or_default();
+        let mut profile =
             DecodeProfile::parse(&load("profile", "wsjtx")).unwrap_or(DecodeProfile::Wsjtx);
+        if !mode.supports(profile) {
+            profile = DecodeProfile::Hybrid;
+        }
         let mycall = load("mycall", "");
 
         Self {
@@ -72,6 +83,7 @@ impl Preferences {
             hisgrid: load("hisgrid", ""),
             nfqso: load("nfqso", "0"),
             profile,
+            mode,
             swl: load_bool("swl", false),
             hybrid_experiment: load_bool("hybrid_experiment", false),
             nfa: load("nfa", "200"),
@@ -104,6 +116,7 @@ impl Preferences {
         storage.set_string("hisgrid", self.hisgrid.clone());
         storage.set_string("nfqso", self.nfqso.clone());
         storage.set_string("mygrid", self.mygrid.clone());
+        storage.set_string("mode", self.mode.as_str().into());
         storage.set_string("profile", self.profile.as_str().to_string());
         storage.set_string("swl", bs(self.swl));
         storage.set_string("hybrid_experiment", bs(self.hybrid_experiment));
@@ -127,6 +140,7 @@ impl Preferences {
         devices: &[SoundcardDeviceInfo],
     ) -> Result<EngineState, String> {
         let mut config = StreamDecodeConfig {
+            mode: self.mode,
             profile: self.profile,
             mycall: norm(&self.mycall),
             mygrid: norm(&self.mygrid),
@@ -227,6 +241,43 @@ pub(super) fn parse_port(value: &str) -> Result<u16, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mode_round_trip_and_legacy_dx_selection() {
+        use ft8rs::DecodeMode;
+        #[derive(Default)]
+        struct Storage(std::collections::HashMap<String, String>);
+        impl eframe::Storage for Storage {
+            fn get_string(&self, key: &str) -> Option<String> {
+                self.0.get(key).cloned()
+            }
+            fn set_string(&mut self, key: &str, value: String) {
+                self.0.insert(key.into(), value);
+            }
+            fn remove_string(&mut self, key: &str) {
+                self.0.remove(key);
+            }
+            fn flush(&mut self) {}
+        }
+        let mut storage = Storage::default();
+        storage.0.insert("profile".into(), "dx".into());
+        let mut preferences = Preferences::load(Some(&storage));
+        assert_eq!(preferences.mode, DecodeMode::Ft8);
+        assert_eq!(preferences.profile, DecodeProfile::Dx);
+        preferences.select_mode(DecodeMode::Ft4);
+        assert_eq!(preferences.profile, DecodeProfile::Hybrid);
+        preferences.hybrid_experiment = true;
+        preferences.save(&mut storage);
+        let saved = Preferences::load(Some(&storage)).build_state(&[]).unwrap();
+        assert_eq!(saved.config.mode, DecodeMode::Ft4);
+        assert_eq!(saved.config.profile, DecodeProfile::Hybrid);
+        assert!(saved.config.hybrid_experiment);
+        storage.0.insert("profile".into(), "dx".into());
+        assert_eq!(
+            Preferences::load(Some(&storage)).profile,
+            DecodeProfile::Hybrid
+        );
+    }
 
     #[test]
     fn validates_numeric_settings_without_silent_defaults() {

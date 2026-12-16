@@ -1,13 +1,15 @@
 # ft8rs
 
-[![crates.io](https://img.shields.io/crates/v/ft8rs.svg)](https://crates.io/crates/ft8rs)
+[![crates.io](https://img.shields.io/crates/v/ft8rs.svg)](https://docs.rs/crate/ft8rs/latest)
 [![docs.rs](https://docs.rs/ft8rs/badge.svg)](https://docs.rs/ft8rs/latest/ft8rs/)
 
-ft8rs is a Rust FT8 decoding library used by the ft8.rs application.
-Its `ft8rs::wsjtx` facade provides stateful WSJT-X FT8 decoding from mono PCM audio.
-This unofficial Rust port preserves the existing
-WSJT-X session, decode stages, native calculations and cross-slot memory.
-Only FT8 reception is supported by this facade.
+ft8rs is a Rust FT8 and FT4 decoding library used by the ft8.rs application.
+Choose the entry point for the input and mode you need.
+
+| Entry point | Input | Delivery |
+|---|---|---|
+| `ft8rs::wsjtx::Decoder` | A full FT8 slot of mono PCM | All messages or up to two native-stage batches |
+| `ft8rs::stream::ProfileStreamDecodeSession` | FT8 or FT4 slots at 12 kHz | One callback per published row with optional source information |
 
 [API reference](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/) |
 [Core source](https://github.com/tallcode/ft8rs/tree/main/crates/ft8rs-core) |
@@ -15,12 +17,24 @@ Only FT8 reception is supported by this facade.
 
 ## Install
 
+The [published 0.1.0 package](https://docs.rs/crate/ft8rs/0.1.0) supports the
+FT8 facade. To use that release, add the following dependency.
+
 ```toml
 [dependencies]
 ft8rs = "0.1"
 ```
 
-The direct dependencies are `serde`, `rustfft`, `hound` and `num-bigint`, plus
+The FT4 API below requires the source tree with FT4 support. For a project
+beside a checkout named `ft8rs`, use this dependency and adjust the relative
+path if needed.
+
+```toml
+[dependencies]
+ft8rs = { path = "../ft8rs/crates/ft8rs-core" }
+```
+
+The direct dependencies are `serde`, `rustfft`, `hound`, `libm` and `num-bigint`, plus
 their transitive dependencies. The published crate has no GUI or audio-capture
 dependency.
 
@@ -29,7 +43,47 @@ The default FFT backend is RustFFT; no Fortran compiler or FFTW installation is
 required. The optional `fftw` feature requires `fftw3`, `fftw3_threads` and their
 native library search paths (normally discovered through `pkg-config`).
 
-## Core execution model
+## FT4 stream decoding
+
+Use one `ProfileStreamDecodeSession` per stream. Supply 90,000 mono samples
+at 12 kHz per 7.5-second UTC slot. FT4 supports WSJT-X, WSJT-X+, JTDX and Hybrid.
+The optional `hybrid_experiment` field enables coherent weak-signal recovery,
+searches for stations masked by stronger signals and compensation for linear
+and quadratic frequency drift in Hybrid. Results marked `Experiment` include
+messages for which the experimental branch refined only the frequency.
+FT4 does not support DX. Check `mode.supports(profile)` before creating a
+session. Select a new session when changing modes. A time such as `120007.5`
+starts on a half second. Advance by one slot with `time.add_slots(DecodeMode::Ft4, 1)`
+to keep the half-second phase and handle midnight.
+The legacy 79-tone FT8 field is zeroed for FT4. The FT4 receiver keeps its
+103-symbol reference internal. The callback returns each result as it becomes
+available and the method returns the total after all searches finish.
+
+```rust
+use ft8rs::{DecodeMode, DecodeProfile, SlotTimestamp, StreamDecodeConfig};
+use ft8rs::stream::ProfileStreamDecodeSession;
+
+let config = StreamDecodeConfig {
+    mode: DecodeMode::Ft4,
+    profile: DecodeProfile::Hybrid,
+    ..Default::default()
+};
+let mut session = ProfileStreamDecodeSession::new(config);
+let time = SlotTimestamp::parse("120007.5")?;
+// Substitute a UTC-aligned 7.5-second slot for this silent example.
+let pcm = vec![0.0_f32; DecodeMode::Ft4.samples_12k()];
+session.decode_slot_streaming_with_provenance_at(&time, &pcm, |row| {
+    println!("{}", row.decode.msg);
+    Ok(())
+})?;
+# Ok::<(), String>(())
+```
+
+For a multi-slot stream, `ft8rs::stream::slot::decode_12k_slots_streaming_tagged`
+advances the UTC timestamp and calls a separate completion handler. The library
+does not impose the application's live process deadline on offline calls.
+
+## FT8 facade execution model
 
 ```text
 Complete UTC-aligned PCM slot
@@ -46,7 +100,7 @@ mapping around that session. It preserves native thresholds, candidate order,
 AP scheduling, message text and numerical results. The early stage is skipped
 at shallow decode depth; any stage with no new messages emits no batch.
 
-## Public interface
+## FT8 facade methods
 
 | Method | Result | Delivery |
 |---|---|---|
@@ -58,7 +112,7 @@ Both decode methods accept one complete slot. They do not accept arbitrary
 capture chunks or perform wall-clock slot alignment. Supply the first sample
 at the UTC slot boundary and assemble capture chunks in your application.
 
-## Decode one slot
+## Decode one FT8 slot
 
 ```rust
 use ft8rs::wsjtx::{Audio, Config, Decoder, SlotTimestamp};
@@ -82,7 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The silent example above returns no messages. For a receiving application,
 replace the buffer with your captured PCM samples.
 
-## Audio and session contract
+## FT8 facade audio and session contract
 
 | Input | Requirement |
 |---|---|
@@ -110,7 +164,7 @@ not independent evidence of reception. See the
 [configuration reference](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/struct.Config.html)
 for defaults and allowed ranges.
 
-## Receive batches promptly
+## Receive FT8 batches promptly
 
 `decode_with_callback` sends each nonempty native-stage batch before continuing
 with the remaining work. The callback receives an owned `Vec<wsjtx::Message>`
@@ -146,23 +200,11 @@ and keep batch handlers short.
 
 ## Source and tests
 
-The `wsjtx` entry point selects the WSJT-X session. This overview covers its
-audio-to-message contract; lower-level modules and other decoder profiles in
-the repository have separate implementation notes.
+In the source tree, start with `src/stream/profile.rs` for mode and profile
+selection and `src/stream/ft4.rs` for FT4 delivery. Each receiver directory
+under `src/decode/` documents its architecture and maintenance constraints.
 
-The crate includes the small protocol/waveform fixtures needed by its library
-unit tests. Run them with `cargo test --release --lib`. Large recordings and
-audio integration tests remain in the [source repository](https://github.com/tallcode/ft8rs).
-From a source checkout, run the WSJT-X facade regressions with an optimized
-build:
-
-```sh
-cargo test --profile fast -p ft8rs --test wsjtx_api_test -- --test-threads=1
-```
-
-These checks compare each historical-recording message and numerical field
-against the existing WSJT-X session. They also cover input conversion, invalid
-input, session isolation, reset behavior and native-stage batch delivery.
+Run the library tests with `cargo test --release --lib`.
 
 ## License and attribution
 

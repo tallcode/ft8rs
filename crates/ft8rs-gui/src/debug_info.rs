@@ -25,6 +25,7 @@ use export::Export;
 
 const SLOT_MS: i64 = 15_000;
 const KEEP_SLOTS: i64 = 8;
+#[cfg(test)]
 const SLOTS_PER_DAY: i64 = 86_400_000 / SLOT_MS;
 const GRACE_MS: i64 = 10_000;
 const MAX_DECODE_ROWS: usize = 512;
@@ -43,17 +44,19 @@ fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
+#[cfg(test)]
 fn slot_timestamp(slot: i64) -> SlotTimestamp {
     SlotTimestamp::from_unix_seconds_utc(slot * (SLOT_MS / 1000))
 }
 
 // The UDP protocol only supplies time of day. Resolve the date against
 // reception, so a late 23:59:45 packet after midnight keeps yesterday's slot.
-fn received_slot(ms_since_midnight: u32, received_ms: i64) -> i64 {
-    let now = received_ms.div_euclid(SLOT_MS);
-    let today = now.div_euclid(SLOTS_PER_DAY) * SLOTS_PER_DAY;
-    let slot = today + i64::from(ms_since_midnight) / SLOT_MS;
-    [slot - SLOTS_PER_DAY, slot, slot + SLOTS_PER_DAY]
+fn received_slot(ms_since_midnight: u32, received_ms: i64, period: i64) -> i64 {
+    let slots_per_day = 86_400_000 / period;
+    let now = received_ms.div_euclid(period);
+    let today = now.div_euclid(slots_per_day) * slots_per_day;
+    let slot = today + i64::from(ms_since_midnight) / period;
+    [slot - slots_per_day, slot, slot + slots_per_day]
         .into_iter()
         .min_by_key(|candidate| candidate.abs_diff(now))
         .unwrap()
@@ -98,6 +101,7 @@ fn push_bounded<T>(rows: &mut Vec<T>, row: T, limit: usize, dropped: &mut usize)
 
 #[derive(Clone, Copy)]
 struct Window {
+    period: i64,
     first: i64,
     last: i64,
 }
@@ -113,7 +117,7 @@ impl Window {
     }
 
     fn cutoff_ms(self) -> i64 {
-        (self.last + 1) * SLOT_MS + GRACE_MS
+        (self.last + 1) * self.period + GRACE_MS
     }
 }
 
@@ -133,6 +137,7 @@ struct Segment {
 }
 
 struct Session {
+    period: i64,
     first: i64,
     slots: BTreeMap<i64, Arc<Slot>>,
     latest_audio: Option<i64>,
@@ -184,7 +189,7 @@ impl Session {
             self.sealed.push_back(self.snapshot(window));
         }
         self.segment += 1;
-        self.first = at_ms.div_euclid(SLOT_MS) + 1;
+        self.first = at_ms.div_euclid(self.period) + 1;
         self.slots.clear();
         self.latest_audio = None;
         self.trim_sealed();
@@ -192,13 +197,14 @@ impl Session {
 
     fn window(&self) -> Option<Window> {
         self.latest_audio.map(|last| Window {
+            period: self.period,
             first: self.first.max(last - KEEP_SLOTS + 1),
             last,
         })
     }
 
     fn prune(&mut self, at_ms: i64) {
-        let current = at_ms.div_euclid(SLOT_MS);
+        let current = at_ms.div_euclid(self.period);
         let recent = self.window();
         let pending = self.pending.as_ref().and_then(|req| req.window);
         self.slots.retain(|&slot, _| {
@@ -209,7 +215,7 @@ impl Session {
     }
 
     fn decode_slot(&mut self, slot: i64, at_ms: i64) -> Option<&mut Slot> {
-        let current = at_ms.div_euclid(SLOT_MS);
+        let current = at_ms.div_euclid(self.period);
         if slot < self.first || !(current - KEEP_SLOTS..=current).contains(&slot) {
             return None;
         }
@@ -230,6 +236,7 @@ impl Recorder {
         if enabled {
             if session.is_none() {
                 *session = Some(Session {
+                    period: SLOT_MS,
                     first: at_ms.div_euclid(SLOT_MS) + 1,
                     slots: BTreeMap::new(),
                     latest_audio: None,
@@ -266,7 +273,16 @@ impl Recorder {
 
     fn record_udp(&self, at_ms: i64, peer: SocketAddr, decode: &ExternalDecode) {
         self.record(|session| {
-            let slot = received_slot(decode.ms_since_midnight, at_ms);
+            if session.period != decode.mode.slot_ms() {
+                return;
+            }
+            let ms = decode.ms_since_midnight;
+            let ms = if decode.mode == ft8rs::DecodeMode::Ft4 && ms % 15000 == 7000 {
+                ms + 500
+            } else {
+                ms
+            };
+            let slot = received_slot(ms, at_ms, session.period);
             if let Some(data) = session.decode_slot(slot, at_ms) {
                 push_bounded(
                     &mut data.udp,
@@ -283,7 +299,7 @@ impl Recorder {
 
     pub(crate) fn log(&self, at_ms: i64, line: fmt::Arguments<'_>) {
         self.record(|session| {
-            let slot = at_ms.div_euclid(SLOT_MS);
+            let slot = at_ms.div_euclid(session.period);
             if slot < session.first {
                 return;
             }
@@ -301,6 +317,13 @@ impl Recorder {
 
     fn audio(&self, slot: i64, at_ms: i64, captured: CapturedSlot<'_>) {
         self.record(|session| {
+            let period = captured.config.mode.slot_ms();
+            if period != session.period {
+                // Seal the previous cadence before the first new-mode capture.
+                session.clock_changed(slot * period - 1);
+                session.period = period;
+                session.first = slot;
+            }
             if slot < session.first || session.latest_audio.is_some_and(|latest| slot <= latest) {
                 return;
             }
@@ -322,8 +345,15 @@ impl Recorder {
 
     fn local(&self, at_ms: i64, decode: &DecodeRecord) {
         self.record(|session| {
-            let slot = received_slot(decode.timestamp.milliseconds_since_midnight(), at_ms);
-            if decode.timestamp != slot_timestamp(slot) {
+            if session.period != decode.mode.slot_ms() {
+                return;
+            }
+            let slot = received_slot(
+                decode.timestamp.milliseconds_since_midnight(),
+                at_ms,
+                session.period,
+            );
+            if decode.timestamp != SlotTimestamp::from_slot_boundary_ms(slot * session.period) {
                 return;
             }
             if let Some(data) = session.decode_slot(slot, at_ms) {
@@ -379,7 +409,12 @@ impl MonitorObserver for Recorder {
     fn slot(&self, captured: CapturedSlot<'_>) {
         if self.active.load(Ordering::Acquire) {
             if let Some(seconds) = captured.timestamp.unix_seconds_utc() {
-                self.audio(seconds.div_euclid(SLOT_MS / 1000), now_ms(), captured);
+                let ms = seconds * 1000 + i64::from(captured.timestamp.subsec_millis());
+                self.audio(
+                    ms.div_euclid(captured.config.mode.slot_ms()),
+                    now_ms(),
+                    captured,
+                );
             }
         }
     }

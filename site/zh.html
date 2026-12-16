@@ -3,9 +3,9 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="description" content="ft8.rs 基于 WSJT-X 和 JTDX，以 Rust 重新实现 FT8 解码，并加入了自研的实验性解码功能。">
-    <meta name="keywords" content="ft8.rs, ft8rs, FT8, FT8 解码, Rust, WSJT-X, JTDX, 业余无线电, 弱信号接收, 高性能解码, 高灵敏度">
-    <title>ft8.rs — FT8 解码器的 Rust 实现</title>
+    <meta name="description" content="ft8.rs 基于 WSJT-X 和 JTDX，以 Rust 重新实现 FT8 和 FT4 解码，并加入了自研的实验性解码功能。">
+    <meta name="keywords" content="ft8.rs, ft8rs, FT8, FT4, FT8 解码, FT4 解码, Rust, WSJT-X, JTDX, 业余无线电, 弱信号接收, 高性能解码, 高灵敏度">
+    <title>ft8.rs — FT8 和 FT4 解码器的 Rust 实现</title>
     <link rel="stylesheet" href="${asset_prefix}style.css?v=$style_version">
     <link rel="alternate" hreflang="zh" href="${language_prefix}zh/">
     <link rel="alternate" hreflang="en" href="${language_prefix}en/">
@@ -15,7 +15,7 @@
       <div class="site-heading">
         <div>
           <h1>ft8.rs</h1>
-          <p>用 Rust 实现的高灵敏度 FT8 解码器</p>
+          <p>用 Rust 实现的高灵敏度 FT8 和 FT4 解码器</p>
         </div>
         <img src="${asset_prefix}ft8rs.png?v=$logo_version" width="84" height="84" alt="">
       </div>
@@ -31,26 +31,29 @@
     <main>
       <section aria-labelledby="about">
         <h2 id="about">这是什么</h2>
-        <p>ft8.rs 是一款基于 WSJT-X 和 JTDX 的 FT8 解码软件，以 Rust 重新实现，并加入了自研的实验性解码功能。</p>
-        <p>开发者可使用独立的 Rust FT8 解码库 <a href="https://docs.rs/ft8rs/latest/ft8rs/"><code>ft8rs</code></a>；ft8.rs 应用基于该库构建。</p>
-        <p>你可以用它收听频段活动，也可以针对一个呼号持续监听。软件提供 WSJT-X、WSJT-X+、JTDX、Hybrid 和 DX 五种解码方案。</p>
+        <p>ft8.rs 用 Rust 重新实现了 WSJT-X 和 JTDX 的 FT8、FT4 解码器，并加入了自研的实验性解码功能。</p>
+        <p>开发者可使用独立的 Rust 解码库 <a href="https://docs.rs/ft8rs/latest/ft8rs/"><code>ft8rs</code></a>。ft8.rs 应用基于该库构建。</p>
+        <p>你可以用它收听频段活动，也可以针对一个呼号持续监听。FT8 和 FT4 都支持 WSJT-X、WSJT-X+、JTDX 和 Hybrid，DX 仅用于 FT8。</p>
 
         <h3 id="design">设计理念</h3>
-        <p>我们把解码灵敏度放在首位，充分利用 CPU 算力，在接收音频中搜索更多候选信号，尽可能多地解出弱信号中的 FT8 消息。深入搜索需要更多算力和处理时间，因此 ft8.rs <strong>只提供接收功能</strong>，面向有<strong>充足 CPU 算力</strong>的电脑。算力有限的小型设备不在支持范围内。</p>
+        <p>我们把解码灵敏度放在首位，充分利用 CPU 算力，在接收音频中搜索更多候选信号，尽可能多地解出弱信号中的消息。深入搜索需要更多算力和处理时间，因此 ft8.rs <strong>只提供接收功能</strong>，面向有<strong>充足 CPU 算力</strong>的电脑。算力有限的小型设备不在支持范围内。</p>
         <ul>
-          <li><strong>WSJT-X 和 JTDX</strong> 分别用 Rust 复刻各自的原版 FT8 接收解码器，保留原有的搜索和解码流程。</li>
+          <li><strong>WSJT-X 和 JTDX</strong> 分别用 Rust 复刻各自的原版 FT8 和 FT4 接收解码器，保留原有的搜索和解码流程。</li>
           <li><strong>WSJT-X+</strong> 在 WSJT-X 解码路径上扩展候选搜索和重试，尝试恢复更多弱信号消息。</li>
-          <li><strong>Hybrid</strong> 并行运行一路 WSJT-X+ 和两路 JTDX，结合各路解码的优势来寻找更多消息，CPU 开销也明显高于单路解码。</li>
+          <li><strong>Hybrid</strong> 结合一路 WSJT-X+ 和两路 JTDX 的结果，尝试解出更多消息，CPU 开销也明显高于单路解码。</li>
         </ul>
 
         <h3 id="ft8">FT8 简介</h3>
         <p>FT8 是业余无线电中用于弱信号通信的一种数字模式。它以 15 秒为一个收发时隙，通过简短、结构化的消息交换呼号、网格位置、信号报告和通联确认，适合在信号较弱时进行基本信息交流。它不是语音模式，也不是用来长篇聊天的。更多背景可阅读 <a href="https://wsjt.sourceforge.io/wsjtx-doc/wsjtx-main-3.0.0.html">WSJT-X 官方用户指南</a>。</p>
+
+        <h3 id="ft4">FT4 简介</h3>
+        <p>FT4 每个时隙为 7.5 秒。Hybrid 先显示原版解码结果，再移动接收时间窗口重试，并在抵消强台信号后搜索被遮住的弱台。开启实验解码器后，还会尝试恢复受衰落和非线性频漂影响的弱信号。</p>
       </section>
 
       <section aria-labelledby="sensitivity">
         <h2 id="sensitivity">灵敏度对比</h2>
-        <p>两项测试均按 ft8.rs 的 GUI 档位默认值回放。五档均开启 AP，SWL 关闭。WSJT-X+ 和两档 Hybrid 均开启兼容恢复（Pc）和候选重试（Pr）。两档 Hybrid 都启用交叉抵消，Hybrid + exp 额外开启实验解码器。</p>
-        <h3 id="synthetic">人工数据测试（合成音频）</h3>
+        <p>两项 FT8 测试均按 ft8.rs 的 GUI 档位默认值回放。五档均开启 AP，SWL 关闭。WSJT-X+ 和两档 Hybrid 均开启兼容恢复（Pc）和候选重试（Pr）。两档 Hybrid 都启用交叉抵消，Hybrid + exp 额外开启实验解码器。</p>
+        <h3 id="synthetic">FT8 合成音频测试</h3>
         <p>用下方五种解码配置重放同一批 144 组 FT8 音频，测试稳定弱信号和几种干扰条件。每组音频的目标消息、频率和时间均已知。</p>
         <figure class="sensitivity-chart">
           <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="348" alt="144 组测试中，WSJT-X 解出 50 组、WSJT-X+ 解出 66 组、JTDX 解出 30 组、Hybrid 解出 66 组、Hybrid + exp 解出 119 组。">
@@ -59,7 +62,7 @@
         <p>测试音频把 FT8 消息波形（参照 WSJT-X 的 <code>gen_ft8wave.f90</code> 实现生成）与合成噪声、持续单音或重叠信号混合。目标呼号和网格由脚本分别生成，以编码前的消息、频率和时间核对解码结果。另有 48 组无目标消息的对照音频用于检查误码，图中只统计 144 个已知目标。在这 192 组测试中，各模式均未观察到错误消息。</p>
         <p>这是一组有意挑选的实验条件。日常接收中，弱信号往往会同时受到变化的衰落、漂移和干扰影响，很少有这样稳定、可控的信号。因此，图中的提升不能推算为实际使用时的解码率，也不保证每一轮都能多收到消息。</p>
 
-        <h3 id="recording">真实数据测试（录音回放）</h3>
+        <h3 id="recording">FT8 真实录音回放</h3>
         <p>各模式连续回放同一段录音的 19 个时隙，统一使用补充了 11 条人工认可消息的参考集。图表总数为参考命中与已知误码之和，待核消息不计入。</p>
         <figure class="sensitivity-chart">
           <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="348" alt="长录音回放中已核对的输出行数：WSJT-X 434、WSJT-X+ 468、JTDX 455、Hybrid 486、Hybrid + exp 502。">
@@ -76,7 +79,21 @@
             </tbody>
           </table>
         </div>
-        <p class="comparison-note">本次回放中的两条已知误码均来自 JTDX 解码路径。单独运行 JTDX、Hybrid 和 Hybrid + exp 时，出现的是同样的两条误码。回放使用固定的 2022 年版呼号库和 1 个 JTDX 分区，按时隙计数。</p>
+        <p class="comparison-note">本次回放中的两条已知误码均来自 JTDX 解码路径。单独运行 JTDX、Hybrid 和 Hybrid + exp 时，出现的是同样的两条误码。回放使用1 个 JTDX 分区，按时隙计数。</p>
+
+        <h3 id="ft4-synthetic">FT4 合成音频测试</h3>
+        <p>237 个已知目标涵盖低至 −21 dB 的弱信号、强弱台频谱重叠、衰落和非线性频漂。只有消息正文完全一致、时间误差小于 40 毫秒、频率误差小于 3 Hz 才计为命中。</p>
+        <figure class="sensitivity-chart">
+          <img src="${asset_prefix}ft4-synthetic.svg?v=$ft4_synthetic_version" width="680" height="348" loading="lazy" alt="237 个 FT4 目标中，WSJT-X 命中 82 个、WSJT-X+ 84 个、JTDX 72 个、Hybrid 100 个、Hybrid + exp 211 个。">
+          <figcaption>存在频漂时，以时隙开始后第 3 秒的频率为准。Hybrid 已解出其中 5 条消息的正文，但频率超出误差范围。Hybrid + exp 校正了频率，这 5 条才计入命中。</figcaption>
+        </figure>
+
+        <h3 id="ft4-recording">FT4 真实录音回放</h3>
+        <p>各解码配置回放相同的 40 份短波录音和 2 份 QO-100 卫星录音。WSJT-X+、Hybrid 和 Hybrid + exp 都匹配了外部日志中可核对的全部 172 条消息。</p>
+        <figure class="sensitivity-chart">
+          <img src="${asset_prefix}ft4-recording.svg?v=$ft4_recording_version" width="680" height="348" loading="lazy" alt="42 份 FT4 录音中，WSJT-X 输出 222 条、WSJT-X+ 225 条、JTDX 224 条、Hybrid 236 条、Hybrid + exp 247 条。总数包含未经核实的消息。">
+          <figcaption>图中统计解码输出总数，同一时隙内的相同正文只计一次。总数包含外部日志未覆盖、尚无法确认正误的消息。</figcaption>
+        </figure>
       </section>
 
       <section aria-labelledby="download">
@@ -100,11 +117,11 @@
         <h2 id="usage">开始使用</h2>
         <p>以下步骤适用于 Windows 图形界面，菜单和设置项名称以中文版为准。可在 <strong>设置 → 通用 → 语言</strong> 中选择 <strong>中文</strong>；英文界面对应 <strong>Settings → General → Language</strong>。</p>
         <ol>
-          <li><strong>连接音频。</strong>将电台或 SDR 调到要收听的 FT8 频率，通过声卡、USB 音频或虚拟音频线把接收音频送入电脑。保持电脑系统时间准确。</li>
+          <li><strong>连接音频。</strong>将电台或 SDR 调到要收听的 FT8 或 FT4 频率，通过声卡、USB 音频或虚拟音频线把接收音频送入电脑。保持电脑系统时间准确。</li>
           <li><strong>打开软件。</strong>完整解压下载的 ZIP 文件，运行 <code>ft8rs.exe</code>。</li>
           <li><strong>选择输入。</strong>在 <strong>设置 → 音频</strong> 中选择接收机对应的<strong>输入设备</strong>和<strong>声道</strong>，确认<strong>输入电平</strong>有变化。如果只有一侧声道有信号，就选择对应的 <strong>左声道</strong> 或 <strong>右声道</strong>。</li>
-          <li><strong>选择解码方案。</strong>初次使用可以保留默认的 WSJT-X。在 <strong>设置 → 解码 → 解码方案</strong> 中可以切换其他方案。</li>
-          <li><strong>开始收听。</strong>点击主窗口的播放按钮（<strong>开始监听</strong>）。软件按 15 秒一轮接收 FT8，完成一轮接收后会陆续显示消息；点击停止按钮（<strong>停止监听</strong>）结束收听。</li>
+          <li><strong>选择模式和方案。</strong>在<strong>解码模式</strong>菜单中选择 FT8 或 FT4，在<strong>解码方案</strong>菜单中选择解码器。默认使用 FT8 和 WSJT-X。</li>
+          <li><strong>开始收听。</strong>点击主窗口的播放按钮（<strong>开始监听</strong>）。FT8 每轮 15 秒，FT4 每轮 7.5 秒，消息解出后陆续显示。点击停止按钮（<strong>停止监听</strong>）结束收听。</li>
         </ol>
         <figure class="app-screenshot">
           <img src="${asset_prefix}gui-screenshot.png?v=$gui_screenshot_version" width="1490" height="1318" loading="lazy" alt="主窗口列出解码消息及其 UTC 时间、信号强度、时间偏移和频率。">
@@ -116,7 +133,7 @@
         <p>填写呼号不会启用发射功能，ft8.rs 始终只接收。</p>
 
         <h3 id="modes">解码方案</h3>
-        <p>在 <strong>设置 → 解码 → 解码方案</strong> 中选择方案，也可以使用 <strong>解码方案</strong> 菜单。</p>
+        <p>在 <strong>设置 → 解码 → 解码方案</strong> 中选择方案，也可以使用 <strong>解码方案</strong> 菜单。下文介绍 FT8 的解码流程，FT4 详见 <a href="#ft4">FT4 简介</a>。</p>
         <dl>
           <dt>WSJT-X</dt>
           <dd>默认方案，使用 WSJT-X 的 FT8 解码方式，适合开始收听和一般频段监听。</dd>
@@ -135,7 +152,7 @@
           <dd>
             同时运行一路 WSJT-X+ 和两路 JTDX 解码，再合并结果、去除重复消息。WSJT-X+ 主路自动启用兼容恢复（Pc）和候选重试（Pr），也会复查弱 CQ。两路 JTDX 分别使用原始音频和自动增益调整后的音频。这种组合会使用更多计算资源。Hybrid 会自动执行<strong>交叉抵消（SIC）</strong>：在音频副本中抵消已解出的信号，再搜索可能被它遮住的消息。
             <ul>
-              <li><strong>实验解码器：</strong>默认关闭。在<strong>设置 → 解码</strong>中开启后，即可使用评测中的 <strong>Hybrid + exp</strong> 档，尝试恢复受干扰、衰落或多径传播影响的弱信号。基础结果先显示，补充结果可能晚几秒出现。后台处理可能持续约 10 秒或更久。</li>
+              <li><strong>实验解码器：</strong>默认关闭。在<strong>设置 → 解码</strong>中开启后，即可使用评测中的 <strong>Hybrid + exp</strong> 档，尝试恢复受干扰、衰落或多径传播影响的弱信号。基础结果先显示，补充结果可能晚几秒出现。实时解码每轮的处理时限为 FT8 10 秒、FT4 5 秒。</li>
             </ul>
           </dd>
           <dt>DX</dt>
@@ -164,7 +181,7 @@
           <img src="${asset_prefix}cli-screenshot.png?v=$cli_screenshot_version" width="2044" height="1290" loading="lazy" alt="Windows PowerShell 中显示 ft8rs-cli 实时解出的 FT8 消息。">
           <figcaption>在 Windows PowerShell 中实时解码 FT8。</figcaption>
         </figure>
-        <p>命令行也支持解码 WAV 录音。更多音频设置、录音解码和 UDP 使用方法见 <a href="https://github.com/tallcode/ft8rs/blob/main/docs/USAGE.md">完整使用说明（英文）</a>。</p>
+        <p>命令行也支持解码 WAV 录音。为 <code>monitor</code> 或 <code>file</code> 加上 <code>--mode ft4</code> 即可接收 FT4。更多音频设置、录音解码和 UDP 使用方法见 <a href="https://github.com/tallcode/ft8rs/blob/main/docs/USAGE.md">完整使用说明（英文）</a>。</p>
       </section>
     </main>
 

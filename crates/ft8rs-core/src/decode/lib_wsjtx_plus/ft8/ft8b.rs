@@ -59,8 +59,7 @@ pub(super) fn ft8b(
     );
     let (f1, ibest) = align_candidate(cx_re, cx_im, f1, xdt, workspace);
     let nsync = prepare_metrics(ibest, depth, imetric, workspace)?;
-    #[cfg(test)]
-    rr73_metrics::capture(cx_re, cx_im, f1, ibest, imetric, workspace);
+
     decode_metrics(
         f1, ibest, _sbase, depth, nagain, ap_options, _book, workspace, nsync,
     )
@@ -272,8 +271,7 @@ fn decode_metrics(
 
 #[path = "rr73_metrics.rs"]
 mod rr73_metrics;
-#[cfg(test)]
-pub(in crate::decode::lib_wsjtx_plus) use rr73_metrics::measure_audio;
+
 pub(in crate::decode::lib_wsjtx_plus) use rr73_metrics::recover_rr73;
 
 fn spectrum_noise_power(sbase: &[f64], frequency: f64) -> Option<f64> {

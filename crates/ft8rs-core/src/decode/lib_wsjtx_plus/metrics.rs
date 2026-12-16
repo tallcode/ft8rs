@@ -26,19 +26,6 @@ thread_local! {
     static METRICS: RefCell<Option<Metrics>> = const { RefCell::new(None) };
 }
 
-#[cfg(test)]
-pub(super) fn begin() {
-    METRICS.with_borrow_mut(|m| {
-        assert!(m.is_none(), "nested metrics collection");
-        *m = Some(Metrics::default());
-    });
-}
-
-#[cfg(test)]
-pub(super) fn finish() -> Metrics {
-    METRICS.with_borrow_mut(|m| m.take().expect("metrics not started"))
-}
-
 pub(super) fn active() -> bool {
     METRICS.with_borrow(Option::is_some)
 }

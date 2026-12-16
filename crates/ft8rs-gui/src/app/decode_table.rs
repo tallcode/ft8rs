@@ -2,7 +2,7 @@
 use eframe::egui::{self, Color32};
 
 use super::decode_log::{
-    call_candidate, fill_target_context, separator_label, DecodeSource, DisplayItem,
+    call_candidate, fill_target_context, slot_label, DecodeSource, DisplayItem,
 };
 use super::widgets::cap_height_sample;
 use super::{norm, Ft8rsApp};
@@ -99,7 +99,7 @@ impl Ft8rsApp {
                             paint_decode_separator(
                                 ui.painter(),
                                 rect,
-                                separator_label(slot.utc_slot, *band),
+                                slot_label(*slot, *band),
                                 font.clone(),
                                 Color32::BLACK,
                                 separator_bg,

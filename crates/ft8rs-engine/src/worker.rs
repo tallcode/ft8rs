@@ -23,8 +23,6 @@ mod process;
 mod tests;
 
 pub use child::run_decode_worker_if_requested;
-#[cfg(test)]
-pub(crate) use tests::pause_fixture_after_confirmation;
 
 use delivery::{parity, SlotDelivery, WorkerHistory};
 use ipc::{Request, Response};
@@ -32,7 +30,7 @@ use process::Worker;
 
 const WORKER_ARGUMENT: &str = "--ft8rs-decode-worker";
 const LIVE_BUDGET: Duration = Duration::from_secs(10);
-const RECOVERY_HEADROOM: Duration = Duration::from_millis(250);
+
 const POLL: Duration = Duration::from_millis(5);
 
 pub(crate) fn spawn(config: StreamDecodeConfig) -> (SyncSender<DecodeCmd>, Receiver<EngineEvent>) {
@@ -47,7 +45,7 @@ fn supervise(
     commands: Receiver<DecodeCmd>,
     events: Sender<EngineEvent>,
     mut start: impl FnMut() -> Result<Worker, String>,
-    budget: Duration,
+    max_budget: Duration,
 ) {
     let mut worker: Option<Worker> = None;
     let mut pending = VecDeque::new();
@@ -62,6 +60,7 @@ fn supervise(
             Some(c) => c,
             None => return,
         };
+        let budget = max_budget.min(crate::soundcard::live_budget(config.mode));
         let (mut request, deadline, timestamp) = match command {
             DecodeCmd::Stop => return,
             DecodeCmd::Barrier(done) => {
@@ -138,7 +137,7 @@ fn supervise(
                     SystemTime::now()
                         + deadline
                             .saturating_duration_since(now)
-                            .saturating_sub(RECOVERY_HEADROOM)
+                            .saturating_sub(crate::soundcard::recovery_headroom(config.mode))
                 });
                 (
                     Request::Stage {
@@ -205,7 +204,7 @@ fn supervise(
                 }
                 if started.elapsed() >= budget || Instant::now() >= deadline {
                     deadline_expired = true;
-                    return Err("live decode exceeded the 10-second budget".into());
+                    return Err(format!("live decode exceeded the {:?} budget", budget));
                 }
                 match child
                     .output

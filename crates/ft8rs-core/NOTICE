@@ -1,4 +1,4 @@
-ft8.rs — a streaming FT8 decoder
+ft8.rs — a streaming FT8 and FT4 decoder
 Copyright (C) 2026 Tao Xu (BG5ATV)
 
 ft8.rs is a derivative work based on the WSJT-X and JTDX source code and is
@@ -20,8 +20,7 @@ The full text of the license is in the bundled LICENSE file, or at
 Derivative work and attributions
 ================================================================================
 
-ft8.rs's FT8 decoder is a derivative of the WSJT-X and JTDX decoders: the
-routines under
+ft8.rs derives its FT8 and FT4 decoders from WSJT-X and JTDX. The routines under
 
     crates/ft8rs-core/src/decode/lib_wsjtx/
     crates/ft8rs-core/src/decode/lib_jtdx/
@@ -35,7 +34,7 @@ change of programming language.
 --------------------------------------------------------------------------------
 WSJT-X
 --------------------------------------------------------------------------------
-The FT8 protocol and the original decoder ported here.
+The FT8 and FT4 protocols and the original decoders ported here.
 
     Copyright (C) 2001-2026 Joe Taylor (K1JT), Bill Somerville (G4WJS),
                             Steven Franke (K9AN), Nico Palermo (IV3NWV),
@@ -75,6 +74,7 @@ ft8.rs also links the following third-party Rust crates, used under their own
 (permissive) licenses; see each crate for its terms:
 
     RustFFT          fast Fourier transform engine
+    libm             error function for FT4 signal subtraction
     egui / eframe    graphical user interface
     cpal             cross-platform audio capture
     image            icon/logo decoding

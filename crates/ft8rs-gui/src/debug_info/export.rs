@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use ft8rs::SlotTimestamp;
 use serde_json::{json, Value};
 
-use super::{slot_timestamp, Request, Slot, AUDIO_RATE, SLOT_MS};
+use super::{Request, Slot, AUDIO_RATE};
 
 pub(super) struct Export {
     pub(super) request: Request,
@@ -91,14 +91,14 @@ impl Export {
                 if slot > window.last {
                     break;
                 }
-                let timestamp = slot_timestamp(slot).format();
+                let timestamp = SlotTimestamp::from_slot_boundary_ms(slot * window.period).format();
                 for entry in data.local.iter().filter(|row| row.at_ms <= cutoff_ms) {
                     let record = &entry.value;
                     write_json_line(
                         &mut local,
                         &json!({
                             "slot_utc": timestamp, "clock_segment": segment.id, "forwarded_at_unix_ms": entry.at_ms,
-                            "snr_db": record.row.snr, "dt_seconds": record.row.dt,
+                            "mode":record.mode.as_str(), "snr_db": record.row.snr, "dt_seconds": record.row.dt,
                             "frequency_hz": record.row.freq, "message": record.row.msg,
                             "stage": record.stage, "provenance": record.provenance,
                         }),
@@ -111,7 +111,7 @@ impl Export {
                         &json!({
                             "slot_utc": timestamp, "clock_segment": segment.id, "received_at_unix_ms": entry.at_ms,
                             "packet_ms_since_midnight": record.ms_since_midnight, "peer": peer,
-                            "snr_db": record.snr, "dt_seconds": record.dt,
+                            "mode":record.mode.as_str(), "snr_db": record.snr, "dt_seconds": record.dt,
                             "frequency_hz": record.freq, "message": record.message,
                         }),
                     )?;
@@ -127,7 +127,7 @@ impl Export {
                         "file": format!("audio/{name}"),
                         "samples": audio.samples.len(), "sample_rate": AUDIO_RATE,
                         "channels": 1, "sample_format": "float32",
-                        "short": audio.samples.len() < AUDIO_RATE as usize * 15,
+                        "short": audio.samples.len() < audio.config.mode.samples_12k(),
                         "device": audio.device_name, "channel": audio.channel,
                         "native_sample_rate": audio.format.sample_rate,
                         "native_channels": audio.format.channels,
@@ -139,7 +139,7 @@ impl Export {
                     Value::Null
                 };
                 slots.push(json!({
-                "slot_utc": timestamp, "clock_segment": segment.id, "slot_start_unix_ms": slot * SLOT_MS, "audio": audio,
+                "slot_utc": timestamp, "clock_segment": segment.id, "slot_start_unix_ms": slot * window.period, "audio": audio,
                 "dropped_local": data.dropped_local, "dropped_udp": data.dropped_udp,
                 "dropped_log_lines": data.dropped_logs,
             }));

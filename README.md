@@ -1,37 +1,40 @@
 # ft8.rs and ft8rs
 
-*A high-sensitivity FT8 decoder written in Rust*
+*Receive-only FT8 and FT4 decoding in Rust*
 
 [![ft8.rs release](https://img.shields.io/github/v/release/tallcode/ft8rs?label=ft8.rs%20release)](https://github.com/tallcode/ft8rs/releases/latest)
-[![crates.io](https://img.shields.io/crates/v/ft8rs.svg)](https://crates.io/crates/ft8rs)
+[![crates.io](https://img.shields.io/crates/v/ft8rs.svg)](https://docs.rs/crate/ft8rs/latest)
 [![docs.rs](https://docs.rs/ft8rs/badge.svg)](https://docs.rs/ft8rs/latest/ft8rs/)
 [![Tests](https://github.com/tallcode/ft8rs/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/tallcode/ft8rs/actions/workflows/test.yml)
 [![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
-This repository contains two products: **ft8rs**, a Rust FT8 decoding library,
-and **ft8.rs**, a receive-only FT8 application built on it. The application has
+This repository contains two products: **ft8rs**, a Rust FT8 and FT4 decoding library,
+and **ft8.rs**, a receive-only application built on it. The application has
 a graphical live monitor and the `ft8rs-cli` command-line companion. It supports
 live soundcard input, timestamped WAV recordings and optional UDP decode reports.
 
-The application offers **WSJT-X**, **WSJT-X+**, **JTDX**, **Hybrid** and **DX**. The
-default build uses RustFFT with the native 3840-point synchronization FFT and
-has no FFTW runtime dependency. The product supports FT8 reception only.
+Choose **FT8** (default, 15 s) or **FT4** (7.5 s) independently of the
+**WSJT-X**, **WSJT-X+**, **JTDX** or **Hybrid** profile. Hybrid has an optional
+experimental branch in both modes. **DX** is available for FT8. The default
+build uses RustFFT and has no FFTW runtime dependency.
 
 ## Design philosophy
 
 We put decoding sensitivity first. ft8.rs uses available CPU power to search
-received audio more thoroughly and recover as many weak-signal FT8 messages as
+received audio more thoroughly and recover as many weak-signal messages as
 possible. Deeper searches take more processing power and time, so we designed
 ft8.rs for **receive-only operation** on computers with **ample CPU capacity**.
 Small devices with limited processing power are outside the supported scope.
 
-- **WSJT-X and JTDX** are Rust ports of the original FT8 receive decoders,
+- **WSJT-X and JTDX** are Rust ports of the original FT8 and FT4 receive decoders,
   preserving each decoder's search and decoding behavior.
 - **WSJT-X+** extends the WSJT-X decoder with a broader candidate search and
   retries to recover more weak-signal messages.
-- **Hybrid** runs one WSJT-X+ path and two JTDX paths in parallel. It combines
-  their strengths to find more messages and uses substantially more CPU than a
-  single decoder path.
+- **Hybrid** uses separate receiver sessions. FT8 runs WSJT-X+ alongside
+  JTDX with AGC off and on. FT4 publishes WSJT-X and both JTDX results in
+  sequence before retrying on shifted windows and residual audio. The optional FT4 experiment
+  uses coherent detection for weak and fading stations, searches overlapping
+  channels on residual audio, and compensates for linear and quadratic drift.
 
 ## Build and start
 
@@ -60,17 +63,18 @@ FFTW backend, GUI development and macOS app packaging.
 
 Keep `ALLCALL7.TXT` beside the executable for every profile that uses JTDX,
 including Hybrid and DX. Builds and release packages supply the repository's
-runtime copy. The separate `ALLCALL7.TXT.2022` is used for calibrated regression
-tests; changing the database can change decoded results.
+runtime copy.
 
 ## Decoder sensitivity comparison
+
+### FT8 benchmarks
 
 Both replays use the ft8.rs GUI profile defaults with AP on and SWL off.
 WSJT-X+ and both Hybrid modes enable compatibility recovery (`Pc`) and candidate
 retry (`Pr`). Both Hybrid modes use cross cancellation. Hybrid + exp also
 enables the experimental decoder.
 
-### Synthetic data test
+#### Synthetic data test
 
 Each mode replays the same 144 synthetic FT8 recordings under selected
 weak-signal and interference conditions. The test scores known targets by
@@ -83,9 +87,9 @@ message, frequency and timing.
 Across the 144 target inputs and 48 target-free controls, no mode produced an
 incorrect message. The recovery rates apply to these controlled conditions.
 
-### Real recording test
+#### Real recording test
 
-Each mode replays all 19 slots of `230208_140300.wav` in one continuous session.
+Each mode replays the same 19 consecutive slots in one continuous session.
 All modes use the same reference set, including 11 messages added after manual
 review. Totals include reference matches and known errors, excluding pending rows.
 
@@ -100,19 +104,40 @@ review. Totals include reference matches and known errors, excluding pending row
 | Hybrid + exp | 502 | 500 | 2 |
 
 JTDX, Hybrid and Hybrid + exp produced the same two known errors through the
-JTDX path. The replay uses the fixed 2022 CallDB and one JTDX partition.
+JTDX path. The replay uses one JTDX partition. Results can vary with the callsign database.
 
-[Recording reference rows](crates/ft8rs-core/tests/ft8/230208_140300.csv) ·
-[Review supplement](crates/ft8rs-core/src/decode/experiment/INTEGRATION.md#recording-review-supplement) ·
-[Validation conditions](docs/VALIDATION.md#historical-recordings) ·
 [Homepage comparison](https://ft8.rs/en/#sensitivity)
+
+### FT4 benchmarks
+
+#### Synthetic data test
+
+The 237 known FT4 signals include weak stations down to −21 dB, overlapping
+stations, fading and nonlinear frequency drift. A hit requires exact text,
+timing error below 40 ms and frequency error below 3 Hz. For drifting signals
+we compare frequencies 3 seconds into the slot. Five hits in Hybrid + exp
+came from correcting the frequency of messages Hybrid had already decoded.
+
+![Of 237 FT4 targets, WSJT-X recovered 82, WSJT-X+ 84, JTDX 72, Hybrid 100 and Hybrid + exp 211.](site/ft4-synthetic.svg)
+
+#### Real recording test
+
+The five configurations replayed 40 shortwave recordings and two QO-100
+recordings. The chart counts each distinct message once per slot, including
+unverified messages. WSJT-X+ and both Hybrid configurations matched all 172
+available log entries. The logs cover only part of the recorded activity.
+
+![Across 42 FT4 recordings, WSJT-X reported 222 messages, WSJT-X+ 225, JTDX 224, Hybrid 236 and Hybrid + exp 247. Totals include unverified messages.](site/ft4-recording.svg)
 
 ## ft8rs library: audio to messages
 
-See the [WSJT-X library overview](crates/ft8rs-core/README.md) and
-[API reference](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/) for the core library.
-The `ft8rs` package provides the library named `ft8rs`. Add it with
-`ft8rs = "0.1"` in your Cargo dependencies. The public
+For FT4, use the [source dependency](crates/ft8rs-core/README.md#install) and
+[FT4 stream example](crates/ft8rs-core/README.md#ft4-stream-decoding).
+Use 90,000 mono samples at 12 kHz and advance the UTC clock by 7.5 seconds.
+
+The [published 0.1.0 library](https://docs.rs/crate/ft8rs/0.1.0) supports
+FT8. Add `ft8rs = "0.1"` for the following
+[WSJT-X facade](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/) example. The public
 `ft8rs::wsjtx` facade decodes one complete UTC-aligned FT8 slot at a time using
 the existing WSJT-X session, including its cross-slot hash/AP memory:
 
@@ -167,11 +192,12 @@ decoder.decode_with_callback(slot, audio, |batch| {
 ## ft8.rs graphical live monitor
 
 1. Open **Settings → Audio**, select the receiver's audio input and channel.
-2. Choose a profile in **Settings → Decode** or the **Profile** menu.
+2. Select **FT8** or **FT4** and a profile in **Settings → Decode** or the
+   **Mode** and **Profile** menus.
 3. Fill in **My Station** under **Settings → General** if needed. DX also
    requires the target **Callsign** in the main window.
 4. Press the play button to monitor; press stop to finish. Capture is aligned
-   to UTC 15-second FT8 slots, and decoded messages appear as they arrive.
+   to UTC slot boundaries for the selected mode, and decoded messages appear as they arrive.
 
 ![The ft8.rs main window lists decoded messages with their UTC time, signal strength, time offset and frequency.](site/gui-screenshot.png)
 
@@ -208,11 +234,15 @@ target/release/ft8rs-cli monitor
 target/release/ft8rs-cli monitor --device 0
 target/release/ft8rs-cli monitor --device "VB-Cable A" --channel mono --profile hybrid
 
-# Decode a timestamped recording from this repository
-target/release/ft8rs-cli file crates/ft8rs-core/tests/ft8/210703_133430.wav
+# Decode your own timestamped recording
+target/release/ft8rs-cli file 261103_120000.wav
+
+# Monitor FT4 or replay a local FT4 recording
+target/release/ft8rs-cli monitor --device 0 --mode ft4 --profile hybrid
+target/release/ft8rs-cli file 261103_120007.5.wav --mode ft4 --profile hybrid --hybrid-experiment
 
 # Supply a start time when the filename has no YYMMDD_HHMMSS timestamp
-target/release/ft8rs-cli file recording.wav --start-time 230208_140300
+target/release/ft8rs-cli file recording.wav --start-time 261103_120000
 
 # Listen for one target, using your call as additional context
 target/release/ft8rs-cli monitor --device 0 \
@@ -235,6 +265,9 @@ averaging can attenuate single-sided audio or cancel opposite-phase channels.
 
 ## Decode profiles
 
+The table describes FT8 behavior. For the FT4 search windows, supported
+controls and protocol timing, see [FT4 reception](docs/USAGE.md#ft4-reception).
+
 | Profile | Behavior | Main controls |
 |---|---|---|
 | `wsjtx` | Default WSJT-X-aligned FT8 path, with staged early/final decoding | Optional call/grid and receive-frequency context |
@@ -249,48 +282,28 @@ native provenance stays unknown; recovered messages do not become independent
 confirmation. GUI markers `sic`, `ctx` and `exp` identify recovery and
 experimental results; unknown native provenance has no visible tag.
 
-JTDX defaults to **one logical frequency partition**, including its two Hybrid
+FT8 JTDX defaults to **one logical frequency partition**, including its two Hybrid
 paths. CLI `--jtdx-threads 0` explicitly enables CPU-dependent automatic selection.
 This changes search/state evolution; it is separate from FFT threads and is not
 an OS worker count. SWL-on is not guaranteed to be a superset of SWL-off results.
 
-[WSJT-X](crates/ft8rs-core/WSJTX.md) · [JTDX](crates/ft8rs-core/JTDX.md) ·
-[Hybrid](crates/ft8rs-core/HYBRID.md) · [DX](crates/ft8rs-core/DX.md)
+[Decoder architecture](docs/decoders/README.md) ·
+[WSJT-X](docs/decoders/WSJTX.md) · [JTDX](docs/decoders/JTDX.md) ·
+[WSJT-X+](docs/decoders/WSJTX_PLUS.md) · [Hybrid](docs/decoders/HYBRID.md) ·
+[Hybrid + exp](docs/decoders/HYBRID_EXP.md) · [DX](docs/decoders/DX.md)
 
-## Local tests and reference data
+## Tests
 
-Decode tests require optimized builds and run locally:
+Run the workspace tests in an optimized build.
 
 ```sh
-# Workspace unit tests
-cargo test --profile fast --workspace --lib --bins -- --test-threads=1
-
-# Serial decoder suite with an isolated 2022 CallDB
-scripts/test-decoders.sh fast
-
-# Final release validation, including slow/manual gates
-scripts/test-decoders.sh release --include-ignored
+cargo test --profile fast --workspace -- --test-threads=1
 ```
-
-Daily tests reuse versioned native WSJT-X/JTDX vectors and WAVs; they do not run
-a simulator or require Fortran. Coverage includes protocol coding, `test28`,
-known-message audio, Watterson channels, state/false-output checks and fixed noisy
-versions of historical recordings. Generation and candidate-review scripts are
-preserved for explicit upstream updates.
-
-The WSJT-X reference targets are **21/21** for the short recording and **434/434**
-for the long recording. JTDX's calibrated targets are **20/20** and **453/453**;
-the long case fixes one partition and the 2022 CallDB. Every required old
-message must remain; added or unlabelled rows cannot offset losses.
-
-[Test framework](crates/ft8rs-core/tests/decoder/README.md) ·
-[Reference updates](crates/ft8rs-core/tests/decoder/UPDATING.md) ·
-[Validation conditions and latest run](docs/VALIDATION.md)
 
 ## Documentation and license
 
 The [documentation index](docs/README.md) separates usage, development,
-source-alignment notes and dated experiment reports. Listening latency is
+and decoder architecture for FT8 and FT4. Listening latency is
 measured separately from all-worker completion; a +2/+3-second display target
 is not a hard deadline for native calls already running.
 

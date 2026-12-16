@@ -34,6 +34,7 @@ pub enum ProfileSlotState {
 
 #[allow(clippy::large_enum_variant)]
 pub enum ProfileStreamDecodeSession {
+    Ft4(super::ft4::Ft4Session),
     Wsjtx(StreamDecodeSession),
     WsjtxPlus(WsjtxPlusSession),
     Jtdx(JtdxStreamDecodeSession),
@@ -43,6 +44,9 @@ pub enum ProfileStreamDecodeSession {
 
 impl ProfileStreamDecodeSession {
     pub fn new(config: StreamDecodeConfig) -> Self {
+        if config.mode == crate::DecodeMode::Ft4 {
+            return Self::Ft4(super::ft4::Ft4Session::new(config));
+        }
         match config.profile {
             DecodeProfile::Wsjtx => {
                 Self::Wsjtx(StreamDecodeSession::new(config.clone_for_profile_wsjt_x()))
@@ -63,7 +67,7 @@ impl ProfileStreamDecodeSession {
             Self::Hybrid(session) => session.restore_a7(timestamp, snapshot),
             Self::Wsjtx(session) => session.restore_a7(timestamp, snapshot),
             Self::Dx(session) => session.restore_a7(timestamp, snapshot),
-            Self::Jtdx(_) => {}
+            Self::Jtdx(_) | Self::Ft4(_) => {}
         }
     }
 
@@ -89,18 +93,18 @@ impl ProfileStreamDecodeSession {
             Self::Wsjtx(session) => session.import_hash_calls(calls),
             Self::WsjtxPlus(session) => session.import_hash_calls(calls),
             Self::Jtdx(session) => session.import_hash_calls(calls),
-            Self::Hybrid(_) | Self::Dx(_) => {}
+            Self::Ft4(_) | Self::Hybrid(_) | Self::Dx(_) => {}
         }
     }
 
     /// Export the learned regular hash calls for migration into a rebuilt
-    /// session. Hybrid/DX return empty (their hash state is reseeded on rebuild).
+    /// session. FT4, Hybrid and DX return empty (their hash state is reseeded on rebuild).
     pub fn export_hash_calls(&self) -> Vec<String> {
         match self {
             Self::Wsjtx(session) => session.export_regular_hash_calls(),
             Self::WsjtxPlus(session) => session.export_regular_hash_calls(),
             Self::Jtdx(session) => session.export_regular_hash_calls(),
-            Self::Hybrid(_) | Self::Dx(_) => Vec::new(),
+            Self::Ft4(_) | Self::Hybrid(_) | Self::Dx(_) => Vec::new(),
         }
     }
 
@@ -113,7 +117,8 @@ impl ProfileStreamDecodeSession {
         reset_dx_operator: bool,
     ) -> Self {
         if let Self::Dx(old) = self {
-            if new_config.profile == DecodeProfile::Dx {
+            if new_config.mode == crate::DecodeMode::Ft8 && new_config.profile == DecodeProfile::Dx
+            {
                 return Self::Dx(old.reconfigured(new_config, reset_dx_target, reset_dx_operator));
             }
         }
@@ -145,6 +150,7 @@ impl ProfileStreamDecodeSession {
         F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
     {
         match self {
+            Self::Ft4(session) => session.decode(samples, None, on_decode),
             Self::Wsjtx(session) => session.decode_slot_tagged_at(timestamp, samples, on_decode),
             Self::Jtdx(session) => session
                 .decode_slot_tagged(timestamp, samples, None, |row| {
@@ -178,6 +184,10 @@ impl ProfileStreamDecodeSession {
         timestamp: &SlotTimestamp,
         samples: &[f32],
     ) -> Vec<StreamDecodedMessage> {
+        // The infallible convenience API cannot report an unsupported pair.
+        if matches!(self, Self::Ft4(session) if session.unsupported()) {
+            return Vec::new();
+        }
         self.decode_slot_streaming_at(timestamp, samples, |_| Ok(()))
             .expect("in-memory profile decode callback cannot fail")
     }
@@ -264,6 +274,7 @@ impl ProfileStreamDecodeSession {
         F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
     {
         match self {
+            Self::Ft4(session) => session.decode(samples, recovery.deadline, on_decode),
             Self::WsjtxPlus(session) => {
                 let ProfileSlotState::WsjtxPlus(state) = state else {
                     return Err("wsjtx-plus nzhsym=50 without slot state".to_string());
@@ -318,6 +329,16 @@ impl ProfileStreamDecodeSession {
         F: FnMut(&StreamDecodedMessage) -> Result<(), String>,
     {
         match self {
+            Self::Ft4(session) => {
+                let mut out = Vec::new();
+                let mut callback = on_decode;
+                session.decode(samples, None, |row| {
+                    callback(&row.decode)?;
+                    out.push(row.decode.clone());
+                    Ok(())
+                })?;
+                Ok(out)
+            }
             Self::Wsjtx(decoder) => decoder.decode_slot_streaming_at(timestamp, samples, on_decode),
             Self::WsjtxPlus(decoder) => {
                 decoder.decode_slot_streaming_at(timestamp, samples, on_decode)

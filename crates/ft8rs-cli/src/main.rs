@@ -24,7 +24,7 @@ const VERSION: &str = env!("FT8RS_VERSION");
 const DX_MONITOR_WATCHDOG_MS: u64 = 12_000;
 
 #[derive(Parser)]
-#[command(name = "ft8rs-cli", version = VERSION, about = "FT8 streaming decoder")]
+#[command(name = "ft8rs-cli", version = VERSION, about = "FT8 and FT4 streaming decoder")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -32,7 +32,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Decode a WAV file as a timestamped FT8 stream
+    /// Decode a WAV file as a timestamped FT8 or FT4 stream
     File(FileArgs),
     /// List or monitor live audio input devices
     Monitor(MonitorArgs),
@@ -48,7 +48,7 @@ struct FileArgs {
     #[command(flatten, next_help_heading = "Decode context")]
     decode: DecodeArgs,
 
-    /// Timestamp for the first decoded slot, e.g. 230208_140300 or 140300.
+    /// Timestamp for the first decoded slot, e.g. 261103_140300 or 140307.5.
     /// If omitted, ft8.rs tries to infer it from the file name.
     #[arg(
         short = 's',
@@ -61,6 +61,10 @@ struct FileArgs {
 
 #[derive(Args, Clone, Debug)]
 struct DecodeArgs {
+    /// Receive mode (ft8 or ft4). DX is FT8 only.
+    #[arg(long, default_value = "ft8", help_heading = "Decode")]
+    mode: ft8rs::DecodeMode,
+
     /// Decode profile: wsjtx, wsjtx-plus, jtdx, hybrid, or dx.
     #[arg(long, default_value = "wsjtx", help_heading = "Decode")]
     profile: String,
@@ -98,18 +102,18 @@ struct DecodeArgs {
     #[arg(long, help_heading = "Decode")]
     swl: bool,
 
-    /// Logical JTDX partitions (default 1); pass 0 for CPU-dependent automatic
+    /// Logical FT8 JTDX partitions (default 1); pass 0 for CPU-dependent automatic
     /// selection. Applies to both JTDX paths in Hybrid, not FFT threads.
     #[arg(long, value_parser = clap::value_parser!(u8).range(0..=24), help_heading = "Decode")]
     jtdx_threads: Option<u8>,
 
-    /// Enable JTDX "decode again" deep mode (nagainfil): OSD ndeep=5 plus a
+    /// Enable FT8 JTDX "decode again" deep mode (nagainfil): OSD ndeep=5 plus a
     /// focused nfqso+/-25 Hz window. Combine with --swl for max sensitivity.
     /// The dx profile enables nagain only for its own focused passes.
     #[arg(long, help_heading = "Decode")]
     nagain: bool,
 
-    /// Enable the experimental weak-signal/interference branch (Hybrid only).
+    /// Enable Hybrid weak-signal experiments, including FT4 drift compensation.
     #[arg(long, help_heading = "Decode")]
     hybrid_experiment: bool,
 }
@@ -129,7 +133,7 @@ struct MonitorArgs {
     #[command(flatten, next_help_heading = "Decode context")]
     decode: DecodeArgs,
 
-    /// Stop after this many 15-second slots. Omit to keep listening.
+    /// Stop after this many slots. Omit to keep listening.
     #[arg(short = 'S', long, help_heading = "Input")]
     slots: Option<NonZeroUsize>,
 
@@ -184,7 +188,7 @@ fn run_file(args: FileArgs) -> Result<(), String> {
 
     let config = stream_decode_config(&args.decode)?;
 
-    let outputs = RefCell::new(Outputs::new(None)?);
+    let outputs = RefCell::new(Outputs::new(None, config.mode)?);
     let result = decode_wav_file_streaming_tagged(
         &args.input,
         FileDecodeOptions { start_time, config },
@@ -201,6 +205,7 @@ fn stream_decode_config(args: &DecodeArgs) -> Result<StreamDecodeConfig, String>
     ft8rs::set_fft_patience(1)?;
 
     let mut config = StreamDecodeConfig {
+        mode: args.mode,
         profile: DecodeProfile::parse(&args.profile)?,
         ..Default::default()
     };
@@ -237,6 +242,9 @@ fn stream_decode_config(args: &DecodeArgs) -> Result<StreamDecodeConfig, String>
         return Err("--hybrid-experiment requires --profile hybrid".to_string());
     }
     config.hybrid_experiment = args.hybrid_experiment;
+    if !config.mode.supports(config.profile) {
+        return Err("--profile dx requires --mode ft8".into());
+    }
     if config.profile == DecodeProfile::Dx && config.hiscall.is_none() {
         return Err("--profile dx requires --his-call CALL".to_string());
     }
@@ -266,7 +274,7 @@ fn run_monitor(args: MonitorArgs) -> Result<(), String> {
         host: args.udp_host,
         port: args.udp_port,
     });
-    let outputs = RefCell::new(Outputs::new(udp)?);
+    let outputs = RefCell::new(Outputs::new(udp, args.decode.mode)?);
     let mut config = stream_decode_config(&args.decode)?;
     config.cooperative_realtime = true;
     if config.profile == DecodeProfile::Dx {
@@ -325,6 +333,34 @@ fn format_soundcard_format(format: &SoundcardFormatInfo) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ft4_is_independent_of_profile_for_file_and_monitor() {
+        for mode in ["ft4", "FT4"] {
+            for profile in ["wsjtx", "wsjtx-plus", "jtdx", "hybrid", "dx"] {
+                for cmd in ["file", "monitor"] {
+                    let mut args = vec!["ft8rs-cli", cmd, "--mode", mode, "--profile", profile];
+                    if cmd == "file" {
+                        args.push("capture.wav");
+                    } else {
+                        args.extend(["--device", "0"]);
+                    }
+                    let decode = match Cli::try_parse_from(args).unwrap().command {
+                        Command::File(f) => f.decode,
+                        Command::Monitor(m) => m.decode,
+                        _ => unreachable!(),
+                    };
+                    let result = stream_decode_config(&decode);
+                    if profile == "dx" {
+                        assert!(result.is_err());
+                    } else {
+                        assert_eq!(result.unwrap().mode, ft8rs::DecodeMode::Ft4);
+                    }
+                }
+            }
+        }
+        assert!(Cli::try_parse_from(["ft8rs-cli", "file", "x.wav", "--mode", "ft2"]).is_err());
+    }
 
     #[test]
     fn monitor_rejects_zero_slots() {

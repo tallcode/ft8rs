@@ -12,7 +12,12 @@ use crate::wsjtx_udp::{ExternalDecode, UdpIn};
 fn headless_app() -> Ft8rsApp {
     let mut preferences = Preferences::load(None);
     preferences.language = Language::English;
-    let menu_synced = (preferences.profile, preferences.language, Locale::English);
+    let menu_synced = (
+        preferences.profile,
+        preferences.language,
+        Locale::English,
+        preferences.mode,
+    );
     Ft8rsApp {
         debug_info: DebugInfo::new(Arc::new(Recorder::default())),
         debug_result: None,
@@ -93,6 +98,7 @@ fn hidden_window_keeps_receiving_and_scheduling_without_ui_passes() {
                 .try_send((
                     Instant::now(),
                     ExternalDecode {
+                        mode: ft8rs::DecodeMode::Ft8,
                         ms_since_midnight: (slot % 5760 * 15_000) as u32,
                         snr: -10,
                         dt: 0.0,
@@ -181,4 +187,30 @@ fn hidden_window_processes_engine_and_clock_worker_updates() {
             if error == "test clock worker completed"
     ));
     assert!(app.clock_boundary.is_some());
+}
+
+#[test]
+fn mode_menu_updates_title_and_blocks_ft4_dx() {
+    let mut app = headless_app();
+    let ctx = egui::Context::default();
+    let (tx, rx) = mpsc::channel();
+    app.menu_events = rx;
+    for (id, mode, profile) in [
+        (
+            "profile:hybrid",
+            ft8rs::DecodeMode::Ft8,
+            DecodeProfile::Hybrid,
+        ),
+        ("mode:FT4", ft8rs::DecodeMode::Ft4, DecodeProfile::Hybrid),
+        ("profile:dx", ft8rs::DecodeMode::Ft4, DecodeProfile::Hybrid),
+        ("mode:FT8", ft8rs::DecodeMode::Ft8, DecodeProfile::Hybrid),
+    ] {
+        tx.send(muda::MenuEvent { id: id.into() }).unwrap();
+        app.pump_menu();
+        app.sync_title(&ctx);
+        assert_eq!(app.preferences.mode, mode);
+        assert_eq!(app.preferences.profile, profile);
+        assert!(app.last_title.contains(mode.as_str()));
+        assert_eq!(app.menu_synced.3, mode);
+    }
 }

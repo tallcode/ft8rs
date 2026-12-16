@@ -21,6 +21,7 @@ use crate::stream::time::SlotTimestamp;
 mod context;
 mod evidence;
 mod field;
+pub(crate) mod ft4;
 mod tail;
 use crate::decode::experiment::field::{Cache, Stage};
 mod report;
@@ -1699,6 +1700,3 @@ mod tests {
         assert!(!evidence.rows()[0].import_eligible);
     }
 }
-
-#[cfg(test)]
-mod stage_replay_tests;

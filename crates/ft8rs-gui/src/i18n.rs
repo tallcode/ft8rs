@@ -80,6 +80,8 @@ impl Locale {
             "About ft8.rs" => "关于 ft8.rs",
             "Settings" => "设置",
             "Settings…" => "设置…",
+            "Mode" => "解码模式",
+            "Recover weak, overlapping and fading FT4 signals and compensate for linear and curved frequency drift." => "尝试恢复弱信号、频谱重叠和衰落的 FT4 信号，并补偿线性与非线性频漂。",
             "Profile" => "解码方案",
             "Display" => "显示",
             "Language" => "语言",

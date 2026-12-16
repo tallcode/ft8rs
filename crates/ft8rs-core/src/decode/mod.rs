@@ -54,3 +54,8 @@ pub use self::packjt77::HashCallBook;
 pub(crate) fn sync8_df() -> f64 {
     crate::util::sync8_df()
 }
+
+#[path = "lib_wsjtx/ft4/mod.rs"]
+pub(crate) mod ft4;
+#[path = "lib_jtdx/ft4/mod.rs"]
+pub(crate) mod jtdx4;

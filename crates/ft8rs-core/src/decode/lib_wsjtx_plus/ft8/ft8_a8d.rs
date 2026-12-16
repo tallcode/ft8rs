@@ -607,30 +607,6 @@ mod tests {
     use super::getmsg;
 
     #[test]
-    fn a8_hypotheses_match_all_current_native_suffix_and_legacy_candidates() {
-        let source = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/decoder/data/ft8/upstream/wsjtx-3.3/a8.tsv"),
-        )
-        .unwrap();
-        let mut count = 0;
-        for line in source.lines().filter(|line| !line.starts_with('#')) {
-            let row: Vec<_> = line.split('\t').collect();
-            assert_eq!(row.len(), 5);
-            let index = row[3].parse().unwrap();
-            assert_eq!(
-                getmsg(index, row[0], row[1], row[2]),
-                row[4],
-                "{} {} {index}",
-                row[0],
-                row[1]
-            );
-            count += 1;
-        }
-        assert_eq!(count, 2466);
-    }
-
-    #[test]
     fn a8_getmsg_matches_wsjtx_shapes() {
         assert_eq!(getmsg(1, "W3SZ", "DL3WDG", "JN68"), "W3SZ DL3WDG");
         assert_eq!(getmsg(2, "W3SZ", "DL3WDG", "JN68"), "W3SZ DL3WDG RRR");

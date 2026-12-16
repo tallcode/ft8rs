@@ -1,0 +1,365 @@
+//! Ordered-statistics search on standard-message subcodes. Each four-tone
+//! observation supplies three possible binary partitions, including XOR.
+//! Select a full-rank information set from the most reliable partitions.
+//! CRC is embedded in the generator and cannot validate these hypotheses.
+use super::coherent::{code_score, rms, WHITE};
+use crate::decode::{encode174_91::encode174_91, packjt77};
+use std::sync::OnceLock;
+
+type Bits = [u8; 174];
+type Packed = [u8; 22];
+const LEGACY_RR73: u16 = 32373;
+const REPORTS: u16 = 32384;
+const NEGATIVE_REPORTS: u16 = 32416;
+
+struct Code {
+    suffix: u16,
+    base: Bits,
+    rows: Vec<Bits>,
+    fixed: std::ops::Range<usize>,
+    threshold: f32,
+}
+fn codes() -> &'static [Code] {
+    static CODES: OnceLock<Vec<Code>> = OnceLock::new();
+    CODES.get_or_init(|| {
+        let white = WHITE.map(|x| x - b'0');
+        let columns: Vec<Bits> = (0..77)
+            .map(|i| {
+                let mut b = [0; 77];
+                b[i] = 1;
+                encode174_91(&b).try_into().unwrap()
+            })
+            .collect();
+        [
+            0,
+            32403,
+            32404,
+            32402,
+            REPORTS,
+            LEGACY_RR73,
+            NEGATIVE_REPORTS,
+        ]
+        .into_iter()
+        .map(|suffix| {
+            let mut b = white;
+            b[76] ^= 1;
+            let (free, fixed, threshold) = if suffix == 0 {
+                b[26] ^= 1;
+                ((29..57).chain(59..74).collect::<Vec<_>>(), 0..14, 8.0)
+            } else {
+                for (i, v) in b[59..74].iter_mut().enumerate() {
+                    *v ^= ((suffix >> (14 - i)) & 1) as u8;
+                }
+                let mut free: Vec<_> = (0..28).chain(29..57).collect();
+                if suffix == NEGATIVE_REPORTS {
+                    // A narrower information set for reports -19 through -04.
+                    // Neither callsign nor the reply flag is prescribed.
+                    free.push(58);
+                    free.extend(70..74);
+                    (free, 30..35, 8.9)
+                } else if suffix == REPORTS {
+                    // The upper eight bits of standard signal reports are
+                    // fixed. The R bit and the remaining seven bits vary.
+                    free.push(58);
+                    free.extend(67..74);
+                    (free, 30..33, 8.8)
+                } else {
+                    (free, 29..38, 8.9)
+                }
+            };
+            Code {
+                suffix,
+                base: encode174_91(&b).try_into().unwrap(),
+                rows: free.into_iter().map(|i| columns[i]).collect(),
+                fixed,
+                threshold,
+            }
+        })
+        .collect()
+    })
+}
+fn pack(bits: &Bits) -> Packed {
+    let mut p = [0; 22];
+    for (i, &b) in bits.iter().enumerate() {
+        p[i / 8] |= b << (i % 8);
+    }
+    p
+}
+fn flip<const N: usize>(a: &mut [u8; N], b: &[u8; N]) {
+    for (x, y) in a.iter_mut().zip(b) {
+        *x ^= *y;
+    }
+}
+fn basis(code: &Code, d: &[[f32; 4]; 87]) -> (Packed, Vec<Packed>) {
+    let mut rows = code.rows.clone();
+    let mut word = code.base;
+    let mut choices = Vec::with_capacity(261);
+    for (i, &[a, b, c, e]) in d.iter().enumerate() {
+        for (kind, value) in [
+            c.max(e) - a.max(b),
+            b.max(c) - a.max(e),
+            b.max(e) - a.max(c),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            choices.push((value, 2 * i, kind));
+        }
+    }
+    choices.sort_unstable_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+    let mut k = 0;
+    for (value, i, kind) in choices {
+        let bit = |r: &Bits| match kind {
+            0 => r[i],
+            1 => r[i + 1],
+            _ => r[i] ^ r[i + 1],
+        };
+        let Some(j) = (k..rows.len()).find(|&j| bit(&rows[j]) != 0) else {
+            continue;
+        };
+        rows.swap(j, k);
+        let pivot = rows[k];
+        for (j, r) in rows.iter_mut().enumerate() {
+            if j != k && bit(r) != 0 {
+                flip(r, &pivot);
+            }
+        }
+        if bit(&word) != u8::from(value > 0.) {
+            flip(&mut word, &pivot);
+        }
+        k += 1;
+        if k == rows.len() {
+            break;
+        }
+    }
+    (pack(&word), rows.iter().map(pack).collect())
+}
+
+// Score four adjacent symbols with one lookup. Do not count evidence
+// from the prescribed CQ or closing field toward the payload score.
+fn best_word(code: &Code, d: &[[f32; 4]; 87]) -> Option<(Bits, f32, f32)> {
+    let (mut word, rows) = basis(code, d);
+    let mut table = [[0f32; 256]; 22];
+    let mut energy = 0.;
+    for (i, v) in d.iter().enumerate() {
+        if code.fixed.contains(&i) {
+            continue;
+        }
+        energy += v.iter().map(|a| a * a).sum::<f32>();
+        for (b, s) in table[i / 4].iter_mut().enumerate() {
+            *s += v[[0, 3, 1, 2][(b >> (2 * (i % 4))) & 3]];
+        }
+    }
+    let mut best = (f32::NEG_INFINITY, word);
+    let mut second = f32::NEG_INFINITY;
+    let mut score = |w: &Packed| {
+        let v = w
+            .iter()
+            .zip(&table)
+            .map(|(&k, t)| t[k as usize])
+            .sum::<f32>();
+        if v > best.0 {
+            second = best.0;
+            best = (v, *w);
+        } else {
+            second = second.max(v);
+        }
+    };
+    score(&word);
+    for (i, a) in rows.iter().enumerate() {
+        flip(&mut word, a);
+        score(&word);
+        for (j, b) in rows[..i].iter().enumerate() {
+            flip(&mut word, b);
+            score(&word);
+            for (k, c) in rows[..j].iter().enumerate() {
+                flip(&mut word, c);
+                score(&word);
+                // Concentrate fourth-order flips at the least reliable
+                // end of the information set.
+                for e in &rows[rows.len().saturating_sub(46).min(k)..k] {
+                    flip(&mut word, e);
+                    score(&word);
+                    flip(&mut word, e);
+                }
+                flip(&mut word, c);
+            }
+            flip(&mut word, b);
+        }
+        flip(&mut word, a);
+    }
+    let scale = 0.5 * energy.sqrt();
+    if scale <= f32::MIN_POSITIVE || best.0 < 7.2 * scale || best.0 - second < 0.07 * scale {
+        return None;
+    }
+    let bits = std::array::from_fn(|i| (best.1[i / 8] >> (i % 8)) & 1);
+    Some((bits, best.0 / scale, (best.0 - second) / scale))
+}
+
+// Nearby projections reuse the same observations. Check local stability
+// of a marginal optimum, never count those trials as independent decodes.
+#[derive(Default)]
+pub(super) struct Stability {
+    peaks: Vec<(Bits, usize, usize, f32)>,
+    trial: usize,
+}
+impl Stability {
+    fn stable(&mut self, word: Bits, margin: f32, cq: bool) -> bool {
+        if let Some((_, last, n, max_margin)) = self.peaks.iter_mut().find(|p| p.0 == word) {
+            if *last != self.trial {
+                *last = self.trial;
+                *n += 1;
+            }
+            *max_margin = max_margin.max(margin);
+            return if cq {
+                *n >= 2 && *max_margin >= 0.55
+            } else {
+                *n >= 3 && *max_margin >= 0.37
+            };
+        }
+        self.peaks.push((word, self.trial, 1, margin));
+        false
+    }
+}
+
+pub(super) fn search(
+    d: &[[f32; 4]; 87],
+    sync: f32,
+    cq_only: bool,
+    peaks: &mut Stability,
+) -> Option<(String, f32)> {
+    let scale = rms(d);
+    if sync < 2.55 || !(0.01..=2.5).contains(&scale) {
+        return None;
+    }
+    peaks.trial += 1;
+    for code in codes() {
+        let cq = code.suffix == 0;
+        let legacy = code.suffix == LEGACY_RR73;
+        let report = matches!(code.suffix, REPORTS | NEGATIVE_REPORTS);
+        if !cq && cq_only {
+            break;
+        }
+        let evidence =
+            code_score(&d[code.fixed.clone()], &code.base[2 * code.fixed.start..]) / scale;
+        let floor = match code.suffix {
+            0 => 1.,
+            REPORTS => -0.55,
+            LEGACY_RR73 => 0.1,
+            NEGATIVE_REPORTS => 0.5,
+            _ => 1.6,
+        };
+        if evidence < floor {
+            continue;
+        }
+        let Some((word, payload, margin)) = best_word(code, d) else {
+            continue;
+        };
+        let score = code_score(d, &word);
+        let normalized = score / scale;
+        let minimum = if cq { 8.7 } else { 9.1 };
+        // Low sync requires more evidence from the payload. Preserve
+        // the stronger field check for short acknowledgements, which
+        // otherwise compete with ordinary signal reports during fades.
+        let strong = payload >= code.threshold
+            && margin >= 0.55
+            && normalized >= minimum
+            && score >= 9.8
+            && (normalized >= 9.1 || sync / scale >= 3.55)
+            && (sync >= 3.4 || normalized >= 9.45)
+            && (evidence >= 1.6 || normalized >= 9.5 || legacy || cq)
+            && (cq || legacy || report || normalized >= 9.45 || evidence >= 2.3);
+        // A stable solution with little support for the fixed field
+        // needs stronger normalized pilot evidence, especially on
+        // crowded channels where the absolute score is inflated.
+        let repeat = sync >= 3.35
+            && sync / scale >= if evidence < 0.5 { 4. } else { 3.7 }
+            && score >= 8.5
+            && if cq {
+                payload >= 7.35 && normalized >= 8.15 && margin >= 0.3
+            } else {
+                (legacy || report) && payload >= 8.45 && normalized >= 8.8
+            };
+        if !(strong || repeat && peaks.stable(word, margin, cq)) {
+            continue;
+        }
+        let bits: [u8; 77] = std::array::from_fn(|i| word[i] ^ (WHITE[i] - b'0'));
+        let Some(msg) = packjt77::unpack77(&bits, None) else {
+            continue;
+        };
+        if !msg.contains('<')
+            && packjt77::pack77_strict(&msg).is_some_and(|mut b| {
+                // Older senders encode RR73 as the grid 32373. Repack
+                // that field explicitly while verifying both calls and flags.
+                if legacy && msg.ends_with(" RR73") {
+                    for (j, v) in b[59..74].iter_mut().enumerate() {
+                        *v = ((LEGACY_RR73 >> (14 - j)) & 1) as u8;
+                    }
+                }
+                b == bits
+            })
+        {
+            return Some((msg, score));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ft4_nested_subcodes_share_a_single_projection() {
+        let mut peaks = Stability::default();
+        let word = [1; 174];
+        // A report can be a member of both the broad and narrow code.
+        // Encountering it twice at one setting cannot count as a new trial.
+        for _ in 0..4 {
+            assert!(!peaks.stable(word, 0.5, false));
+        }
+        peaks.trial += 1;
+        assert!(!peaks.stable(word, 0.2, false));
+        peaks.trial += 1;
+        assert!(peaks.stable(word, 0.2, false));
+        assert!(!peaks.stable([0; 174], 0.9, false));
+    }
+
+    #[test]
+    fn ft4_information_sets_reconstruct_each_standard_format() {
+        // These noiseless likelihoods test the GF(2) basis and packed
+        // four-tone scoring, independently of frequency acquisition.
+        for (msg, code) in [
+            "CQ K1ABC FN42",
+            "G4ABC K1ABC RR73",
+            "K1ABC G4ABC 73",
+            "G4ABC K1ABC RRR",
+            "K1ABC G4ABC R-12",
+            "G4ABC K1ABC RR73",
+            "K1ABC G4ABC -10",
+        ]
+        .into_iter()
+        .zip(codes())
+        {
+            let mut bits = packjt77::pack77_strict(msg).unwrap();
+            if code.suffix == LEGACY_RR73 {
+                for (i, v) in bits[59..74].iter_mut().enumerate() {
+                    *v = ((LEGACY_RR73 >> (14 - i)) & 1) as u8;
+                }
+            }
+            let scrambled: [u8; 77] = std::array::from_fn(|i| bits[i] ^ (WHITE[i] - b'0'));
+            let word: Bits = encode174_91(&scrambled).try_into().unwrap();
+            let d = std::array::from_fn(|i| {
+                let mut row = [-0.5; 4];
+                let key = (word[2 * i] * 2 + word[2 * i + 1]) as usize;
+                row[key ^ (key >> 1)] = 1.5;
+                row
+            });
+            assert_eq!(best_word(code, &d).map(|a| a.0), Some(word), "{msg}");
+            assert_eq!(
+                search(&d, 6., false, &mut Stability::default()).unwrap().0,
+                msg
+            );
+        }
+    }
+}

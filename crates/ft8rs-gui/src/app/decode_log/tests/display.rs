@@ -372,6 +372,7 @@ fn local_fixture_row(wire: &str, decoded: &str) -> Row {
     }
     assert_eq!(ft8_payload(&tones).unwrap().as_slice(), bits);
     local_decode_row(ft8rs_engine::protocol::DecodeRecord {
+        mode: ft8rs::DecodeMode::Ft8,
         timestamp: ft8rs::SlotTimestamp::parse("120000").unwrap(),
         row: ft8rs::stream::StreamDecodedMessage {
             freq: 1002.0,
@@ -538,10 +539,14 @@ fn separators_mark_first_and_subsequent_nonempty_slots() {
 fn clock_segments_keep_repeated_utc_slots_separate_and_in_timeline_order() {
     let old = SlotKey::utc(10);
     let repeated = SlotKey {
+        ft4: false,
+        second_half: false,
         clock_segment: 1,
         utc_slot: 10,
     };
     let earlier_after_step = SlotKey {
+        ft4: false,
+        second_half: false,
         clock_segment: 1,
         utc_slot: 9,
     };
@@ -586,5 +591,24 @@ fn clock_segments_keep_repeated_utc_slots_separate_and_in_timeline_order() {
             DisplayItem::Separator(repeated, Some("40m")),
             DisplayItem::Decode(2),
         ],
+    );
+}
+
+#[test]
+fn ft4_half_slots_do_not_fold_into_each_other_or_ft8() {
+    let ft8 = SlotKey::utc(2);
+    let mut first = ft8;
+    first.set_mode(ft8rs::DecodeMode::Ft4, 30000);
+    let mut next = first;
+    next.set_mode(ft8rs::DecodeMode::Ft4, 37500);
+    assert_ne!(ft8, first);
+    assert!(first < next);
+    assert_eq!(
+        slot_label(first, None),
+        "------ 1970-01-01 - 00:00:30 UTC - FT4 ------"
+    );
+    assert_eq!(
+        slot_label(next, None),
+        "------ 1970-01-01 - 00:00:37.5 UTC - FT4 ------"
     );
 }

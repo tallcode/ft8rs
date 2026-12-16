@@ -103,7 +103,7 @@ class PackageReleaseTests(unittest.TestCase):
             database = root / "crates/ft8rs-core/ALLCALL7.TXT"
             database.parent.mkdir(parents=True)
             database.write_bytes(b"current runtime database for release packages")
-            database.with_name("ALLCALL7.TXT.2022").write_bytes(b"historical regression database")
+            database.with_name("unrelated.txt").write_bytes(b"unrelated file")
             for platform in ["linux", "windows"]:
                 info = build_metadata(self.env(), platform)
                 archive = package(root, info, root / "dist")

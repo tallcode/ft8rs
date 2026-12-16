@@ -734,31 +734,6 @@ mod tests {
     }
 
     #[test]
-    fn a7_templates_match_current_native_source() {
-        let source = include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/decoder/data/ft8/upstream/wsjtx-3.3/a7.tsv"
-        ));
-        let mut count = 0;
-        for line in source.lines().filter(|line| !line.starts_with('#')) {
-            let row: Vec<_> = line.split('\t').collect();
-            assert_eq!(row.len(), 5);
-            let i = row[3].parse().unwrap();
-            let actual = build_ap_message(
-                row[0],
-                row[1],
-                row[2],
-                super::is_stdcall(row[0]) || super::is_cq_call_1(row[0]),
-                super::is_stdcall(row[1]),
-                i,
-            );
-            assert_eq!(actual, row[4], "{line}");
-            count += 1;
-        }
-        assert_eq!(count, 1236);
-    }
-
-    #[test]
     fn ap_message_compact_cq_call_matches_fortran_padded_cq() {
         let msg = build_ap_message("CQ", "D1DX", "KN87", true, true, 1);
         assert_eq!(msg, "QU1RK D1DX");

@@ -2,6 +2,7 @@
 pub struct SlotTimestamp {
     date: Option<Date>,
     seconds_of_day: u32,
+    millis: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,18 +13,25 @@ struct Date {
 
 impl SlotTimestamp {
     pub fn parse(value: &str) -> Result<Self, String> {
-        let trimmed = value.trim();
+        let (trimmed, millis) = match value.trim().split_once('.') {
+            Some((time, "5" | "500")) => (time, 500),
+            Some((time, "0" | "000")) => (time, 0),
+            Some(_) => return Err("expected whole or half seconds".into()),
+            None => (value.trim(), 0),
+        };
         if let Some((prefix, time)) = trimmed.rsplit_once('_') {
             let date = parse_date_prefix(prefix)?;
             return parse_hhmmss(time).map(|seconds_of_day| Self {
                 date: Some(date),
                 seconds_of_day,
+                millis,
             });
         }
 
         parse_hhmmss(trimmed).map(|seconds_of_day| Self {
             date: None,
             seconds_of_day,
+            millis,
         })
     }
 
@@ -35,7 +43,25 @@ impl SlotTimestamp {
                 full_year: date.full_year,
             }),
             seconds_of_day: total.rem_euclid(86_400) as u32,
+            millis: self.millis,
         }
+    }
+
+    pub fn add_slots(&self, mode: crate::DecodeMode, slots: i64) -> Self {
+        let halves = slots * (mode.slot_ms() / 500) + i64::from(self.millis / 500);
+        let mut result = self.add_seconds(halves.div_euclid(2));
+        result.millis = (halves.rem_euclid(2) * 500) as u16;
+        result
+    }
+
+    pub fn from_slot_boundary_ms(ms: i64) -> Self {
+        let mut result = Self::from_unix_seconds_utc(ms.div_euclid(1000));
+        result.millis = if ms.rem_euclid(1000) >= 500 { 500 } else { 0 };
+        result
+    }
+
+    pub fn subsec_millis(&self) -> u16 {
+        self.millis
     }
 
     pub fn format(&self) -> String {
@@ -57,11 +83,14 @@ impl SlotTimestamp {
         let h = self.seconds_of_day / 3600;
         let m = (self.seconds_of_day / 60) % 60;
         let s = self.seconds_of_day % 60;
-        format!("{h:02}{m:02}{s:02}")
+        format!(
+            "{h:02}{m:02}{s:02}{}",
+            if self.millis == 0 { "" } else { ".5" }
+        )
     }
 
     pub fn milliseconds_since_midnight(&self) -> u32 {
-        self.seconds_of_day * 1000
+        self.seconds_of_day * 1000 + u32::from(self.millis)
     }
 
     /// Absolute Unix seconds for a dated UTC slot.
@@ -86,6 +115,7 @@ impl SlotTimestamp {
                 full_year: false,
             }),
             seconds_of_day,
+            millis: 0,
         }
     }
 }

@@ -93,6 +93,7 @@ impl SlotDelivery {
                             restore.partial.push((slot, Vec::new()));
                         }
                         let record = publish.then(|| DecodeRecord {
+                            mode: config.mode,
                             timestamp,
                             row: confirmed.row.decode.clone(),
                             provenance: if config.profile == DecodeProfile::Jtdx {
@@ -123,7 +124,7 @@ impl SlotDelivery {
                 let hybrid_seed = config.profile == DecodeProfile::Hybrid
                     && (record.provenance == StreamDecodeProvenance::Unknown
                         || record.provenance.is_wsjtx_history_seed());
-                if hybrid_seed || native_seed {
+                if config.mode == ft8rs::DecodeMode::Ft8 && (hybrid_seed || native_seed) {
                     let frequency =
                         if native_seed && record.provenance == StreamDecodeProvenance::A8List {
                             config.nfqso

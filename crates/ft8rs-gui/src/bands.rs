@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use crate::wsjtx_udp::DialStatus;
 
 const HISTORY_CAP: usize = 1024;
+#[cfg(test)]
 const SLOT_MS: u64 = 15_000;
 const STATUS_LIFETIME: Duration = Duration::from_secs(60);
 
@@ -62,12 +63,19 @@ impl CurrentBand {
         self.history.clear();
     }
 
+    #[cfg(test)]
     pub(crate) fn name_at_slot(
         &self,
         slot: u64,
         clock_step: Option<Instant>,
     ) -> Option<&'static str> {
-        let start_ms = slot * SLOT_MS;
+        self.name_at_ms(slot * SLOT_MS, clock_step)
+    }
+    pub(crate) fn name_at_ms(
+        &self,
+        start_ms: u64,
+        clock_step: Option<Instant>,
+    ) -> Option<&'static str> {
         let mut seen = HashSet::new();
         let mut frequencies = self.history.iter().rev().filter_map(|status| {
             if status.received_ms > start_ms

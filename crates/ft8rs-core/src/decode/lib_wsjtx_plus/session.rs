@@ -350,22 +350,6 @@ impl StreamDecodeSession {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn decode_slot_nzhsym41_at(
-        &mut self,
-        timestamp: Option<&SlotTimestamp>,
-        state: &mut StreamSlotDecodeState,
-        samples: &[f32],
-        mut on_decode: impl FnMut(&StreamDecodedMessage) -> Result<(), String>,
-    ) -> Result<usize, String> {
-        self.decode_slot_nzhsym41_tagged(
-            timestamp.expect("replay timestamp"),
-            state,
-            samples,
-            |row| on_decode(&row.decode),
-        )
-    }
-
     pub(crate) fn decode_slot_nzhsym41_tagged(
         &mut self,
         timestamp: &SlotTimestamp,
@@ -419,18 +403,6 @@ impl StreamDecodeSession {
                 state.early_subtracted[idx] = true;
             }
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn decode_slot_nzhsym50_and_finish(
-        &mut self,
-        state: StreamSlotDecodeState,
-        samples: &[f32],
-        mut on_decode: impl FnMut(&StreamDecodedMessage) -> Result<(), String>,
-    ) -> Result<Vec<StreamDecodedMessage>, String> {
-        self.decode_slot_nzhsym50_tagged(state, samples, SlotRecovery::default(), |row| {
-            on_decode(&row.decode)
-        })
     }
 
     pub(crate) fn decode_slot_nzhsym50_tagged(
@@ -599,8 +571,6 @@ impl StreamDecodeSession {
                 )
             },
         )?;
-        #[cfg(test)]
-        super::validation::rr73_replay::record_terminal_residual(&full_residual);
 
         // Build current a7 table entries before AP. Current entries suppress
         // previous entries already accounted for by a regular decode in this
@@ -956,10 +926,6 @@ impl StreamDecodeSession {
     }
 
     fn fine_rr73_target(&self) -> Option<&str> {
-        #[cfg(test)]
-        if !super::validation::rr73_replay::fine_recovery_enabled() {
-            return None;
-        }
         let has_operator = self
             .params
             .mycall

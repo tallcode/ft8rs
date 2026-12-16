@@ -34,6 +34,7 @@ pub(super) enum Request {
 #[derive(Serialize, Deserialize)]
 pub(super) enum Response {
     Decode {
+        mode: ft8rs::DecodeMode,
         timestamp: String,
         freq: f64,
         dt: f64,
@@ -91,6 +92,7 @@ pub(super) fn read_frame<T: for<'a> Deserialize<'a>>(
 pub(super) fn response(event: EngineEvent) -> Option<Response> {
     Some(match event {
         EngineEvent::Decode(record) => Response::Decode {
+            mode: record.mode,
             timestamp: record.timestamp.format(),
             freq: record.row.freq,
             dt: record.row.dt,
@@ -132,6 +134,7 @@ pub(super) fn response(event: EngineEvent) -> Option<Response> {
 pub(super) fn event(response: Response) -> Result<Option<EngineEvent>, String> {
     Ok(Some(match response {
         Response::Decode {
+            mode,
             timestamp,
             freq,
             dt,
@@ -142,6 +145,7 @@ pub(super) fn event(response: Response) -> Result<Option<EngineEvent>, String> {
             provenance,
             stage,
         } => EngineEvent::Decode(DecodeRecord {
+            mode,
             timestamp: SlotTimestamp::parse(&timestamp)?,
             row: StreamDecodedMessage {
                 freq,

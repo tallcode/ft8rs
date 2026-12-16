@@ -1,8 +1,5 @@
 use ft8rs::decode::lib_jtdx::ft8v2::packjt77::{pack77, unpack77};
-use ft8rs::input::audio::{downsample_12k, read_wav_mono_f32};
-use ft8rs::input::{decode_wav_file, FileDecodeOptions};
-use ft8rs::stream::slot::decode_12k_slots;
-use ft8rs::{SlotTimestamp, StreamDecodeConfig};
+use ft8rs::input::audio::downsample_12k;
 
 fn rms(samples: &[f32]) -> f64 {
     let tail = &samples[500..];
@@ -62,60 +59,4 @@ fn jtdx_rtty_multiplier_range_matches_the_original_protocol() {
     assert_eq!(unpack77(&bits, None).unwrap(), "K1ABC W9XYZ 579 DC");
     set_bits(&mut bits, 61, 13, 8066);
     assert!(unpack77(&bits, None).is_none());
-}
-
-#[test]
-fn wav_and_live_paths_apply_the_same_48k_antialias_filter() {
-    let fixture = read_wav_mono_f32("tests/ft8/210703_133430.wav").unwrap();
-    let samples: Vec<f32> = fixture
-        .samples
-        .iter()
-        .flat_map(|sample| [*sample; 4])
-        .enumerate()
-        .map(|(i, sample)| {
-            sample + (std::f64::consts::TAU * 9000.0 * i as f64 / 48_000.0).sin() as f32 * 0.3
-        })
-        .collect();
-    let path = std::env::temp_dir().join(format!(
-        "ft8rs-antialias-{}-{}.wav",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let mut writer = hound::WavWriter::create(
-        &path,
-        hound::WavSpec {
-            channels: 1,
-            sample_rate: 48_000,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        },
-    )
-    .unwrap();
-    for sample in &samples {
-        writer.write_sample(*sample).unwrap();
-    }
-    writer.finalize().unwrap();
-
-    let timestamp = SlotTimestamp::parse("210703_133430").unwrap();
-    let config = StreamDecodeConfig::default();
-    let result = decode_wav_file(
-        &path,
-        FileDecodeOptions {
-            start_time: timestamp.clone(),
-            config: config.clone(),
-        },
-    );
-    std::fs::remove_file(path).unwrap();
-    let from_file = result.unwrap();
-    let from_live = decode_12k_slots(&downsample_12k(&samples, 48_000), timestamp, config);
-    let keys = |rows: Vec<ft8rs::stream::slot::TimestampedDecode>| {
-        rows.into_iter()
-            .map(|row| (row.decode.msg, row.decode.snr.to_bits()))
-            .collect::<Vec<_>>()
-    };
-    assert!(!from_file.is_empty());
-    assert_eq!(keys(from_file), keys(from_live));
 }

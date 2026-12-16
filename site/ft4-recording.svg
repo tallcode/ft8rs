@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 348" role="img" aria-labelledby="title description">
+  <title id="title">Output rows from 42 FT4 recordings</title>
+  <desc id="description">WSJT-X 222, WSJT-X+ 225, JTDX 224, Hybrid 236, Hybrid + exp 247. Counts include unverified messages. External logs cover 172 messages.</desc>
+  <style>
+    text { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif; fill: #243342; }
+    .label { font-size: 17px; font-weight: 600; }
+    .value { font-size: 20px; font-weight: 700; }
+    .axis { font-size: 13px; fill: #667381; }
+  </style>
+  <rect width="100%" height="100%" fill="#fff" />
+  <g aria-hidden="true" transform="translate(32 0)">
+    <rect x="205" y="32" width="400" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="205" y="84" width="400" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="205" y="136" width="400" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="205" y="188" width="400" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="205" y="240" width="400" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="205" y="32" width="296.0" height="34" rx="6" fill="#60778e" />
+    <rect x="205" y="84" width="300.0" height="34" rx="6" fill="#2563eb" />
+    <rect x="205" y="136" width="298.7" height="34" rx="6" fill="#7e96a6" />
+    <rect x="205" y="188" width="314.7" height="34" rx="6" fill="#247a86" />
+    <rect x="205" y="240" width="329.3" height="34" rx="6" fill="#d45e34" />
+    <text class="label" x="0" y="55">WSJT-X</text>
+    <text class="label" x="0" y="107">WSJT-X+</text>
+    <text class="label" x="0" y="159">JTDX</text>
+    <text class="label" x="0" y="211">Hybrid</text>
+    <text class="label" x="0" y="263">Hybrid + exp</text>
+    <text class="value" x="511.0" y="55">222</text>
+    <text class="value" x="515.0" y="107">225</text>
+    <text class="value" x="513.7" y="159">224</text>
+    <text class="value" x="529.7" y="211">236</text>
+    <text class="value" x="544.3" y="263">247</text>
+    <path d="M205 291H605" stroke="#d2d8dd" />
+    <path d="M205 291v6M272 291v6M338 291v6M405 291v6M472 291v6M538 291v6M605 291v6" stroke="#d2d8dd" />
+    <text class="axis" x="205" y="317" text-anchor="middle">0</text>
+    <text class="axis" x="272" y="317" text-anchor="middle">50</text>
+    <text class="axis" x="338" y="317" text-anchor="middle">100</text>
+    <text class="axis" x="405" y="317" text-anchor="middle">150</text>
+    <text class="axis" x="472" y="317" text-anchor="middle">200</text>
+    <text class="axis" x="538" y="317" text-anchor="middle">250</text>
+    <text class="axis" x="605" y="317" text-anchor="middle">300</text>
+  </g>
+</svg>

@@ -271,9 +271,11 @@ impl Ft8rsApp {
                     .show(vctx, |ui| {
                         ui.style_mut().override_font_id = Some(egui::FontId::monospace(12.0));
                         ui.label(
-                            RichText::new("ft8.rs's FT8 decoder is based on WSJT-X:")
-                                .weak()
-                                .size(11.0),
+                            RichText::new(
+                                "ft8.rs uses FT8 and FT4 decoders based on WSJT-X and JTDX.",
+                            )
+                            .weak()
+                            .size(11.0),
                         );
                         ui.add_space(8.0);
                         egui::ScrollArea::vertical()

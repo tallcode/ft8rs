@@ -299,6 +299,17 @@ impl Ft8rsApp {
             SettingsTab::Decode => {
                 section_heading(ui, tr("Decode"));
                 settings_form(ui, |ui| {
+                    commit |= setting_row(ui, tr("Mode"), |ui| {
+                        let before = self.preferences.mode;
+                        let mut chosen = before;
+                        ui.horizontal(|ui| {
+                            for mode in [ft8rs::DecodeMode::Ft8, ft8rs::DecodeMode::Ft4] {
+                                ui.selectable_value(&mut chosen, mode, mode.as_str());
+                            }
+                        });
+                        self.preferences.select_mode(chosen);
+                        before != self.preferences.mode
+                    });
                     commit |= setting_row(ui, tr("Profile"), |ui| {
                         let before = self.preferences.profile;
                         egui::ComboBox::from_id_salt("profile")
@@ -307,6 +318,9 @@ impl Ft8rsApp {
                             .selected_text(profile_label(self.preferences.profile))
                             .show_ui(ui, |ui| {
                                 for profile in MENU_PROFILES {
+                                    if !self.preferences.mode.supports(profile) {
+                                        continue;
+                                    }
                                     ui.selectable_value(
                                         &mut self.preferences.profile,
                                         profile,
@@ -328,11 +342,15 @@ impl Ft8rsApp {
                     }
                     if self.preferences.profile == DecodeProfile::Hybrid {
                         commit |= setting_row(ui, tr("Exp. decoder"), |ui| {
-                            ui.add(egui::Checkbox::without_text(&mut self.preferences.hybrid_experiment))
-                                .on_hover_text(
-                                    tr("Adds weak stable-signal and interference recovery. Results carry exp; processing may take about 10 seconds."),
-                                )
-                                .changed()
+                            let hint = match self.preferences.mode {
+                                ft8rs::DecodeMode::Ft4 => tr("Recover weak, overlapping and fading FT4 signals and compensate for linear and curved frequency drift."),
+                                ft8rs::DecodeMode::Ft8 => tr("Adds weak stable-signal and interference recovery. Results carry exp; processing may take about 10 seconds."),
+                            };
+                            ui.add(egui::Checkbox::without_text(
+                                &mut self.preferences.hybrid_experiment,
+                            ))
+                            .on_hover_text(hint)
+                            .changed()
                         });
                     }
                 });

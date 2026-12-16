@@ -1,6 +1,6 @@
 # Using ft8.rs
 
-ft8.rs is a receive-only FT8 application built on the ft8rs Rust decoding
+ft8.rs is a receive-only FT8 and FT4 application built on the ft8rs Rust decoding
 library. The GUI is a live soundcard monitor; its `ft8rs-cli` companion supports
 both live monitoring and WAV files. Build and launch instructions are
 in the [README](../README.md) and [development guide](DEVELOPMENT.md).
@@ -14,14 +14,14 @@ window with seven pages:
 |---|---|
 | General | My Station (Callsign and Grid), Display (Language) |
 | Audio | Input device, channel, input level and capture discontinuity count |
-| Decode | Profile, SWL and the Hybrid experimental decoder |
+| Decode | Mode, profile, SWL and the Hybrid experimental decoder |
 | Frequency | Lower and upper audio-frequency bounds |
 | Compare | Listen to UDP, listener address and frequency matching tolerance |
 | Output | Outgoing UDP decode reports, host and port |
 | Advanced | JTDX unresolved-hash control, plus contest and telemetry display filters |
 
-Choose the receiver input in Audio, select a profile, and press the main-window
-play button. Capture is aligned to UTC 15-second slots. The button becomes a
+Choose the receiver input in Audio, select a mode and profile, and press
+the main-window play button. UTC slots last 15 s for FT8 or 7.5 s for FT4. The button becomes a
 stop control while aligning or monitoring. The message list shows UTC, SNR, DT,
 audio frequency and message; new rows appear without waiting for every worker.
 Right-click the list to clear it.
@@ -90,13 +90,44 @@ and signal; synthetic channel/PCM tests do not replace that comparison.
 For WAV files, multichannel samples are averaged before resampling. The CLI
 `--channel` option belongs to live monitoring and does not select a WAV channel;
 prepare a mono recording if the file contains different left/right signals.
-The final partial WAV slot is zero-padded and decoded.
+The decoder receives the available samples in a partial final slot. Native
+receivers pad their input buffers as needed. FT4 tail retries use only the
+extra audio actually present.
 
 Dated file timestamps advance the calendar across midnight, month/year ends and
 leap days. `YYMMDD` input uses years 2000–2099; `YYYYMMDD` is also accepted.
 Time-only `HHMMSS` input wraps at midnight without attaching a date.
 
-## Profiles and context
+## FT4 reception
+
+Choose **Mode → FT4** or **Settings → Decode → Mode**. The GUI remembers
+the choice. During monitoring it changes modes at a slot boundary and starts
+a fresh decoder session. Selecting FT4 while using DX selects Hybrid. The CLI
+accepts `--mode ft4` with both `file` and `monitor`. Omitting it selects FT8.
+
+FT4 uses 7.5 s UTC slots. A complete slot contains 90,000 samples at 12 kHz.
+The receiver can use a shorter window within that slot.
+
+| Profile | FT4 behavior |
+|---|---|
+| [`wsjtx`](decoders/WSJTX.md) | Uses the first 6.048 s (72,576 samples). |
+| [`jtdx`](decoders/JTDX.md) | Uses 6.144 s (73,728 samples), its own callsign memory and running time offset. SWL changes the search range. |
+| [`wsjtx-plus`](decoders/WSJTX_PLUS.md) | Retries WSJT-X on the last 6.048 s in an isolated session. In a full slot the retry starts 1.452 s later. New rows carry `Pr`. |
+| [`hybrid`](decoders/HYBRID.md) | Runs WSJT-X, then JTDX with AGC off and on. It can add a Plus tail retry, cancellation on a private audio copy and shifted-window retries. |
+
+Hybrid can shift the WSJT-X window by 350, 175 and 62.5 ms and the JTDX
+window by about 129 ms. It reports DT relative to the original slot start
+and keeps the first occurrence of each message text in that slot.
+[Hybrid + exp](decoders/HYBRID_EXP.md) adds coherent weak-signal detection,
+recovery near stronger stations and tracking through fading and frequency
+drift. An `exp` row can also be a frequency correction to a native decode.
+
+Live FT4 decoding starts at the end of capture and streams rows as they
+become available. See [live deadlines](#gui-real-time-deadline-and-comparison-ordering)
+for the time available to retries. Early FT8 decoding, DX, JTDX partitioning
+and `--nagain` apply only to FT8.
+
+## FT8 profiles and context
 
 The [README profile table](../README.md#decode-profiles) lists the available modes.
 The defaults are WSJT-X, a 200–3000 Hz decode band, and no operator/target context.
@@ -176,6 +207,7 @@ target/release/ft8rs-cli monitor
 target/release/ft8rs-cli monitor --device 0 --channel mono --slots 2
 target/release/ft8rs-cli monitor --device "VB-Cable A" --profile jtdx --swl
 target/release/ft8rs-cli monitor --device 0 --profile hybrid
+target/release/ft8rs-cli monitor --device 0 --mode ft4 --profile hybrid --hybrid-experiment
 
 target/release/ft8rs-cli monitor --device 0 --profile dx \
   --my-call F1MLZ --his-call UA3QNA --rx-frequency 1153
@@ -201,13 +233,18 @@ canonical ordering and can select different additional recovery opportunities.
 ### WAV decoding
 
 ```sh
-target/release/ft8rs-cli file crates/ft8rs-core/tests/ft8/210703_133430.wav
-target/release/ft8rs-cli file recording.wav --start-time 230208_140300 --profile hybrid
+target/release/ft8rs-cli file 261103_120000.wav
+target/release/ft8rs-cli file recording.wav --mode ft4 --start-time 235952.5 --profile hybrid --hybrid-experiment
+target/release/ft8rs-cli file recording.wav --start-time 261103_120000 --profile hybrid
 ```
 
-A `YYMMDD_HHMMSS` timestamp in the filename sets the first slot's UTC time.
-Otherwise provide `--start-time YYMMDD_HHMMSS` or `HHMMSS`. Slots advance by 15
-seconds through one persistent session, preserving cross-slot decoder memory.
+A `YYMMDD_HHMMSS` timestamp in the filename can supply the first slot's UTC
+time. To specify it explicitly, use `--start-time` with `HHMMSS`,
+`YYMMDD_HHMMSS` or `YYYYMMDD_HHMMSS`. Append `.5` for a half-second boundary.
+The session preserves decoder memory across slots and advances by 15 s for
+FT8 or 7.5 s for FT4. For example, the FT4 slot after `235952.5` starts at
+`000000` on the next day.
+
 The file command writes console results; UDP output options are monitor-only.
 
 ### Option reference
@@ -218,22 +255,23 @@ The file command writes console results; UDP output options are monitor-only.
 | `--channel` | | Monitor | `mono` (default), `left`, `right`, `mix` |
 | `--slots` | `-S` | Monitor | Slot limit; omitted keeps listening |
 | `--start-time` | `-s` | File | First slot timestamp |
-| `--profile` | | Both | `wsjtx` (default), `wsjtx-plus`, `jtdx`, `hybrid`, `dx` |
+| `--mode` | | Both | `ft8` (default) or `ft4` |
+| `--profile` | | Both | `wsjtx` (default), `wsjtx-plus`, `jtdx`, `hybrid`, `dx` (FT8 only) |
 | `--low` / `--high` | `-L` / `-H` | Both | Audio decode bounds, default 200 / 3000 Hz |
 | `--rx-frequency` | `-f` | Both | Focused receive/QSO audio offset in Hz |
 | `--my-call` / `--my-grid` | `-c` / `-G` | Both | Operator context |
 | `--his-call` / `--his-grid` | `-x` / `-g` | Both | Target context; target call required for DX |
 | `--swl` | | Both | JTDX SWL; both JTDX paths in Hybrid; DX manages its own policy |
-| `--jtdx-threads` | | Both | 0–24 logical partitions; default 1, zero opts into automatic selection |
-| `--nagain` | | Both | Explicit RX-focused decoding for WSJT-X, WSJT-X+, JTDX and Hybrid. DX chooses its own focused passes. |
-| `--hybrid-experiment` | | Both | Opt in to the private weak-signal/interference branch; requires `--profile hybrid` |
+| `--jtdx-threads` | | Both | FT8 only. Use 1–24 logical partitions (default 1) or 0 for automatic selection. |
+| `--nagain` | | Both | FT8 only. Explicit RX-focused decoding for WSJT-X, WSJT-X+, JTDX and Hybrid. DX chooses its own focused passes. |
+| `--hybrid-experiment` | | Both | Enable additional weak-signal and interference recovery with `--profile hybrid` |
 | `--udp` | `-u` | Monitor | Enable outgoing decode reports; default off |
 | `--udp-host` / `--udp-port` | `-o` / `-p` | Monitor | Destination, default `127.0.0.1:2238` |
 
 ## UDP output and comparison
 
 Outgoing reports are WSJT-X-compatible Decode packets (schema 2, message type 2)
-with client ID `ft8rs` and mode `FT8`. Enable them in GUI **Output** or CLI:
+with client ID `ft8rs` and the selected mode (`FT8` or `FT4`). Enable them in GUI **Output** or CLI:
 
 ```sh
 target/release/ft8rs-cli monitor --device 0 --udp \
@@ -251,15 +289,14 @@ them with `<...>`, while retaining local signal measurements and provenance.
 UDP annotations are ignored; local annotations are preserved, including those
 from later matching local observations, without duplicating provenance tags.
 This feed does not seed the local decoder's hash/AP state or change its results.
-New live FT8 Decode packets are accepted, including low-confidence results;
+New live Decode packets for the selected mode are accepted, including low-confidence results;
 replays, off-air WAV playback and other packet types are ignored. A free
 listening port is required. Listener changes are applied in the background;
 the window does not wait for the old socket to close. If binding fails, the
 error is shown and comparison is disabled. Correct the host/port or release the
 occupied port, then enable comparison again. Changing the endpoint discards
 queued messages from the old listener.
-The incoming Decode mode accepts the native WSJT-X/JTDX symbol `~` as well as
-`FT8`. Local and external display/matching use the message body with decoder
+The listener accepts `~` or `FT8` for FT8 and `+` or `FT4` for FT4. Local and external display/matching use the message body with decoder
 annotations such as `?` and `a1` removed. Matching requires the same UTC slot,
 compatible message tokens, DT within 0.3 s and a frequency difference no greater
 than the current **Match ± Hz** setting. Repeated single-source rows use at most
@@ -267,9 +304,7 @@ than the current **Match ± Hz** setting. Repeated single-source rows use at mos
 participate. Changes to the tolerance apply to subsequently arriving messages;
 existing rows are not matched again.
 
-Display comparison is not an independent truth label. For reproducible decoder
-acceptance, use identical audio, context and database with the
-[per-message test comparison](../crates/ft8rs-core/tests/decoder/README.md).
+Display comparison is not an independent truth label.
 
 ## Troubleshooting
 
@@ -282,30 +317,28 @@ acceptance, use identical audio, context and database with the
 | GUI cannot start DX | Fill the target Callsign; your own callsign is optional |
 | Different JTDX/Hybrid results across runs or machines | CallDB hash, SWL/AGC, logical partitions, context, FFT backend and build profile |
 | Device change fails | Reported capture error; the previous working input remains active |
-| WSJT-X comparison is empty | Incoming host/port, port conflicts and new FT8 UDP reports; outgoing port 2238 is a separate setting |
+| WSJT-X comparison is empty | Incoming host/port, port conflicts and new UDP reports for the selected mode; outgoing port 2238 is a separate setting |
 | Audio discontinuity reports increase | CPAL reports capture buffer timing gaps; monitoring continues and Audio shows a cumulative count. This is separate from device-busy, access-denied or device-loss errors, which still stop capture. Windows WASAPI capture uses shared mode. |
 | Messages arrive after the display target | Measure first/last callback separately from worker completion and queueing; SWL/deep searches can cost more |
 
-Technical limitations, the known JTDX long-recording miss and the partial
-geographic filter are documented in [validation](VALIDATION.md) and the
-[JTDX notes](../crates/ft8rs-core/JTDX.md).
+For the scope of geographic filtering, see the [JTDX notes](decoders/JTDX.md).
 
-For Hybrid, the GUI exposes **Exp. decoder** at the bottom of Decode
-settings.
-It is disabled by default and saved across restarts. It adds weak-signal,
-interference and time-varying multipath recovery. With AP enabled, it can also
-retry weak candidates using limited callsign hints. Supplementary lines end in
-`exp`. Native callbacks still arrive first. The branch uses the remaining soft
-budget up to roughly ten seconds from slot processing start in file/CLI mode.
-GUI monitoring additionally enforces the hard process deadline below. See the [receiver design and evidence](../crates/ft8rs-core/src/decode/experiment/README.md).
+For Hybrid, **Settings → Decode → Exp. decoder** enables the
+[optional receiver](decoders/HYBRID_EXP.md). It defaults to off and the GUI
+remembers the selection. The `exp` suffix describes a result. An enabled
+search can finish without adding any rows. Compare mode preserves the local
+suffix even if the matching UDP row arrived first. The suffix stays out of
+the message body and UDP message field.
 
-An `exp` suffix identifies an additional experimental result; it is not a
-per-slot activity indicator. Rows already decoded by a native path retain their
-native provenance. Compare mode preserves the local suffix even when the
-external WSJT-X UDP row arrived first. The GUI log records whether the experiment
-was enabled, input sample count, FEC/accepted counts and budget exhaustion per
-completed Hybrid slot, so a disabled branch, an exhausted budget and a search
-with no accepted additions can be distinguished.
+- **FT8** can run a single-slot search alongside the base paths and retry
+  selected weak candidates with limited callsign hints when AP is enabled.
+  The experimental search has its own soft budget of about ten seconds when
+  no earlier deadline applies. The GUI log reports branch activity, input
+  length, FEC and acceptance counts and budget exhaustion for completed slots.
+- **FT4** can recover additional messages or refine the frequency of an
+  existing decode using linear or quadratic drift tracking. In the latter
+  case the reported frequency and source change while the message, SNR and
+  DT stay the same.
 
 Windows uses only the DX12 wgpu backend by default. An explicit `WGPU_BACKEND`
 still overrides it; other platforms keep their existing backend defaults.
@@ -327,11 +360,16 @@ monitoring starts. If the preferred log directory is unwritable, the GUI tries
 ### GUI real-time deadline and comparison ordering
 
 The GUI runs live decoding in a persistent child process using private pipes.
-Every received callback is forwarded immediately. Each slot has a cumulative
-10-second work budget across its early/subtract/final stages, including pipe
-transport and process startup, while idle waiting for more audio is excluded.
-Queued stages also expire after ten seconds instead of delaying current audio.
-The parent checks the deadline at a 5 ms polling granularity. At expiry it kills
+Every received callback is forwarded immediately. The cumulative work budget
+per slot is 10 seconds for FT8 and 5 seconds for FT4. This includes pipe
+transport and process startup and excludes idle time waiting for audio.
+Queued stages expire at the same mode-specific limit. FT4 recovery stops
+starting additional trials 500 ms before the deadline. CLI monitoring applies
+the same FT4 queue expiry and cooperative recovery deadline, including queue
+time. In-process CLI native calls can finish beyond that deadline. Offline
+file decoding runs without a live deadline. The separate audio inactivity
+timeout is one slot plus 8 seconds (FT4 15.5 seconds, FT8 23 seconds).
+The GUI parent checks the deadline at a 5 ms polling granularity. At expiry it kills
 and reaps the entire child, keeps the messages already displayed, drops remaining
 stages for that slot and uses a fresh native session on the next slot. Stop also
 terminates active work immediately. Budget expiry and stale queued work are
@@ -339,7 +377,6 @@ handled silently in the GUI and recorded only in the diagnostic log; actual
 worker failures still appear as errors. Normal slots keep their native sessions
 and normal configuration migration; only a timeout/crash discards learned state.
 No cancellation code or thresholds are added to the native decoder algorithms.
-The standalone file/CLI decode path remains available for unbounded offline work.
 
 If the GUI stops consuming events, capture levels and state snapshots retain
 only their latest values. Errors and device-selection rollbacks remain queued.

@@ -3,7 +3,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use ft8rs::stream::session::DecodeProfile;
+use ft8rs::{DecodeMode, DecodeProfile};
+const MODES: [DecodeMode; 2] = [DecodeMode::Ft8, DecodeMode::Ft4];
 
 use crate::debug_info;
 use crate::i18n::{Language, Locale};
@@ -33,10 +34,19 @@ impl Ft8rsApp {
                     if let Some(name) = id.strip_prefix("language:") {
                         self.preferences.language = Language::parse(name);
                         selected = true;
+                    } else if let Some(name) = id.strip_prefix("mode:") {
+                        if let Ok(mode) = name.parse() {
+                            selected = true;
+                            self.preferences.select_mode(mode);
+                            self.apply_if_changed();
+                        }
                     } else if let Some(name) = id.strip_prefix("profile:") {
                         if let Ok(profile) = DecodeProfile::parse(name) {
                             selected = true;
                             if self.preferences.profile != profile {
+                                if !self.preferences.mode.supports(profile) {
+                                    continue;
+                                }
                                 self.preferences.profile = profile;
                                 self.apply_if_changed();
                             }
@@ -50,6 +60,7 @@ impl Ft8rsApp {
         if selected {
             self.native_menu.sync(
                 self.preferences.profile,
+                self.preferences.mode,
                 self.preferences.language,
                 self.locale,
             );
@@ -123,10 +134,12 @@ impl Ft8rsApp {
             self.preferences.profile,
             self.preferences.language,
             self.locale,
+            self.preferences.mode,
         );
         if self.menu_synced != current {
             self.native_menu.sync(
                 self.preferences.profile,
+                self.preferences.mode,
                 self.preferences.language,
                 self.locale,
             );
@@ -144,8 +157,23 @@ impl Ft8rsApp {
             if ui.button(tr("Settings")).clicked() {
                 self.open_settings();
             }
+            ui.menu_button(tr("Mode"), |ui| {
+                for mode in MODES {
+                    if ui
+                        .selectable_label(self.preferences.mode == mode, mode.as_str())
+                        .clicked()
+                    {
+                        self.preferences.select_mode(mode);
+                        self.apply_if_changed();
+                        ui.close();
+                    }
+                }
+            });
             ui.menu_button(tr("Profile"), |ui| {
                 for profile in MENU_PROFILES {
+                    if !self.preferences.mode.supports(profile) {
+                        continue;
+                    }
                     if ui
                         .selectable_label(
                             self.preferences.profile == profile,
@@ -209,6 +237,7 @@ impl Ft8rsApp {
 pub(super) fn initialize(
     cc: &eframe::CreationContext<'_>,
     profile: DecodeProfile,
+    mode: DecodeMode,
     language: Language,
     locale: Locale,
     debug_eligible: bool,
@@ -220,7 +249,7 @@ pub(super) fn initialize(
     let hwnd = window_hwnd(cc);
     #[cfg(target_os = "windows")]
     let client_size = cc.winit_window().map(|window| window.inner_size());
-    let native_menu = install_menu(profile, language, locale, hwnd);
+    let native_menu = install_menu(profile, mode, language, locale, hwnd);
     native_menu.sync_debug(locale, debug_eligible, false, false);
     #[cfg(target_os = "windows")]
     if let (Some(window), Some(size)) = (cc.winit_window(), client_size) {
@@ -286,6 +315,8 @@ pub(super) struct NativeMenu {
     _menu: Option<muda::Menu>,
     settings: Option<muda::MenuItem>,
     about: Option<muda::MenuItem>,
+    mode: Option<muda::Submenu>,
+    mode_items: Vec<(DecodeMode, muda::CheckMenuItem)>,
     profile: Option<muda::Submenu>,
     language: Option<muda::Submenu>,
     quit: Option<muda::PredefinedMenuItem>,
@@ -335,7 +366,7 @@ impl NativeMenu {
         }
     }
 
-    fn sync(&self, profile: DecodeProfile, language: Language, locale: Locale) {
+    fn sync(&self, profile: DecodeProfile, mode: DecodeMode, language: Language, locale: Locale) {
         if let Some(item) = &self.settings {
             item.set_text(locale.text(if cfg!(target_os = "macos") {
                 "Settings…"
@@ -345,6 +376,12 @@ impl NativeMenu {
         }
         if let Some(item) = &self.about {
             item.set_text(locale.text("About"));
+        }
+        if let Some(item) = &self.mode {
+            item.set_text(locale.text("Mode"));
+        }
+        for (value, item) in &self.mode_items {
+            item.set_checked(*value == mode);
         }
         if let Some(item) = &self.profile {
             item.set_text(locale.text("Profile"));
@@ -356,6 +393,7 @@ impl NativeMenu {
             item.set_text(locale.text("Quit"));
         }
         for (value, item) in &self.profile_items {
+            item.set_enabled(mode.supports(*value));
             item.set_checked(*value == profile);
         }
         for (value, item) in &self.language_items {
@@ -368,6 +406,7 @@ impl NativeMenu {
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 fn install_menu(
     initial: DecodeProfile,
+    mode: DecodeMode,
     language: Language,
     locale: Locale,
     _hwnd: Option<isize>,
@@ -391,6 +430,19 @@ fn install_menu(
         },
     );
     let about = MenuItem::with_id("about", "About", true, None);
+    let mode_menu = Submenu::new("Mode", true);
+    let mut mode_items = Vec::new();
+    for value in MODES {
+        let item = CheckMenuItem::with_id(
+            format!("mode:{}", value.as_str()),
+            value.as_str(),
+            true,
+            value == mode,
+            None,
+        );
+        let _ = mode_menu.append(&item);
+        mode_items.push((value, item));
+    }
     let profile_menu = Submenu::new("Profile", true);
     let mut profile_items = Vec::new();
     for profile in MENU_PROFILES {
@@ -443,6 +495,8 @@ fn install_menu(
         _menu: Some(menu.clone()),
         settings: Some(settings.clone()),
         about: Some(about.clone()),
+        mode: Some(mode_menu.clone()),
+        mode_items,
         profile: Some(profile_menu.clone()),
         language: Some(language_menu.clone()),
         profile_items,
@@ -461,12 +515,12 @@ fn install_menu(
             &PredefinedMenuItem::separator(),
             quit,
         ]);
-        let _ = menu.append_items(&[&app_menu, &profile_menu, &language_menu]);
+        let _ = menu.append_items(&[&app_menu, &mode_menu, &profile_menu, &language_menu]);
     }
     #[cfg(target_os = "windows")]
-    let _ = menu.append_items(&[&settings, &profile_menu, &language_menu, &about]);
+    let _ = menu.append_items(&[&settings, &mode_menu, &profile_menu, &language_menu, &about]);
 
-    native.sync(initial, language, locale);
+    native.sync(initial, mode, language, locale);
     #[cfg(target_os = "macos")]
     menu.init_for_nsapp();
     // SAFETY: hwnd is the live main-window handle supplied by eframe.
@@ -480,6 +534,7 @@ fn install_menu(
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn install_menu(
     _initial: DecodeProfile,
+    _mode: DecodeMode,
     _language: Language,
     _locale: Locale,
     _hwnd: Option<isize>,

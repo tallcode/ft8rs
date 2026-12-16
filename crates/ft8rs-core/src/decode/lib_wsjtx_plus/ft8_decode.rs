@@ -37,8 +37,7 @@ pub(crate) use self::ft8_params::{
 };
 use self::ft8apset::ft8_ap_set;
 use self::ft8apset::{M73, MCQ, MCQFD, MCQRU, MCQTEST, MCQWW, MRR73, MRRR};
-#[cfg(test)]
-pub(super) use self::ft8b::measure_audio;
+
 pub(super) use self::ft8b::recover_rr73;
 use self::ft8b::{cq_retry, cross_retry::adaptive, ft8b, retry_ft8b};
 pub(super) use self::ft8b::{extract_symbol_spectrum, normalize_bmet};

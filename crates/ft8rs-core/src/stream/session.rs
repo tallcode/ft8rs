@@ -167,6 +167,8 @@ impl A7SaveEntry {
 #[allow(non_snake_case)]
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct StreamDecodeConfig {
+    #[serde(default)]
+    pub mode: crate::DecodeMode,
     pub profile: DecodeProfile,
     /// Search for legacy RR73 and CQ in WSJT-X+ and experimental Hybrid.
     #[serde(default = "default_enabled")]
@@ -224,6 +226,7 @@ pub struct StreamDecodeConfig {
 impl Default for StreamDecodeConfig {
     fn default() -> Self {
         Self {
+            mode: crate::DecodeMode::Ft8,
             profile: DecodeProfile::Wsjtx,
             wsjtx_plus_compatibility: true,
             wsjtx_plus_candidate_retry: true,
@@ -323,6 +326,7 @@ pub struct StreamDecodedMessage {
     pub snr: f64,
     pub msg: String,
     pub sync: f64,
+    /// FT8 tones only. FT4 leaves this legacy field zeroed.
     #[serde(with = "crate::stream::fixed_array")]
     pub itone: [i32; 79],
 }
@@ -433,6 +437,7 @@ impl StreamSlotDecodeState {
 }
 
 pub struct StreamDecodeSession {
+    ft4: Option<Box<super::ft4::Ft4Session>>,
     params: StreamDecodeConfig,
     book: HashCallBook,
     regular_hash_calls: HashSet<String>,
@@ -451,6 +456,8 @@ impl StreamDecodeSession {
             book.save(&call);
         }
         Self {
+            ft4: (params.mode == crate::DecodeMode::Ft4)
+                .then(|| Box::new(super::ft4::Ft4Session::new(params.clone()))),
             params,
             book,
             regular_hash_calls: HashSet::new(),
@@ -473,6 +480,9 @@ impl StreamDecodeSession {
     }
 
     pub fn decode_slot(&mut self, samples: &[f32]) -> Vec<StreamDecodedMessage> {
+        if !self.params.mode.supports(self.params.profile) {
+            return Vec::new();
+        }
         self.decode_slot_streaming(samples, |_| Ok(()))
             .expect("in-memory decode callback cannot fail")
     }
@@ -482,6 +492,9 @@ impl StreamDecodeSession {
         timestamp: &SlotTimestamp,
         samples: &[f32],
     ) -> Vec<StreamDecodedMessage> {
+        if !self.params.mode.supports(self.params.profile) {
+            return Vec::new();
+        }
         self.decode_slot_streaming_at(timestamp, samples, |_| Ok(()))
             .expect("in-memory decode callback cannot fail")
     }
@@ -593,6 +606,9 @@ impl StreamDecodeSession {
         samples: &[f32],
         mut on_decode: impl FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
     ) -> Result<(), String> {
+        if self.ft4.is_some() {
+            return Ok(());
+        }
         self.ft8_a7_new_slot(timestamp);
 
         fill_dd0_from_samples(samples, &mut state.dd0);
@@ -619,6 +635,9 @@ impl StreamDecodeSession {
     }
 
     pub fn subtract_slot_nzhsym47(&self, state: &mut StreamSlotDecodeState, samples: &[f32]) {
+        if self.ft4.is_some() {
+            return;
+        }
         fill_dd0_from_samples(samples, &mut state.dd0);
         dd0_partial_nzhsym_into(&state.dd0, 47, &mut state.dd1);
         state.early_subtracted.clear();
@@ -694,6 +713,15 @@ impl StreamDecodeSession {
     where
         F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
     {
+        if let Some(ft4) = &mut self.ft4 {
+            ft4.decode(samples, None, |row| {
+                on_decode(row)?;
+                state.provenance.push(row.clone());
+                state.merged.push(row.decode.clone());
+                Ok(())
+            })?;
+            return Ok(std::mem::take(&mut state.merged));
+        }
         fill_dd0_from_samples(samples, &mut state.dd0);
         dd0_partial_nzhsym_into(&state.dd0, 50, &mut state.work);
         if !self.params.nagain {

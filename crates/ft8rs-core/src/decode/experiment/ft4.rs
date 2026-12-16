@@ -1,0 +1,70 @@
+//! Drift compensation for the FT4 Hybrid branch. Estimate the analytic
+//! signal and remove integrated linear or quadratic frequency offsets.
+//! Report frequency at t=3 s, close to the middle of a nominal frame.
+use rustfft::{num_complex::Complex32 as C, FftPlanner};
+use std::{f32::consts::PI, time::Instant};
+
+pub(crate) fn compensate_drift(
+    samples: &[f32],
+    curved: bool,
+    deadline: Option<Instant>,
+    mut consume: impl FnMut(&[f32]) -> Result<(), String>,
+) -> Result<(), String> {
+    const N: usize = 72_576;
+    if samples.len() < 60_480 {
+        return Ok(());
+    }
+    let mut fft = FftPlanner::new();
+    let mut analytic = vec![C::default(); N];
+    for (z, &v) in analytic.iter_mut().zip(samples) {
+        z.re = v;
+    }
+    fft.plan_fft_forward(N).process(&mut analytic);
+    analytic[N / 2..].fill(C::default());
+    analytic[0] = C::default();
+    fft.plan_fft_inverse(N).process(&mut analytic);
+    // Frequency offset = rate*t + curve*t², relative to the middle
+    // of the acquisition window. Integrate once to obtain phase.
+    let trials: &[(f32, f32)] = if curved {
+        &[
+            (0., 1.),
+            (0., -1.),
+            (0., 2.),
+            (0., -2.),
+            (0., 3.),
+            (0., -3.),
+        ]
+    } else {
+        &[(8., 0.), (-8., 0.), (4., 0.), (-4., 0.)]
+    };
+    for &(rate, curve) in trials {
+        if deadline.is_some_and(|t| Instant::now() >= t) {
+            break;
+        }
+        let corrected: Vec<_> = analytic
+            .iter()
+            .enumerate()
+            .map(|(i, z)| {
+                let t = i as f32 / 12000. - 3.;
+                let (sin, cos) = (PI * (rate + (2. / 3.) * curve * t) * t * t).sin_cos();
+                (z.re * cos + z.im * sin) * (2. / N as f32)
+            })
+            .collect();
+        consume(&corrected)?;
+    }
+    Ok(())
+}
+
+mod coherent;
+mod cq;
+pub(crate) use coherent::recover;
+mod subcode;
+mod tracking;
+pub(crate) use tracking::track;
+
+// Constrain the supplemental searches to verifiable standard messages.
+// Special formats, free text and unresolved hashes stay on existing paths.
+pub(crate) fn standard_message(msg: &str) -> bool {
+    !msg.contains(['<', '>'])
+        && crate::decode::packjt77::pack77_strict(msg).is_some_and(|bits| bits[74..] == [0, 0, 1])
+}

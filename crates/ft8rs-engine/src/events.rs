@@ -102,6 +102,7 @@ mod tests {
         let observed = Arc::new(ObservedDecodes::default());
         let mailbox = GuiEvents::new(Some(observed.clone()));
         let record = DecodeRecord {
+            mode: ft8rs::DecodeMode::Ft8,
             timestamp: SlotTimestamp::parse("120000").unwrap(),
             row: StreamDecodedMessage {
                 freq: 1000.0,

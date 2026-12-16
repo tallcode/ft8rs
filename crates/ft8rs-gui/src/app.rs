@@ -96,7 +96,7 @@ pub struct Ft8rsApp {
 
     // Native menu handles and last synchronized presentation state.
     native_menu: NativeMenu,
-    menu_synced: (DecodeProfile, Language, Locale),
+    menu_synced: (DecodeProfile, Language, Locale, ft8rs::DecodeMode),
     // Last theme the style was built for; re-applied when the OS theme flips.
     styled_theme: egui::Theme,
     // Last window title pushed to the OS (only re-sent when it changes).
@@ -129,11 +129,17 @@ impl Ft8rsApp {
         let (menu_events, native_menu) = menu::initialize(
             cc,
             preferences.profile,
+            preferences.mode,
             preferences.language,
             locale,
             debug_info::eligible(&preferences.mycall),
         );
-        let menu_synced = (preferences.profile, preferences.language, locale);
+        let menu_synced = (
+            preferences.profile,
+            preferences.language,
+            locale,
+            preferences.mode,
+        );
 
         // Decode the embedded logo into a texture for the About dialog.
         let logo = image::load_from_memory(crate::LOGO_PNG).ok().map(|img| {
@@ -190,10 +196,14 @@ impl Ft8rsApp {
         }
     }
 
-    /// Window title: `ft8.rs - {MyCallsign} - {Profile}` (callsign omitted when
+    /// Window title: `ft8.rs - {MyCallsign} - {Mode} - {Profile}` (callsign omitted when
     /// unset). Pushed to the OS only when it changes.
     fn sync_title(&mut self, ctx: &egui::Context) {
-        let profile = profile_label(self.preferences.profile);
+        let profile = format!(
+            "{} - {}",
+            self.preferences.mode.as_str(),
+            profile_label(self.preferences.profile)
+        );
         let title = match norm(&self.preferences.mycall) {
             Some(call) => format!("ft8.rs - {call} - {profile}"),
             None => format!("ft8.rs - {profile}"),
@@ -371,8 +381,8 @@ impl Ft8rsApp {
                 EngineEvent::CaptureSelectionRejected { .. } => {}
                 EngineEvent::Decode(record) => {
                     let mut row = local_decode_row(record);
-                    row.slot_band = self.current_band.name_at_slot(
-                        row.slot.utc_slot,
+                    row.slot_band = self.current_band.name_at_ms(
+                        row.slot.start_ms(),
                         self.clock_boundary.map(|(observed, _)| observed),
                     );
                     row.slot.clock_segment = self.clock_segment;
@@ -380,7 +390,8 @@ impl Ft8rsApp {
                 }
                 EngineEvent::ClockDiscontinuity { at_ms, observed } => {
                     self.clock_segment += 1;
-                    let first_slot = at_ms.max(0) as u64 / 15_000 + 1;
+                    let period = self.preferences.mode.slot_ms() as u64;
+                    let first_slot = (at_ms.max(0) as u64 / period + 1) * period;
                     self.clock_boundary = Some((observed, first_slot));
                     self.dx = None;
                 }
@@ -404,14 +415,17 @@ impl Ft8rsApp {
             else {
                 break;
             };
+            if decode.mode != self.preferences.mode {
+                continue;
+            }
             let mut row = external_decode_row(decode);
             if self.clock_boundary.is_some_and(|(observed, first_slot)| {
-                received < observed || row.slot.utc_slot < first_slot
+                received < observed || row.slot.start_ms() < first_slot
             }) {
                 continue;
             }
-            row.slot_band = self.current_band.name_at_slot(
-                row.slot.utc_slot,
+            row.slot_band = self.current_band.name_at_ms(
+                row.slot.start_ms(),
                 self.clock_boundary.map(|(observed, _)| observed),
             );
             row.slot.clock_segment = self.clock_segment;

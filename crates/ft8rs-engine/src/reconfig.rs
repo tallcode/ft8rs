@@ -79,6 +79,7 @@ impl ReconfigOutcome {
 /// `StreamDecodeConfig` carries `f64` fields and many knobs the GUI never edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ConfigField {
+    Mode,
     Profile,
     WsjtxPlusCompatibility,
     WsjtxPlusCandidateRetry,
@@ -106,6 +107,7 @@ pub fn config_diff(old: &StreamDecodeConfig, new: &StreamDecodeConfig) -> BTreeS
             changed.insert(field);
         }
     };
+    note(old.mode != new.mode, ConfigField::Mode);
     note(old.profile != new.profile, ConfigField::Profile);
     let uses_plus_compatibility = |config: &StreamDecodeConfig| {
         config.profile == DecodeProfile::WsjtxPlus
@@ -177,7 +179,11 @@ pub fn plan_reconfig(old: &EngineState, new: &EngineState) -> ReconfigOutcome {
         // Rebuilding resets scratch and session AP state. The live supervisor
         // can restore the WSJT-X A7 checkpoint after receive-target-only changes.
         out.reset.insert(StateBucket::Scratch);
-        out.migrate.insert(StateBucket::HashBook);
+        if changed.contains(&ConfigField::Mode) {
+            out.reset.insert(StateBucket::HashBook);
+        } else {
+            out.migrate.insert(StateBucket::HashBook);
+        }
         out.reset.insert(StateBucket::ApMemory);
 
         let dx_involved =

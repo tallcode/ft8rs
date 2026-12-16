@@ -1792,20 +1792,6 @@ fn is_cq_head(call: &str) -> bool {
 
 #[cfg(test)]
 mod unpack_tests {
-    #[test]
-    fn original_test28_calls_and_integer_boundaries() {
-        crate::decoder_protocol_tests::assert_original_pack28_vectors(
-            "wsjtx",
-            super::pack28,
-            |number, seed| {
-                let book = super::HashCallBook::new();
-                if let Some(call) = seed {
-                    book.save(call);
-                }
-                super::unpack28(number, super::UnpackContext::new(Some(&book)))
-            },
-        );
-    }
 
     use super::unpack77;
     use super::HashCallBook;

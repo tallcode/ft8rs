@@ -72,6 +72,7 @@ pub enum DecodeStage {
 /// marker and the staged-decode origin.
 #[derive(Clone, Debug)]
 pub struct DecodeRecord {
+    pub mode: ft8rs::DecodeMode,
     pub timestamp: SlotTimestamp,
     pub row: StreamDecodedMessage,
     pub provenance: StreamDecodeProvenance,

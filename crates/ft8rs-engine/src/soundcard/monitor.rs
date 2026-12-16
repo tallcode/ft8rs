@@ -9,10 +9,10 @@ use ft8rs::stream::{SlotTimestamp, StreamDecodeSession, StreamDecodedMessage};
 
 use super::capture::{start_input_stream, AudioCapture, CaptureRecvError, InputChannel};
 use super::slots::{PeriodAccumulator, SlotStage};
-use super::CAPTURE_TIMEOUT;
+use super::{capture_timeout, live_budget, recovery_headroom};
 
 const CLI_STAGE_QUEUE_CAP: usize = 8;
-const CLI_STAGE_MAX_AGE: Duration = Duration::from_secs(10);
+
 const CAPTURE_POLL: Duration = Duration::from_millis(50);
 
 #[derive(Clone, Debug)]
@@ -55,11 +55,12 @@ where
         stream, rx, format, ..
     } = start_input_stream(options.device.as_deref(), options.channel)?;
     let sample_rate = format.sample_rate;
+    let mode = options.config.mode;
     let (cmd_tx, event_rx) = start_decode_worker(options.config);
 
     // Feed each callback on the original UTC grid. If decoding falls behind,
     // fail explicitly rather than accumulate stale audio or skip partial stages.
-    let mut acc = PeriodAccumulator::new(sample_rate);
+    let mut acc = PeriodAccumulator::with_mode(sample_rate, mode);
     let mut slots_done = 0usize;
     let mut last_audio = Instant::now();
     loop {
@@ -68,7 +69,9 @@ where
 
         let chunk = match rx.recv_timeout(CAPTURE_POLL) {
             Ok(block) => block,
-            Err(CaptureRecvError::Timeout) if last_audio.elapsed() < CAPTURE_TIMEOUT => continue,
+            Err(CaptureRecvError::Timeout) if last_audio.elapsed() < capture_timeout(mode) => {
+                continue
+            }
             Err(CaptureRecvError::Timeout) => return Err("No audio received from input".to_owned()),
             Err(CaptureRecvError::Disconnected) => {
                 return Err("Audio input disconnected".to_owned())
@@ -158,13 +161,15 @@ fn start_decode_worker(
     let (cmd_tx, cmd_rx) = mpsc::sync_channel(CLI_STAGE_QUEUE_CAP);
     let (event_tx, event_rx) = mpsc::channel();
     thread::spawn(move || {
-        if config.profile != DecodeProfile::Wsjtx {
+        if config.mode == ft8rs::DecodeMode::Ft4 || config.profile != DecodeProfile::Wsjtx {
             run_profile_worker(config, cmd_rx, event_tx);
             return;
         }
+        let mode = config.mode;
         let mut decoder = StreamDecodeSession::new(config);
         let mut slot_state = None;
-        while let Some(command) = next_decode_command(&cmd_rx, &event_tx) {
+        while let Some(QueuedDecode { command, .. }) = next_decode_command(&cmd_rx, &event_tx, mode)
+        {
             let result = match command {
                 DecodeWorkerCommand::Nzhsym41 {
                     timestamp,
@@ -245,11 +250,14 @@ fn run_profile_worker(
     cmd_rx: Receiver<QueuedDecode>,
     event_tx: Sender<DecodeWorkerEvent>,
 ) {
+    let mode = config.mode;
     let mut decoder = ProfileStreamDecodeSession::new(config);
     // Staged so hybrid streams early WSJT-X rows before the slot boundary (jtdx/dx
     // are stateless no-ops at nzhsym=41/47 and decode fully at nzhsym=50).
     let mut slot_state: Option<(ProfileSlotState, usize)> = None;
-    while let Some(command) = next_decode_command(&cmd_rx, &event_tx) {
+    while let Some(QueuedDecode { command, queued_at }) =
+        next_decode_command(&cmd_rx, &event_tx, mode)
+    {
         let result = match command {
             DecodeWorkerCommand::Nzhsym41 {
                 timestamp,
@@ -290,14 +298,19 @@ fn run_profile_worker(
                 timestamp,
                 samples_12k,
             } => {
-                if let Some((state, early_count)) = slot_state.take() {
+                if let Some((state, _)) = slot_state.take() {
                     let event_tx = event_tx.clone();
                     decoder
-                        .decode_slot_nzhsym50_streaming_with_provenance(
+                        .finish_slot_nzhsym50(
                             &timestamp,
                             state,
-                            early_count,
                             &samples_12k,
+                            ft8rs::stream::profile::SlotRecovery {
+                                deadline: (mode == ft8rs::DecodeMode::Ft4).then(|| {
+                                    queued_at + live_budget(mode) - recovery_headroom(mode)
+                                }),
+                                ..Default::default()
+                            },
                             |row| {
                                 event_tx
                                     .send(DecodeWorkerEvent::Decode {
@@ -351,15 +364,17 @@ fn send_worker_command(
 fn next_decode_command(
     rx: &Receiver<QueuedDecode>,
     events: &Sender<DecodeWorkerEvent>,
-) -> Option<DecodeWorkerCommand> {
+    mode: ft8rs::DecodeMode,
+) -> Option<QueuedDecode> {
     let queued = rx.recv().ok()?;
-    if queued.queued_at.elapsed() >= CLI_STAGE_MAX_AGE {
-        let _ = events.send(DecodeWorkerEvent::Error(
-            "Soundcard decode backlog exceeded 10 seconds: 1 stage expired".to_owned(),
-        ));
+    if queued.queued_at.elapsed() >= live_budget(mode) {
+        let _ = events.send(DecodeWorkerEvent::Error(format!(
+            "Soundcard decode backlog exceeded {} seconds: 1 stage expired",
+            live_budget(mode).as_secs()
+        )));
         return None;
     }
-    Some(queued.command)
+    Some(queued)
 }
 
 fn handle_decode_event<F, G>(
@@ -403,6 +418,41 @@ where
 #[cfg(test)]
 mod tests {
     #[test]
+    fn ft4_live_expiry_is_shorter_than_a_slot_and_accounts_for_queueing() {
+        use super::*;
+        use ft8rs::DecodeMode::{Ft4, Ft8};
+
+        assert_eq!(capture_timeout(Ft4), Duration::from_millis(15500));
+        assert_eq!(capture_timeout(Ft8), Duration::from_secs(23));
+        assert_eq!(live_budget(Ft8), Duration::from_secs(10));
+        assert_eq!(live_budget(Ft4), Duration::from_secs(5));
+        assert_eq!(
+            live_budget(Ft4) - recovery_headroom(Ft4),
+            Duration::from_millis(4500)
+        );
+        let (tx, rx) = mpsc::sync_channel(2);
+        let (events, errors) = mpsc::channel();
+        let queued_at = Instant::now() - Duration::from_secs(6);
+        for _ in 0..2 {
+            assert!(tx
+                .send(QueuedDecode {
+                    queued_at,
+                    command: worker_command(
+                        SlotStage::N50,
+                        SlotTimestamp::parse("120007.5").unwrap(),
+                        vec![]
+                    ),
+                })
+                .is_ok());
+        }
+        assert!(next_decode_command(&rx, &events, Ft4).is_none());
+        assert!(
+            matches!(errors.try_recv(),Ok(DecodeWorkerEvent::Error(msg)) if msg.contains("5 seconds"))
+        );
+        assert!(next_decode_command(&rx, &events, Ft8).is_some());
+    }
+
+    #[test]
     fn cli_stage_backlog_rejects_overflow_and_expires_before_decoding() {
         use super::*;
         let (tx, rx) = mpsc::sync_channel(1);
@@ -419,14 +469,14 @@ mod tests {
             send_worker_command(&tx, command()).unwrap_err(),
             "Soundcard decode backlog full: 1 stage rejected"
         );
-        assert!(next_decode_command(&rx, &events).is_some());
+        assert!(next_decode_command(&rx, &events, ft8rs::DecodeMode::Ft8).is_some());
         assert!(tx
             .send(QueuedDecode {
                 command: command(),
-                queued_at: Instant::now() - CLI_STAGE_MAX_AGE,
+                queued_at: Instant::now() - live_budget(ft8rs::DecodeMode::Ft8),
             })
             .is_ok());
-        assert!(next_decode_command(&rx, &events).is_none());
+        assert!(next_decode_command(&rx, &events, ft8rs::DecodeMode::Ft8).is_none());
         assert!(matches!(
             received.try_recv(),
             Ok(DecodeWorkerEvent::Error(message)) if message.contains("1 stage expired")

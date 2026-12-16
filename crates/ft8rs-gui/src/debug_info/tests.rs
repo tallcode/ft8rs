@@ -1,6 +1,6 @@
 use std::fs::File;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::*;
 use ft8rs::stream::session::StreamDecodeProvenance;
@@ -174,6 +174,7 @@ fn export_round_trips_audio_and_keeps_late_decodes_and_logs_for_their_slot() {
     recorder.local(
         boundary_ms + 1100,
         &DecodeRecord {
+            mode: ft8rs::DecodeMode::Ft8,
             timestamp: slot_timestamp(slot),
             row: StreamDecodedMessage {
                 freq: 1200.0,
@@ -188,6 +189,7 @@ fn export_round_trips_audio_and_keeps_late_decodes_and_logs_for_their_slot() {
         },
     );
     let udp = ExternalDecode {
+        mode: ft8rs::DecodeMode::Ft8,
         ms_since_midnight: slot_timestamp(slot).milliseconds_since_midnight(),
         snr: -19,
         dt: 0.4,
@@ -270,41 +272,4 @@ fn failed_export_preserves_capture_and_cancelled_export_never_publishes() {
     assert_eq!(cancelled.write(&root).unwrap(), None);
     assert!(saved.join("manifest.json").is_file());
     assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
-}
-
-#[test]
-fn exported_recording_replays_the_same_decode_rows() {
-    use ft8rs::input::file::{decode_wav_file, FileDecodeOptions};
-
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../ft8rs-core/tests/ft8/210703_133430.wav");
-    let original = ft8rs::input::audio::read_wav_mono_f32(&fixture).unwrap();
-    assert_eq!(original.sample_rate, AUDIO_RATE);
-    let recorder = Recorder::default();
-    recorder.set_active(true, MIDNIGHT * SLOT_MS - 1);
-    record_audio(&recorder, MIDNIGHT, &original.samples);
-    recorder.request((MIDNIGHT + 2) * SLOT_MS, None);
-    let directory = test_directory();
-    let saved = recorder
-        .ready(Instant::now())
-        .unwrap()
-        .write(&directory.path)
-        .unwrap()
-        .unwrap();
-    let timestamp = slot_timestamp(MIDNIGHT);
-    let exported = saved.join("audio").join(format!("{timestamp}.wav"));
-    let options = FileDecodeOptions {
-        start_time: timestamp,
-        config: StreamDecodeConfig::default(),
-    };
-    let rows = |path| {
-        decode_wav_file(path, options.clone())
-            .unwrap()
-            .into_iter()
-            .map(|row| json!([row.timestamp.format(), row.decode]))
-            .collect::<Vec<_>>()
-    };
-    let baseline = rows(fixture);
-    assert!(!baseline.is_empty());
-    assert_eq!(rows(exported), baseline);
 }

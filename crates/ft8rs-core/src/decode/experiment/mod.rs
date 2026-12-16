@@ -1,5 +1,6 @@
 //! Independent receiver scheduled exclusively as a supplemental Hybrid branch.
 //! No standalone profile, public decoder API or persistent native state.
+pub(crate) mod ft4;
 mod receiver;
 
 use crate::stream::session::StreamDecodedMessage;

@@ -21,6 +21,7 @@ SCREENSHOTS = {
     "gui": SITE / "gui-screenshot.png",
     "cli": SITE / "cli-screenshot.png",
 }
+CHARTS = ("synthetic", "recording", "ft4-synthetic", "ft4-recording")
 
 
 def checked_url(url, path):
@@ -70,8 +71,9 @@ def build(release, output):
     values["logo_version"] = hashlib.sha256(LOGO.read_bytes()).hexdigest()[:8]
     for interface, screenshot in SCREENSHOTS.items():
         values[f"{interface}_screenshot_version"] = hashlib.sha256(screenshot.read_bytes()).hexdigest()[:8]
-    values["synthetic_version"] = hashlib.sha256((SITE / "synthetic.svg").read_bytes()).hexdigest()[:8]
-    values["recording_version"] = hashlib.sha256((SITE / "recording.svg").read_bytes()).hexdigest()[:8]
+    for chart in CHARTS:
+        key = chart.replace("-", "_")
+        values[f"{key}_version"] = hashlib.sha256((SITE / f"{chart}.svg").read_bytes()).hexdigest()[:8]
     templates = {
         language: Template((SITE / f"{language}.html").read_text(encoding="utf-8"))
         for language in ("zh", "en")
@@ -92,8 +94,8 @@ def build(release, output):
     for screenshot in SCREENSHOTS.values():
         shutil.copy2(screenshot, output / screenshot.name)
     shutil.copy2(SITE / "language.js", output / "language.js")
-    shutil.copy2(SITE / "synthetic.svg", output / "synthetic.svg")
-    shutil.copy2(SITE / "recording.svg", output / "recording.svg")
+    for chart in CHARTS:
+        shutil.copy2(SITE / f"{chart}.svg", output / f"{chart}.svg")
     for filename in ("robots.txt", "sitemap.xml"):
         shutil.copy2(SITE / filename, output / filename)
     (output / ".nojekyll").touch()

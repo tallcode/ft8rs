@@ -17,8 +17,6 @@ use std::time::Duration;
 mod augmentation;
 mod context;
 mod filter;
-#[cfg(test)]
-mod waveform_tests;
 use context::TargetContextStore;
 use filter::DxTarget;
 

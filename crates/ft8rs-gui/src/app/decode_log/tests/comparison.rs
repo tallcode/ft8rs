@@ -107,6 +107,7 @@ fn compare_retains_resolved_hash_calls_in_both_arrival_orders() {
         };
         let external = || Row {
             text: external_decode_text(&crate::wsjtx_udp::ExternalDecode {
+                mode: ft8rs::DecodeMode::Ft8,
                 ms_since_midnight: 43_200_000,
                 snr: -19,
                 dt: 0.2,
@@ -174,6 +175,7 @@ fn compare_retains_resolved_hash_calls_in_both_arrival_orders() {
 fn compare_ignores_udp_annotations_and_preserves_all_local_annotations() {
     let local = |message: &str, provenance| {
         let record = ft8rs_engine::protocol::DecodeRecord {
+            mode: ft8rs::DecodeMode::Ft8,
             timestamp: ft8rs::SlotTimestamp::parse("120000").unwrap(),
             row: ft8rs::stream::StreamDecodedMessage {
                 freq: 1002.0,
@@ -204,6 +206,7 @@ fn compare_ignores_udp_annotations_and_preserves_all_local_annotations() {
             StreamDecodeProvenance::Experiment,
         );
         let decode = crate::wsjtx_udp::ExternalDecode {
+            mode: ft8rs::DecodeMode::Ft8,
             ms_since_midnight: 43_200_000,
             snr: -19,
             dt: 0.2,
@@ -294,6 +297,7 @@ fn unknown_provenance_does_not_prevent_compare_matching() {
 #[test]
 fn low_confidence_zl2agy_matches_in_either_arrival_order() {
     let external = crate::wsjtx_udp::ExternalDecode {
+        mode: ft8rs::DecodeMode::Ft8,
         ms_since_midnight: 40_530_000,
         snr: -23,
         dt: -1.1,
