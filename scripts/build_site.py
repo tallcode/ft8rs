@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the static homepage from one published GitHub release (no browser API)."""
+"""Render the static homepage and latest.json from one published GitHub release."""
 
 import argparse
 from datetime import datetime, timezone
@@ -7,6 +7,7 @@ import hashlib
 from html import escape
 import json
 from pathlib import Path
+import re
 import shutil
 from string import Template
 from urllib.parse import unquote, urlsplit
@@ -20,6 +21,11 @@ LOGO = ROOT / "crates" / "ft8rs-gui" / "assets" / "ft8rs.png"
 SCREENSHOTS = {
     "gui": SITE / "gui-screenshot.png",
     "cli": SITE / "cli-screenshot.png",
+}
+DOWNLOADS = {
+    "windows": "ft8rs-windows-x86_64.zip",
+    "linux": "ft8rs-linux-x86_64.tar.gz",
+    "checksums": "SHA256SUMS.txt",
 }
 CHARTS = ("synthetic", "recording", "ft4-synthetic", "ft4-recording")
 
@@ -47,26 +53,69 @@ def release_values(release):
         raise ValueError("prerelease versions must not update the homepage")
     release_url = checked_url(release["html_url"], f"releases/tag/{tag}")
 
-    def asset_url(name):
+    def download(name):
         matches = [asset for asset in release["assets"] if asset["name"] == name]
         if len(matches) != 1 or matches[0]["state"] != "uploaded" or matches[0]["size"] <= 0:
             raise ValueError(f"missing or incomplete release asset: {name}")
-        return checked_url(matches[0]["browser_download_url"], f"releases/download/{tag}/{name}")
+        asset = matches[0]
+        github_url = checked_url(asset["browser_download_url"], f"releases/download/{tag}/{name}")
+        # Only vX.Y.Z works on the mirror. Tags with build metadata use GitHub directly.
+        result = {
+            "filename": name,
+            "size": asset["size"],
+            "url": github_url if "+" in tag else f"https://dl.ft8.rs/{tag}/{name}",
+            "github_url": github_url,
+        }
+        digest = asset.get("digest")
+        if digest and re.fullmatch(r"sha256:[0-9a-fA-F]{64}", digest):
+            result["sha256"] = digest.split(":", 1)[1].lower()
+        return result
 
     published = datetime.fromisoformat(release["published_at"].replace("Z", "+00:00"))
     return {
         "version": tag[1:],
+        "tag": tag,
         "published_at": release["published_at"],
         "published_date": published.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M"),
         "release_url": release_url,
-        "windows_url": asset_url("ft8rs-windows-x86_64.zip"),
-        "linux_url": asset_url("ft8rs-linux-x86_64.tar.gz"),
-        "checksums_url": asset_url("SHA256SUMS.txt"),
+        "downloads": {key: download(name) for key, name in DOWNLOADS.items()},
+    }
+
+
+def latest_manifest(data):
+    downloads = data["downloads"]
+    return {
+        "schema_version": 1,
+        "version": data["version"],
+        "tag": data["tag"],
+        "channel": "stable",
+        "published_at": data["published_at"],
+        "homepage": "https://ft8.rs/",
+        "release_url": data["release_url"],
+        "assets": {
+            "windows-x86_64": downloads["windows"],
+            "linux-x86_64": downloads["linux"],
+        },
+        "checksums_url": downloads["checksums"]["url"],
     }
 
 
 def build(release, output):
-    values = {key: escape(value, quote=True) for key, value in release_values(release).items()}
+    data = release_values(release)
+    manifest = json.dumps(latest_manifest(data), ensure_ascii=False, indent=2)
+    values = {
+        key: escape(data[key], quote=True)
+        for key in ("version", "published_at", "published_date", "release_url")
+    }
+    for key, asset in data["downloads"].items():
+        values[f"{key}_url"] = escape(asset["url"], quote=True)
+        values[f"{key}_github"] = ""
+        if asset["url"] != asset["github_url"]:
+            github_url = escape(asset["github_url"], quote=True)
+            name = escape(asset["filename"], quote=True)
+            values[f"{key}_github"] = (
+                f' ·&nbsp;<a href="{github_url}" aria-label="GitHub ({name})">GitHub</a>'
+            )
     values["style_version"] = hashlib.sha256((SITE / "style.css").read_bytes()).hexdigest()[:8]
     values["logo_version"] = hashlib.sha256(LOGO.read_bytes()).hexdigest()[:8]
     for interface, screenshot in SCREENSHOTS.items():
@@ -99,6 +148,7 @@ def build(release, output):
     for filename in ("robots.txt", "sitemap.xml"):
         shutil.copy2(SITE / filename, output / filename)
     (output / ".nojekyll").touch()
+    (output / "latest.json").write_text(manifest + "\n", encoding="utf-8")
 
 
 def main():

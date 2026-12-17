@@ -3,6 +3,7 @@
 from copy import deepcopy
 from html.parser import HTMLParser
 import hashlib
+import json
 from pathlib import Path
 import re
 import tempfile
@@ -53,16 +54,60 @@ class BuildSiteTests(unittest.TestCase):
             release = published_release()
             build(release, output)
             html = (output / "index.html").read_text(encoding="utf-8")
-            links = Links()
-            links.feed(html)
             self.assertIn("<strong>1.2.3</strong>", html)
             self.assertNotIn("$version", html)
+            expected = []
             for asset in release["assets"]:
-                self.assertIn(asset["browser_download_url"], links.links)
+                expected.append(f"https://dl.ft8.rs/{release['tag_name']}/{asset['name']}")
+                expected.append(asset["browser_download_url"])
+            for page in ("index.html", "zh/index.html", "en/index.html"):
+                with self.subTest(page=page):
+                    links = Links()
+                    page_html = (output / page).read_text(encoding="utf-8")
+                    links.feed(page_html)
+                    label = (
+                        "Windows 64 位下载（ZIP）" if page.startswith("zh/")
+                        else "Download for Windows 64-bit (ZIP)"
+                    )
+                    self.assertIn(f'<a href="{expected[0]}">{label}</a>', page_html)
+                    downloads = [
+                        url for url in links.links
+                        if url.startswith("https://dl.ft8.rs/") or "/releases/download/" in url
+                    ]
+                    self.assertEqual(downloads, expected)
             self.assertTrue((output / "style.css").is_file())
             self.assertTrue((output / "synthetic.svg").is_file())
             self.assertTrue((output / "recording.svg").is_file())
             self.assertTrue((output / ".nojekyll").is_file())
+
+    def test_latest_json_uses_the_same_published_archives_as_the_homepage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            release = published_release()
+            windows, linux, checksums = release["assets"]
+            windows["digest"] = "sha256:" + "ab" * 32
+            linux["digest"] = None
+            linux["size"] = 456
+            build(release, output)
+            manifest = json.loads((output / "latest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["schema_version"], 1)
+            self.assertEqual(manifest["version"], "1.2.3")
+            self.assertEqual(manifest["tag"], release["tag_name"])
+            self.assertEqual(manifest["channel"], "stable")
+            self.assertEqual(manifest["published_at"], release["published_at"])
+            self.assertEqual(manifest["homepage"], "https://ft8.rs/")
+            self.assertEqual(manifest["release_url"], release["html_url"])
+            base = "https://dl.ft8.rs/v1.2.3/"
+            self.assertEqual(manifest["checksums_url"], base + checksums["name"])
+            assets = manifest["assets"]
+            for platform, source in (("windows-x86_64", windows), ("linux-x86_64", linux)):
+                asset = assets[platform]
+                self.assertEqual(asset["filename"], source["name"])
+                self.assertEqual(asset["size"], source["size"])
+                self.assertEqual(asset["url"], base + source["name"])
+                self.assertEqual(asset["github_url"], source["browser_download_url"])
+            self.assertEqual(assets["windows-x86_64"]["sha256"], "ab" * 32)
+            self.assertNotIn("sha256", assets["linux-x86_64"])
 
     def test_both_languages_share_release_and_have_manual_language_links(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -132,6 +177,7 @@ class BuildSiteTests(unittest.TestCase):
             output = Path(directory)
             build(published_release(), output)
             previous = (output / "index.html").read_bytes()
+            previous_manifest = (output / "latest.json").read_bytes()
             invalid = [
                 {"draft": True},
                 {"prerelease": True},
@@ -144,6 +190,7 @@ class BuildSiteTests(unittest.TestCase):
                 with self.subTest(fields=fields), self.assertRaises(ValueError):
                     build({**published_release(), **fields}, output)
                 self.assertEqual((output / "index.html").read_bytes(), previous)
+                self.assertEqual((output / "latest.json").read_bytes(), previous_manifest)
 
     def test_missing_incomplete_or_ambiguous_downloads_block_publication(self):
         for index in range(3):
@@ -173,6 +220,18 @@ class BuildSiteTests(unittest.TestCase):
         release = published_release("v1.2.3+build-4")
         release["html_url"] = release["html_url"].replace("+", "%2B")
         self.assertEqual(release_values(release)["version"], "1.2.3+build-4")
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            build(release, output)
+            html = (output / "index.html").read_text(encoding="utf-8")
+            self.assertNotIn("https://dl.ft8.rs/", html)
+            manifest = json.loads((output / "latest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["release_url"], release["html_url"])
+            for asset in manifest["assets"].values():
+                self.assertEqual(asset["url"], asset["github_url"])
+            self.assertEqual(manifest["checksums_url"], release["assets"][2]["browser_download_url"])
+            for asset in release["assets"]:
+                self.assertIn(asset["browser_download_url"], html)
 
 
 if __name__ == "__main__":

@@ -101,16 +101,17 @@
         <p>当前版本：<strong>$version</strong>（正式版）<br>
           发布于 <time datetime="$published_at">$published_date</time>（UTC）</p>
         <ul class="downloads">
-          <li><a href="$windows_url">Windows 64 位下载（ZIP）</a><br>
+          <li><a href="$windows_url">Windows 64 位下载（ZIP）</a>$windows_github<br>
             <span class="note">含图形界面和命令行工具。解压后打开 <code>ft8rs.exe</code>。</span></li>
-          <li><a href="$linux_url">Linux 64 位下载（tar.gz）</a><br>
+          <li><a href="$linux_url">Linux 64 位下载（tar.gz）</a>$linux_github<br>
             <span class="note">目前仅提供命令行工具，解压后在终端运行 <code>./ft8rs-cli --help</code>。</span></li>
+          <li><a href="$checksums_url">下载 SHA-256 校验文件</a>$checksums_github</li>
         </ul>
         <p class="download-note">Windows 和 Linux 安装包适用于支持 x86-64-v3 指令集的 Intel / AMD 处理器，不适用于 ARM。macOS 暂未提供安装包。</p>
-        <p class="download-note">目前提供的程序未做代码签名。Windows 可能显示“未知发布者”或 SmartScreen 提示；请确认下载来自本项目的 GitHub Releases，并可使用下方的校验文件核对下载完整性。</p>
+        <p class="download-note">目前提供的程序未做代码签名。Windows 可能显示“未知发布者”或 SmartScreen 提示。可使用上方的 SHA-256 校验文件核对下载的安装包。</p>
         <p>安装包内已包含呼号数据库 <code>ALLCALL7.TXT</code>，请将它保留在程序旁边。JTDX 及相关模式会参考这份呼号库，帮助过滤部分错误解码。</p>
         <p>数据库可从 <a href="https://sourceforge.net/projects/jtdx/files/">JTDX 官方下载目录</a>单独更新，目前核对的版本为 <strong>20251217</strong>（<code>ALLCALL7_20251217_rc160.zip</code>）。</p>
-        <p><a href="$release_url">本次发布详情</a> · <a href="$checksums_url">下载校验文件</a> · <a href="https://github.com/tallcode/ft8rs/releases">所有版本</a></p>
+        <p><a href="$release_url">本次发布详情</a> · <a href="https://github.com/tallcode/ft8rs/releases">所有版本</a></p>
       </section>
 
       <section aria-labelledby="usage">

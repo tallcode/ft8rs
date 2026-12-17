@@ -260,7 +260,20 @@ request headers in a static page. The first supported language wins; other
 languages fall back to English. Each localized page has an explicit language
 switch and works without JavaScript. The root has a full English fallback.
 `scripts/build_site.py` fills in the version, publication time and exact download
-URLs from the GitHub REST release response.
+URLs from the GitHub REST release response. For each archive and checksum file,
+the download label links to `https://dl.ft8.rs/<tag>/<filename>` on Cloudflare,
+followed by the original GitHub link. Tags with SemVer build metadata
+use GitHub alone because the mirror accepts only `vX.Y.Z`.
+
+The same build generates [latest.json](https://ft8.rs/latest.json) at the site
+root. Schema version 1 describes the stable ft8.rs application release. It
+includes the SemVer `version` without the leading `v`, the original `tag`,
+`channel`, `published_at`, `homepage`, `release_url`, and `checksums_url`.
+The `assets` entries for `windows-x86_64` and `linux-x86_64` each provide
+`filename`, `size` in bytes, the primary `url`, and the original `github_url`.
+An optional `sha256` contains the lowercase hexadecimal digest when available
+from GitHub. The manifest is generated from the same validated release as the
+download links and needs no separate publication step.
 
 `pages.yml` runs only when manually dispatched on `main`. It automatically reads
 GitHub's latest published stable release, then deploys both languages using that
@@ -288,9 +301,9 @@ gh workflow run pages.yml --ref main
 ```
 
 The page source is always checked out from `main`. The release response is read
-once, and both languages use its exact versioned asset URLs. Visitors do not
-query GitHub to resolve the latest release; publishing a new software version
-does not change homepage links until this workflow is run again.
+once for both languages and the manifest. Visitors do not query GitHub to
+resolve the latest release. Homepage links and `latest.json` stay at the
+previous version until this workflow runs successfully again.
 
 Local checks and preview using a real, published release:
 

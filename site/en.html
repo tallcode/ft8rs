@@ -101,16 +101,17 @@
         <p>Current version: <strong>$version</strong> (stable)<br>
           Published <time datetime="$published_at">$published_date</time> (UTC)</p>
         <ul class="downloads">
-          <li><a href="$windows_url">Download for Windows 64-bit (ZIP)</a><br>
+          <li><a href="$windows_url">Download for Windows 64-bit (ZIP)</a>$windows_github<br>
             <span class="note">Includes the graphical app and command-line tool. Extract the archive and open <code>ft8rs.exe</code>.</span></li>
-          <li><a href="$linux_url">Download for Linux 64-bit (tar.gz)</a><br>
+          <li><a href="$linux_url">Download for Linux 64-bit (tar.gz)</a>$linux_github<br>
             <span class="note">Command-line tool only. Extract the archive and run <code>./ft8rs-cli --help</code> in a terminal.</span></li>
+          <li><a href="$checksums_url">Download SHA-256 checksums</a>$checksums_github</li>
         </ul>
         <p class="download-note">Windows and Linux packages require an Intel / AMD processor with x86-64-v3 support. They do not run on ARM. A macOS package is not currently available.</p>
-        <p class="download-note">The distributed programs are not code-signed. Windows may show an “Unknown publisher” or SmartScreen prompt. Check that your download comes from this project's GitHub Releases; the checksum file below can also be used to verify download integrity.</p>
+        <p class="download-note">The distributed programs are not code-signed. Windows may show an “Unknown publisher” or SmartScreen prompt. Use the SHA-256 checksums above to verify the downloaded archive.</p>
         <p>The callsign database, <code>ALLCALL7.TXT</code>, is included. Keep it next to the program. JTDX and related modes use this database to help reject false decodes.</p>
         <p>You can update the database separately from the <a href="https://sourceforge.net/projects/jtdx/files/">official JTDX download directory</a>. The currently verified version is <strong>20251217</strong> (<code>ALLCALL7_20251217_rc160.zip</code>).</p>
-        <p><a href="$release_url">Release details</a> · <a href="$checksums_url">Download checksums</a> · <a href="https://github.com/tallcode/ft8rs/releases">All versions</a></p>
+        <p><a href="$release_url">Release details</a> · <a href="https://github.com/tallcode/ft8rs/releases">All versions</a></p>
       </section>
 
       <section aria-labelledby="usage">
