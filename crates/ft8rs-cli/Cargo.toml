@@ -11,7 +11,7 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
-ft8rs = { version = "0.2.0", path = "../ft8rs-core" }
+ft8rs = { version = "0.2.1", path = "../ft8rs-core" }
 ft8rs-engine = { path = "../ft8rs-engine" }
 clap = { version = "4.6.7", features = ["derive"] }
 

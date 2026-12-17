@@ -131,14 +131,18 @@ available log entries. The logs cover only part of the recorded activity.
 
 ## ft8rs library: audio to messages
 
-Add `ft8rs = "0.2"` to your dependencies for FT8 and FT4 decoding.
+Add `ft8rs = "0.2.1"` to your dependencies for FT8 and FT4 decoding.
 
 For FT4, see the [streaming example](crates/ft8rs-core/README.md#ft4-stream-decoding).
 Use 90,000 mono samples at 12 kHz and advance the UTC clock by 7.5 seconds.
 
-The [WSJT-X facade](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/)
-decodes one complete UTC-aligned FT8 slot at a time using
-the existing WSJT-X session, including its cross-slot hash/AP memory:
+The [WSJT-X facade](crates/ft8rs-core/README.md#wsjt-x-facade-methods)
+defaults to FT8 and preserves cross-slot hash/AP memory. In 0.2.1, set
+[`Config::mode`](crates/ft8rs-core/README.md#decode-one-ft4-slot) to
+`DecodeMode::Ft4` for FT4. If your code lists every configuration field,
+[add the mode field when upgrading](crates/ft8rs-core/README.md#upgrading-from-020).
+
+The following example decodes one complete UTC-aligned FT8 slot.
 
 ```rust
 use ft8rs::wsjtx::{Audio, Config, Decoder, SlotTimestamp};
@@ -165,8 +169,9 @@ Run decoder applications with an optimized build, for example `cargo run --relea
 
 Audio is borrowed, finite mono `f32` PCM with nominal full scale `-1..=1`.
 Rates from 12 kHz through 192 kHz are converted through the existing audio input
-path; 12 kHz input is used directly. Each buffer must contain exactly 15 seconds;
-invalid lengths, rates, timestamps and non-finite samples return typed errors
+path; 12 kHz input is used directly. Supply exactly 15 seconds for FT8 or
+7.5 seconds at an even rate in Hz for FT4.
+Invalid lengths, rates, timestamps and non-finite samples return typed errors
 before changing session state. Reuse the decoder for consecutive slots,
 including silent ones, and call `reset()` before unrelated recordings or band
 changes. Decoding is synchronous: invoke it on a worker thread, outside a
@@ -174,12 +179,11 @@ real-time audio callback. The facade has no WAV or soundcard API, needs no
 CallDB, and does not select JTDX/Hybrid/DX or change native decode algorithms.
 The library remains GPL-3.0-only; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-For prompt delivery, use `decode_with_callback` on a worker thread. It sends
-the early native-stage batch before subtraction/final decoding, followed by the
-new final-stage rows (including native AP). Empty stages produce no callback;
-return from the method signals completion. There are at most two batches per
-slot; native passes themselves do not expose finer callbacks. Keep callbacks
-short, for example by handing each owned batch to a channel:
+For prompt delivery, use `decode_with_callback` on a worker thread. FT8 sends
+up to two batches, the early results and then any new final-stage rows.
+FT4 sends each result in a single-message batch. Empty stages produce no
+callback. Return from the method signals completion. Keep callbacks short
+by handing each owned batch to a channel.
 
 ```rust
 decoder.decode_with_callback(slot, audio, |batch| {

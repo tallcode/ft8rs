@@ -8,7 +8,7 @@ Choose the entry point for the input and mode you need.
 
 | Entry point | Input | Delivery |
 |---|---|---|
-| `ft8rs::wsjtx::Decoder` | A full FT8 slot of mono PCM | All messages or up to two native-stage batches |
+| `ft8rs::wsjtx::Decoder` | A full FT8 or FT4 slot of mono PCM | All messages, FT8 stage batches, or individual FT4 messages |
 | `ft8rs::stream::ProfileStreamDecodeSession` | FT8 or FT4 slots at 12 kHz | One callback per published row with optional source information |
 
 [API reference](https://docs.rs/ft8rs/latest/ft8rs/) |
@@ -21,8 +21,17 @@ Add the following dependency for both FT8 and FT4 decoding.
 
 ```toml
 [dependencies]
-ft8rs = "0.2"
+ft8rs = "0.2.1"
 ```
+
+## Upgrading from 0.2.0
+
+Version 0.2.1 adds `mode` to `wsjtx::Config`. The default remains FT8.
+Existing code using `Config::default()` or `..Default::default()` keeps working.
+If you list every field explicitly, add `mode: ft8rs::DecodeMode::Ft8`.
+For FT4, select `ft8rs::DecodeMode::Ft4` and supply a 7.5-second slot.
+
+## Build requirements
 
 The direct dependencies are `serde`, `rustfft`, `hound`, `libm` and `num-bigint`, plus
 their transitive dependencies. The published crate has no GUI or audio-capture
@@ -91,12 +100,12 @@ mapping around that session. It preserves native thresholds, candidate order,
 AP scheduling, message text and numerical results. The early stage is skipped
 at shallow decode depth; any stage with no new messages emits no batch.
 
-## FT8 facade methods
+## WSJT-X facade methods
 
 | Method | Result | Delivery |
 |---|---|---|
 | `Decoder::decode` | `Result<Vec<Message>, Error>` | Returns all messages after the slot finishes |
-| `Decoder::decode_with_callback` | `Result<(), Error>` | Sends each nonempty native-stage batch to the callback; return signals completion |
+| `Decoder::decode_with_callback` | `Result<(), Error>` | Delivers FT8 stage batches or one FT4 message per callback. Return signals completion. |
 | `Decoder::reset` | `()` | Clears learned history while retaining configuration |
 
 Both decode methods accept one complete slot. They do not accept arbitrary
@@ -127,15 +136,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 The silent example above returns no messages. For a receiving application,
 replace the buffer with your captured PCM samples.
 
-## FT8 facade audio and session contract
+## Decode one FT4 slot
+
+Select `DecodeMode::Ft4` when creating the decoder. Create a fresh decoder
+when switching modes.
+
+```rust
+use ft8rs::wsjtx::{Audio, Config, DecodeMode, Decoder, SlotTimestamp};
+
+let mode = DecodeMode::Ft4;
+let mut decoder = Decoder::new(Config { mode, ..Config::default() })?;
+let slot = SlotTimestamp::parse("235952.5")?;
+// Replace the silence with one complete 7.5-second slot.
+let samples = vec![0.0_f32; mode.samples_12k()];
+let messages = decoder.decode(slot.clone(), Audio::mono_f32(&samples, 12_000))?;
+for message in messages {
+    println!("{} {}", message.slot, message.text);
+}
+assert_eq!(slot.add_slots(mode, 1).to_string(), "000000");
+# Ok::<(), ft8rs::wsjtx::Error>(())
+```
+
+FT4 uses the native WSJT-X search. With `decode_with_callback` each result
+arrives in a single-message vector as soon as it is available. Silent slots
+produce no callbacks.
+
+## WSJT-X facade audio and session contract
 
 | Input | Requirement |
 |---|---|
 | Samples | Borrowed mono `f32` PCM with nominal full scale `-1..=1`; all values must be finite |
-| Sample rate | 12,000-192,000 Hz, supplied explicitly |
-| Buffer length | Exactly `sample_rate * 15` samples |
-| Start time | The first sample corresponds to the supplied UTC 15-second boundary |
-| Timestamp format | `YYMMDD_HHMMSS`, `YYYYMMDD_HHMMSS`, or UTC `HHMMSS` |
+| Sample rate | 12,000-192,000 Hz. FT4 requires an even rate in Hz for a whole number of samples. |
+| Buffer length | FT8 uses `sample_rate * 15` samples and FT4 uses `sample_rate * 15 / 2` |
+| Start time | The first sample corresponds to the supplied UTC 15-second (FT8) or 7.5-second (FT4) boundary |
+| Timestamp format | `YYMMDD_HHMMSS`, `YYYYMMDD_HHMMSS`, or UTC `HHMMSS`. Append `.5` for half seconds. |
 
 12 kHz audio is used directly; other rates use the existing anti-alias input
 conversion. Finite headroom is preserved without normalization or clipping.

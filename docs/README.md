@@ -7,8 +7,8 @@ application built on it. Its command-line companion is `ft8rs-cli`.
 |---|---|
 | Build or launch the application | [Project overview](../README.md#build-and-start) |
 | Select a mode, set up audio or compare UDP reports | [ft8.rs usage](USAGE.md) · [FT4 reception](USAGE.md#ft4-reception) |
-| Integrate the library | [Installation](../crates/ft8rs-core/README.md#install) · [FT4 stream](../crates/ft8rs-core/README.md#ft4-stream-decoding) · [FT8 facade](../crates/ft8rs-core/README.md#ft8-facade-methods) |
-| Check the published FT8 facade | [API reference](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/) |
+| Integrate the library | [Installation](../crates/ft8rs-core/README.md#install) · [FT4 stream](../crates/ft8rs-core/README.md#ft4-stream-decoding) · [WSJT-X facade](../crates/ft8rs-core/README.md#wsjt-x-facade-methods) |
+| Check the published WSJT-X facade | [API reference](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/) |
 | Maintain, validate or package the workspace | [Development](DEVELOPMENT.md) |
 
 ## Decoder architecture
@@ -20,7 +20,7 @@ are in Chinese.
 
 | Profile | Topic |
 |---|---|
-| [WSJT-X](decoders/WSJTX.md) | FT8 facade and FT4 native receive window |
+| [WSJT-X](decoders/WSJTX.md) | FT8 and FT4 facade and native receive windows |
 | [JTDX](decoders/JTDX.md) | Mode-specific settings, runtime CallDB and geographic filtering |
 | [WSJT-X+](decoders/WSJTX_PLUS.md) | Compatibility recovery, candidate and window retries |
 | [Hybrid](decoders/HYBRID.md) | Session isolation, cancellation and duplicate handling |

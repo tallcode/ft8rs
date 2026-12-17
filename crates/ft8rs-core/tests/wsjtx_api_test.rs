@@ -81,3 +81,58 @@ fn invalid_configuration_and_dates_return_standard_errors() {
         "700101_000000"
     );
 }
+
+#[test]
+fn default_ft8_and_explicit_ft4_use_distinct_slot_boundaries() {
+    use ft8rs::wsjtx::{Audio, DecodeMode};
+    assert_eq!(Config::default().mode, DecodeMode::Ft8);
+    let mut ft8 = Decoder::new(Config::default()).unwrap();
+    let mut ft4 = Decoder::new(Config {
+        mode: DecodeMode::Ft4,
+        ..Config::default()
+    })
+    .unwrap();
+    let start = SlotTimestamp::parse("261231_235952.5").unwrap();
+    let next = start.add_slots(DecodeMode::Ft4, 1);
+    assert_eq!(next.to_string(), "270101_000000");
+    assert_eq!(next.add_slots(DecodeMode::Ft4, -1), start);
+    let silence = vec![0.; 90_000];
+    let audio = Audio::mono_f32(&silence, 12_000);
+    assert_eq!(ft8.decode(start.clone(), audio), Err(Error::UnalignedSlot));
+    assert_eq!(
+        ft8.decode(next.clone(), audio),
+        Err(Error::InvalidAudioLength {
+            expected: 180_000,
+            actual: 90_000,
+        })
+    );
+    assert_eq!(
+        ft4.decode(start.add_seconds(1), audio),
+        Err(Error::UnalignedSlot)
+    );
+    assert_eq!(
+        ft4.decode(start.clone(), Audio::mono_f32(&[], 12_001)),
+        Err(Error::UnsupportedSampleRate(12_001))
+    );
+    assert_eq!(
+        ft4.decode(start.clone(), Audio::mono_f32(&silence, 44_100)),
+        Err(Error::InvalidAudioLength {
+            expected: 330_750,
+            actual: 90_000,
+        })
+    );
+    let mut invalid = silence.clone();
+    invalid[89_999] = f32::NAN;
+    assert_eq!(
+        ft4.decode_with_callback(
+            start.clone(),
+            Audio::mono_f32(&invalid, 12_000),
+            |_| panic!("callback on invalid input")
+        ),
+        Err(Error::NonFiniteSample { index: 89_999 })
+    );
+    ft4.decode_with_callback(start, audio, |_| panic!("callback on silence"))
+        .unwrap();
+    ft4.reset();
+    assert!(ft4.decode(next, audio).unwrap().is_empty());
+}
