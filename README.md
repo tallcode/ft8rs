@@ -131,14 +131,13 @@ available log entries. The logs cover only part of the recorded activity.
 
 ## ft8rs library: audio to messages
 
-For FT4, use the [source dependency](crates/ft8rs-core/README.md#install) and
-[FT4 stream example](crates/ft8rs-core/README.md#ft4-stream-decoding).
+Add `ft8rs = "0.2"` to your dependencies for FT8 and FT4 decoding.
+
+For FT4, see the [streaming example](crates/ft8rs-core/README.md#ft4-stream-decoding).
 Use 90,000 mono samples at 12 kHz and advance the UTC clock by 7.5 seconds.
 
-The [published 0.1.0 library](https://docs.rs/crate/ft8rs/0.1.0) supports
-FT8. Add `ft8rs = "0.1"` for the following
-[WSJT-X facade](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/) example. The public
-`ft8rs::wsjtx` facade decodes one complete UTC-aligned FT8 slot at a time using
+The [WSJT-X facade](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/)
+decodes one complete UTC-aligned FT8 slot at a time using
 the existing WSJT-X session, including its cross-slot hash/AP memory:
 
 ```rust

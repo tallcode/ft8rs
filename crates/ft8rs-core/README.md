@@ -11,27 +11,17 @@ Choose the entry point for the input and mode you need.
 | `ft8rs::wsjtx::Decoder` | A full FT8 slot of mono PCM | All messages or up to two native-stage batches |
 | `ft8rs::stream::ProfileStreamDecodeSession` | FT8 or FT4 slots at 12 kHz | One callback per published row with optional source information |
 
-[API reference](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/) |
+[API reference](https://docs.rs/ft8rs/latest/ft8rs/) |
 [Core source](https://github.com/tallcode/ft8rs/tree/main/crates/ft8rs-core) |
 [Repository documentation](https://github.com/tallcode/ft8rs/blob/main/docs/README.md)
 
 ## Install
 
-The [published 0.1.0 package](https://docs.rs/crate/ft8rs/0.1.0) supports the
-FT8 facade. To use that release, add the following dependency.
+Add the following dependency for both FT8 and FT4 decoding.
 
 ```toml
 [dependencies]
-ft8rs = "0.1"
-```
-
-The FT4 API below requires the source tree with FT4 support. For a project
-beside a checkout named `ft8rs`, use this dependency and adjust the relative
-path if needed.
-
-```toml
-[dependencies]
-ft8rs = { path = "../ft8rs/crates/ft8rs-core" }
+ft8rs = "0.2"
 ```
 
 The direct dependencies are `serde`, `rustfft`, `hound`, `libm` and `num-bigint`, plus
