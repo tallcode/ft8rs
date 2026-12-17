@@ -52,6 +52,7 @@ fn headless_app() -> Ft8rsApp {
         about_open: false,
         copyright_open: false,
         tab: SettingsTab::General,
+        update_check: Default::default(),
         menu_events: mpsc::channel().1,
         native_menu: NativeMenu::default(),
         menu_synced,

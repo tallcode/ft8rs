@@ -25,6 +25,7 @@ mod dialogs;
 mod menu;
 mod preferences;
 mod settings_view;
+mod updates;
 mod widgets;
 
 use decode_log::{external_decode_row, local_decode_row, DecodeLog};
@@ -91,6 +92,7 @@ pub struct Ft8rsApp {
     // The (mandatory) WSJT-X copyright notice, shown in its own popup from About.
     copyright_open: bool,
     tab: SettingsTab,
+    update_check: updates::Check,
 
     menu_events: Receiver<muda::MenuEvent>,
 
@@ -184,6 +186,7 @@ impl Ft8rsApp {
             about_open: false,
             copyright_open: false,
             tab: SettingsTab::General,
+            update_check: Default::default(),
             menu_events,
             native_menu,
             menu_synced,
@@ -521,6 +524,7 @@ impl eframe::App for Ft8rsApp {
         self.pump_menu();
         self.pump_events(ctx);
         self.pump_clock_sync();
+        self.update_check.poll();
         match self.debug_info.poll() {
             Ok(Some(path)) if self.debug_info.active() => self.debug_result = Some(Ok(path)),
             Ok(_) => {}

@@ -8,7 +8,7 @@ in the [README](../README.md) and [development guide](DEVELOPMENT.md).
 ## GUI workflow
 
 Open **Settings** from the menu or in-window control. Settings is a resizable
-window with seven pages:
+window with eight pages:
 
 | Page | Controls and information |
 |---|---|
@@ -19,12 +19,25 @@ window with seven pages:
 | Compare | Listen to UDP, listener address and frequency matching tolerance |
 | Output | Outgoing UDP decode reports, host and port |
 | Advanced | JTDX unresolved-hash control, plus contest and telemetry display filters |
+| Check for updates | Installed version, latest stable release and manual retry |
 
 Choose the receiver input in Audio, select a mode and profile, and press
 the main-window play button. UTC slots last 15 s for FT8 or 7.5 s for FT4. The button becomes a
 stop control while aligning or monitoring. The message list shows UTC, SNR, DT,
 audio frequency and message; new rows appear without waiting for every worker.
 Right-click the list to clear it.
+
+Opening **Settings** checks [ft8.rs](https://ft8.rs/latest.json) for a stable
+release in the background. A red dot beside **Check for updates** means an
+update is available. Open that page and select **Download** to visit the
+website in your browser. Downloads and installation are manual.
+
+After an automatic or manual check, even an unsuccessful one, opening Settings
+again on the same local day skips the check. On a later day, opening Settings
+checks again unless an update was already found during this run. Restarting the
+application clears this history. **Check now** lets you retry at any time
+after the previous request finishes. Development builds always offer a valid
+stable release.
 
 **Settings → Advanced → Hide contest messages** hides local-only Field Day,
 RTTY Roundup, and EU VHF exchanges identified by FT8 types 0.3, 0.4, 3, and 5.

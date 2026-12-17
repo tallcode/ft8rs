@@ -72,7 +72,8 @@ sudo apt-get install libasound2-dev pkg-config
 ```
 
 The GUI additionally needs the host desktop/window-system dependencies used by
-its eframe and menu backends. Release packaging currently builds Windows GUI +
+its eframe and menu backends. On Linux the GUI also needs OpenSSL development
+headers for native TLS (`libssl-dev` on Debian/Ubuntu). Release packaging currently builds Windows GUI +
 CLI and Linux CLI; macOS app packaging runs locally. The configured Windows MSVC
 and Linux GNU x86-64 targets use `target-cpu=x86-64-v3`; older CPUs need a separate
 build configuration and validation.

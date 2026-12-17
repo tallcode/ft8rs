@@ -17,6 +17,7 @@ pub(super) enum SettingsTab {
     Output,
     Compare,
     Advanced,
+    Updates,
 }
 
 pub(super) struct Preferences {

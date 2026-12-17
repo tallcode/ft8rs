@@ -15,13 +15,14 @@ use super::decode_log::DecodeSource;
 use super::decode_table::source_color;
 use super::menu::{profile_label, MENU_PROFILES};
 use super::preferences::SettingsTab;
+use super::updates::{self, Status};
 use super::widgets::{callsign_field, centered_text_edit, grid_field};
 use super::Ft8rsApp;
 
 const SETTINGS_HEADING_TOP_SPACE: f32 = 2.0;
 const SETTINGS_FORM_BOTTOM_SPACE: f32 = 10.0;
 
-const SETTINGS_TABS: [(SettingsTab, &str); 7] = [
+const SETTINGS_TABS: [(SettingsTab, &str); 8] = [
     (SettingsTab::General, "General"),
     (SettingsTab::Audio, "Audio"),
     (SettingsTab::Decode, "Decode"),
@@ -29,12 +30,16 @@ const SETTINGS_TABS: [(SettingsTab, &str); 7] = [
     (SettingsTab::Compare, "Compare"),
     (SettingsTab::Output, "Output"),
     (SettingsTab::Advanced, "Advanced"),
+    (SettingsTab::Updates, "Check for updates"),
 ];
 
 impl Ft8rsApp {
     pub(super) fn open_settings(&mut self) {
         if self.tab == SettingsTab::Audio {
             let _ = self.engine.send(EngineCommand::RefreshDevices);
+        }
+        if !self.settings_open {
+            self.update_check.on_settings_open();
         }
         self.settings_open = true;
         self.settings_focus.request();
@@ -86,7 +91,16 @@ impl Ft8rsApp {
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
                         ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
                             for (tab, label) in SETTINGS_TABS {
-                                if ui.selectable_label(self.tab == tab, tr(label)).clicked() {
+                                let row = ui.selectable_label(self.tab == tab, tr(label));
+                                if tab == SettingsTab::Updates && self.update_check.available() {
+                                    let center = row.rect.right_center() - egui::vec2(9.0, 0.0);
+                                    ui.painter().circle_filled(
+                                        center,
+                                        4.0,
+                                        Color32::from_rgb(232, 52, 62),
+                                    );
+                                }
+                                if row.clicked() {
                                     self.select_settings_tab(tab);
                                 }
                             }
@@ -437,6 +451,7 @@ impl Ft8rsApp {
                     });
                 }
             }
+            SettingsTab::Updates => self.updates_ui(ui),
             SettingsTab::Advanced => {
                 section_heading(ui, tr("Advanced"));
                 let previous_filters = self.preferences.display_filters;
@@ -477,6 +492,78 @@ impl Ft8rsApp {
             }
         }
         commit
+    }
+
+    fn updates_ui(&mut self, ui: &mut egui::Ui) {
+        let locale = self.locale;
+        let tr = |text| locale.text(text);
+        let current = env!("FT8RS_VERSION");
+        section_heading(ui, tr("Check for updates"));
+        ui.weak(tr("Current version"));
+        ui.label(current);
+        ui.add_space(8.0);
+        ui.weak(tr("Latest stable version"));
+        if let Some((version, _)) = self.update_check.latest() {
+            ui.label(version.to_string());
+        } else {
+            ui.label("—");
+        }
+        ui.add_space(12.0);
+
+        let checking = self.update_check.checking();
+        ui.horizontal(|ui| {
+            let label = if checking { "Checking…" } else { "Check now" };
+            if ui
+                .add_enabled(!checking, egui::Button::new(tr(label)))
+                .clicked()
+            {
+                self.update_check.retry();
+            }
+            if checking {
+                ui.spinner();
+            }
+        });
+        ui.add_space(8.0);
+        if let Some(err) = self.update_check.error() {
+            let message = match err {
+                updates::Error::Timeout => "The check timed out. Try again.",
+                updates::Error::Network => {
+                    "Could not reach ft8.rs. Check your connection and try again."
+                }
+                updates::Error::InvalidManifest => "Invalid release information. Try again later.",
+                updates::Error::Worker => "Could not complete the update check. Try again.",
+            };
+            ui.colored_label(ui.visuals().error_fg_color, tr(message));
+        }
+        if let Some((_, status)) = self.update_check.latest() {
+            if (self.update_check.checking() || self.update_check.error().is_some())
+                && *status != Status::Available
+            {
+                return;
+            }
+            match status {
+                Status::Available => {
+                    let language = if locale == Locale::Chinese {
+                        "zh"
+                    } else {
+                        "en"
+                    };
+                    let url = format!("{}/{language}/#download", ft8rs::about::HOMEPAGE);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x =
+                            if locale == Locale::Chinese { 0.0 } else { 4.0 };
+                        ui.label(tr("A new version is available."));
+                        ui.hyperlink_to(tr("Download"), url);
+                    });
+                }
+                Status::Current => {
+                    ui.label(tr("You have the latest stable version."));
+                }
+                Status::Ahead => {
+                    ui.label(tr("Your version is newer than the latest stable release."));
+                }
+            }
+        }
     }
 
     fn clock_sync_ui(&mut self, ui: &mut egui::Ui) {
@@ -606,7 +693,9 @@ fn settings_sidebar_width(ctx: &egui::Context) -> f32 {
             })
             .fold(0.0f32, f32::max)
     });
-    (label_width + 2.0 * style.spacing.button_padding.x + 24.0 + 4.0)
+    // Reserve room for the update dot even when hidden, so the sidebar never shifts.
+    let padding = style.spacing.button_padding.x;
+    (label_width + padding + (padding + 4.0).max(18.0) + 24.0)
         .ceil()
         .max(150.0)
 }
