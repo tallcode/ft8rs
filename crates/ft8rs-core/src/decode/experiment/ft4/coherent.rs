@@ -97,20 +97,40 @@ fn carriers(audio: &[f32], cfg: &StreamDecodeConfig) -> Vec<Carrier> {
 // Coherent projections have unit real noise variance. Removing the tone
 // mean prevents a single continuous carrier from looking like a sync word.
 fn projections(audio: &[f32], c: &Carrier, offset: i32, fade: bool) -> Vec<[f32; 4]> {
+    let (rows, levels) = measure(audio, c, offset);
+    if fade {
+        weighted(rows, &levels)
+    } else {
+        rows
+    }
+}
+type Points = Vec<[f32; 4]>;
+fn measure(audio: &[f32], c: &Carrier, offset: i32) -> (Points, Vec<f32>) {
     let start = offset.rem_euclid(SYMBOL as i32) as usize;
     let step = TAU * c.freq / FS;
-    let taps: Vec<[C; 4]> = (0..SYMBOL)
+    correlate(audio, c, start, step, &filters(step, c.sigma))
+}
+fn filters(step: f32, sigma: f32) -> Vec<[C; 4]> {
+    (0..SYMBOL)
         .map(|n| {
             std::array::from_fn(|k| {
                 C::from_polar(
-                    1. / c.sigma,
+                    1. / sigma,
                     (step + TAU * k as f32 / SYMBOL as f32) * n as f32,
                 )
             })
         })
-        .collect();
-    let mut levels = vec![];
-    let mut points: Vec<_> = audio[start..]
+        .collect()
+}
+fn correlate(
+    audio: &[f32],
+    c: &Carrier,
+    start: usize,
+    step: f32,
+    taps: &[[C; 4]],
+) -> (Points, Vec<f32>) {
+    let mut levels = Vec::with_capacity(audio.len() / SYMBOL);
+    let points: Vec<_> = audio[start..]
         .as_chunks::<SYMBOL>()
         .0
         .iter()
@@ -120,20 +140,21 @@ fn projections(audio: &[f32], c: &Carrier, offset: i32, fade: bool) -> Vec<[f32;
                 % std::f64::consts::TAU;
             let rot = C::from_polar(1., phase as f32);
             let mut z = [C::default(); 4];
-            for (&a, weights) in chunk.iter().zip(&taps) {
+            for (&a, weights) in chunk.iter().zip(taps) {
                 for k in 0..4 {
                     z[k] += weights[k] * a;
                 }
             }
             let v = z.map(|x| (rot * x).re);
             let mean = v.iter().sum::<f32>() * 0.25;
-            if fade {
-                levels.push(mean);
-            }
+            levels.push(mean);
             v.map(|x| x - mean)
         })
         .collect();
-    if fade {
+    (points, levels)
+}
+fn weighted(mut points: Points, levels: &[f32]) -> Points {
+    {
         // The common component, discarded by the symbol likelihoods,
         // estimates slowly varying amplitude independently of tone choice.
         let mut weights = Vec::with_capacity(levels.len());
@@ -288,9 +309,11 @@ fn search(
     book: &HashCallBook,
     deadline: Option<Instant>,
     deep: bool,
+    linear: &[f32],
 ) -> Option<StreamDecodedMessage> {
     let offset = (c.offset.round() as i32).rem_euclid(SYMBOL as i32);
-    let rows = projections(audio, &c, offset, false);
+    let (rows, levels) = measure(audio, &c, offset);
+    let mut fading_view = None;
     let mut times: Vec<_> = rows
         .windows(103)
         .enumerate()
@@ -303,7 +326,7 @@ fn search(
     // timing never reaches the regular search. Include the two strongest
     // amplitude-weighted timings in addition to the original pair.
     if deep && c.score > 9. {
-        let fading = projections(audio, &c, offset, true);
+        let fading = fading_view.insert(weighted(rows.clone(), &levels));
         let mut extra: Vec<_> = fading
             .windows(103)
             .enumerate()
@@ -318,6 +341,8 @@ fn search(
             }
         }
     }
+    let mut banks: Vec<(f32, Vec<[C; 4]>)> = vec![];
+    let mut cache: Vec<(i32, f32, Points, Vec<f32>, Option<Points>)> = Vec::new();
     for &(_, i) in times.iter().take(if deep { 4 } else { 2 }) {
         let mut peaks = super::subcode::Stability::default();
         for (dtick, df, fade) in if deep {
@@ -357,14 +382,41 @@ fn search(
             if t0 < 0 || !(cfg.nfa..=cfg.nfb).contains(&f64::from(freq)) {
                 continue;
             }
-            let refined;
-            let symbols = if df == 0. && dtick == 0 && !fade {
-                &rows
+
+            let symbols: &Points = if df == 0. && dtick == 0 {
+                if fade {
+                    fading_view.get_or_insert_with(|| weighted(rows.clone(), &levels))
+                } else {
+                    &rows
+                }
             } else {
                 let center = (BEGIN + END) as f32 / (2. * FS);
                 let phase = c.phase - TAU * df * center + TAU * 1.5 * dtick as f32 / SYMBOL as f32;
-                refined = projections(audio, &Carrier { phase, freq, ..c }, t0, fade);
-                &refined
+                let j = cache
+                    .iter()
+                    .position(|v| v.0 == dtick && v.1 == df)
+                    .unwrap_or_else(|| {
+                        let step = TAU * freq / FS;
+                        let h = banks.iter().position(|x| x.0 == df).unwrap_or_else(|| {
+                            banks.push((df, filters(step, c.sigma)));
+                            banks.len() - 1
+                        });
+                        let (raw, strength) = correlate(
+                            audio,
+                            &Carrier { phase, freq, ..c },
+                            t0.rem_euclid(SYMBOL as i32) as usize,
+                            step,
+                            &banks[h].1,
+                        );
+                        cache.push((dtick, df, raw, strength, None));
+                        cache.len() - 1
+                    });
+                let (_, _, raw, strength, fading) = &mut cache[j];
+                if fade {
+                    fading.get_or_insert_with(|| weighted(raw.clone(), strength))
+                } else {
+                    raw
+                }
             };
             let start = t0 as usize / SYMBOL;
             let Some(frame) = symbols.get(start..start + 103) else {
@@ -436,6 +488,38 @@ fn search(
             }
         }
     }
+    // Strong drifting signals can also look like stationary carriers.
+    // Veto the extra trial within one channel of a linear recovery.
+    if deep
+        && linear
+            .iter()
+            .all(|f| (f - c.freq).abs() >= 4. * FS / SYMBOL as f32)
+        && c.score >= 9.
+        && cfg.lft8apon
+        && cfg.ndepth >= 3
+        && cfg.ncontest < 6
+    {
+        if let Some(&(q, i)) = times.first() {
+            let t = offset + (SYMBOL * i) as i32;
+            if q >= 3.0 {
+                if let Some((msg, score)) =
+                    verify::edges::attempt(audio, t, &c, q, cfg.lapcqonly, deadline)
+                {
+                    let power = score.powi(2) / (87. * 0.75);
+                    return Some(StreamDecodedMessage {
+                        msg,
+                        dt: t as f64 / 12000. - 0.5,
+                        freq: c.freq.into(),
+                        snr: (10. * (power / (2. * 2500. * 0.048)).log10())
+                            .round()
+                            .into(),
+                        sync: q.into(),
+                        itone: [0; 79],
+                    });
+                }
+            }
+        }
+    }
     None
 }
 
@@ -444,6 +528,7 @@ pub(crate) fn recover(
     book: &HashCallBook,
     audio: &[f32],
     occupied: &[f32],
+    linear: &[f32],
     residual: Option<&[f32]>,
     deadline: Option<Instant>,
     mut emit: impl FnMut(StreamDecodedMessage) -> Result<(), String>,
@@ -462,44 +547,60 @@ pub(crate) fn recover(
     };
     let candidates = carriers(audio, cfg);
 
-    for c in candidates
+    let primary: Vec<_> = candidates
         .iter()
         .copied()
         .filter(|c| c.primary && clear(c))
         .take(48)
-    {
-        if deadline.is_some_and(|t| Instant::now() >= t) {
-            break;
-        }
-        if done
-            .iter()
-            .any(|&f| (f - c.freq).abs() < 4. * FS / SYMBOL as f32)
-        {
-            continue;
-        }
-        if let Some(row) = search(c, audio, cfg, book, deadline, false) {
-            done.push(c.freq);
-            emit(row)?;
-        }
-    }
+        .collect();
+    ordered_search(
+        &primary,
+        audio,
+        cfg,
+        book,
+        deadline,
+        linear,
+        false,
+        &mut |c, row| {
+            if let Some(row) = row.filter(|_| {
+                !done
+                    .iter()
+                    .any(|&f| (f - c.freq).abs() < 4. * FS / SYMBOL as f32)
+            }) {
+                done.push(c.freq);
+                emit(row)?;
+            }
+            Ok(())
+        },
+    )?;
     if let Some(residual) = residual.filter(|_| !deadline.is_some_and(|t| Instant::now() >= t)) {
         let nearby = |c: &Carrier| {
             c.primary && !clear(c) && occupied.iter().all(|&f| (f - c.freq).abs() > 10.)
         };
-        for c in carriers(residual, cfg).into_iter().filter(nearby).take(24) {
-            if deadline.is_some_and(|t| Instant::now() >= t) {
-                break;
-            }
-            if done.iter().any(|&f| (f - c.freq).abs() < 10.) {
-                continue;
-            }
-            if let Some(row) = search(c, residual, cfg, book, deadline, false) {
-                if super::standard_message(&row.msg) {
+        let work: Vec<_> = carriers(residual, cfg)
+            .into_iter()
+            .filter(nearby)
+            .take(24)
+            .collect();
+        ordered_search(
+            &work,
+            residual,
+            cfg,
+            book,
+            deadline,
+            linear,
+            false,
+            &mut |c, row| {
+                if let Some(row) = row.filter(|r| {
+                    !done.iter().any(|&f| (f - c.freq).abs() < 10.)
+                        && super::standard_message(&r.msg)
+                }) {
                     done.push(c.freq);
                     emit(row)?;
                 }
-            }
-        }
+                Ok(())
+            },
+        )?;
     }
     // The costly information-set searches have no dependencies between
     // carriers. Speculation must not change priority or turn a speculative
@@ -523,15 +624,17 @@ pub(crate) fn recover(
         }
         Ok(())
     };
-    deep_search(&work, audio, cfg, book, deadline, &mut accept)
+    ordered_search(&work, audio, cfg, book, deadline, linear, true, &mut accept)
 }
 
-fn deep_search(
+fn ordered_search(
     work: &[Carrier],
     audio: &[f32],
     cfg: &StreamDecodeConfig,
     book: &HashCallBook,
     deadline: Option<Instant>,
+    linear: &[f32],
+    deep: bool,
     accept: &mut impl FnMut(Carrier, Option<StreamDecodedMessage>) -> Result<(), String>,
 ) -> Result<(), String> {
     use std::{
@@ -567,7 +670,7 @@ fn deep_search(
                     let Some(&c) = work.get(i) else {
                         break;
                     };
-                    let row = search(c, audio, cfg, &private, deadline, true);
+                    let row = search(c, audio, cfg, &private, deadline, deep, linear);
                     if tx.send((i, row)).is_err() {
                         break;
                     }
@@ -584,7 +687,7 @@ fn deep_search(
                 if expired() {
                     break;
                 }
-                accept(c, search(c, audio, cfg, book, deadline, true))?;
+                accept(c, search(c, audio, cfg, book, deadline, deep, linear))?;
             }
             return Ok(());
         }

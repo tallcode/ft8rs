@@ -213,8 +213,9 @@ pub struct StreamDecodeConfig {
     /// Hybrid-only bounded cancellation. Pure upstream profiles ignore this.
     pub hybrid_sic: bool,
     /// Opt-in receive DSP available only as a Hybrid supplementary branch.
-    /// In FT4 this also verifies weak retries and ambiguous supplemental
-    /// codewords before publication. Native messages remain available.
+    /// In FT4 this enables coherent recovery through fading and drift.
+    /// It checks ambiguous CQ and report candidates against the audio
+    /// before publication. Native messages remain available.
     pub hybrid_experiment: bool,
     /// Real-time scheduling may use already-seen peer results. File mode uses
     /// a completed baseline barrier and deterministic seeds instead.

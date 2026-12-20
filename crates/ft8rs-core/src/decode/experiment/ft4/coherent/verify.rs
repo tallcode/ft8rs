@@ -2,7 +2,7 @@
 //! alternatives can reach the output or change the receiver state.
 use super::super::{subcode, tones};
 use super::{data, projections, Carrier, Instant, C, SYNC, TAU};
-mod edges;
+pub(super) mod edges;
 mod frame_fit;
 
 pub(super) struct Observation<'a> {

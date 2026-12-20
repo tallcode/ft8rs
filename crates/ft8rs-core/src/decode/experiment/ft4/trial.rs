@@ -45,6 +45,7 @@ impl Trial {
         let mut evidence = [[0.; 2]; 2];
         let mut selected = [C::default(); 103];
         let mut norm = 0.;
+        let mut data_norm = 0.;
         for (i, &k) in super::tones(&hit.code).iter().take(count).enumerate() {
             let pilot = i % 33 < 4;
             let mut z = [C::default(); 4];
@@ -61,7 +62,11 @@ impl Trial {
             }
             let avg = z.iter().copied().sum::<C>() / 4.;
             selected[i] = z[k] - avg;
-            norm += z.iter().map(|x| (*x - avg).norm_sqr()).sum::<f32>();
+            let energy = z.iter().map(|x| (*x - avg).norm_sqr()).sum::<f32>();
+            norm += energy;
+            if !pilot {
+                data_norm += energy;
+            }
             for (j, x) in z.iter().enumerate() {
                 evidence[pilot as usize][usize::from(j == k)] += x.norm_sqr()
             }
@@ -97,6 +102,7 @@ impl Trial {
         // carrier after removing the trial slope. This is a consistency
         // check only. The fitted offset never changes the output.
         let mut best = 0f32;
+        let mut track = (0f32, C::default());
         for slope in -20..=20 {
             if deadline.is_some_and(|d| Instant::now() >= d) {
                 return true;
@@ -112,7 +118,11 @@ impl Trial {
                 let sum = local[..count]
                     .iter()
                     .fold(C::default(), |v, &x| v * step + x);
-                best = best.max(sum.norm_sqr());
+                let power = sum.norm_sqr();
+                if power > best {
+                    best = power;
+                    track = (df, step);
+                }
             }
         }
         let peak = (8. * best / norm).sqrt();
@@ -127,6 +137,26 @@ impl Trial {
         } else {
             7.5
         };
-        peak >= threshold || desired >= other
+        if desired >= other || peak >= 7.5 {
+            return true;
+        }
+        if peak < threshold || !peak.is_finite() {
+            return false;
+        }
+        // Only a weak linear trial can reach this point. Check payload
+        // coherence at the *same* residual slope and frequency. Keep the
+        // phase advance across sync blocks but remove their contribution.
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return true;
+        }
+        let mut data = C::default();
+        for (i, x) in selected[..count].iter().enumerate() {
+            data *= track.1;
+            if i % 33 >= 4 {
+                let s = (i as f32 + 0.5 - count as f32 / 2.) * 0.048;
+                data += *x * C::from_polar(1., -std::f32::consts::PI * track.0 * s * s);
+            }
+        }
+        data_norm > f32::MIN_POSITIVE && 8. * data.norm_sqr() >= threshold * threshold * data_norm
     }
 }

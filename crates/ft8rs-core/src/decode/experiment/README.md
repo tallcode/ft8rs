@@ -75,13 +75,30 @@ pass requires AP, depth of at least three and `ncontest < 6`. With
 of the code construction, so acceptance also checks received signal support.
 Repeated trials on one recording do not supply independent confirmations.
 
+If the deep search has no result, [transition recovery](ft4/coherent/verify/edges.rs)
+can try the strongest timing position. It estimates amplitude from the tones
+before choosing a message. For fading signals it can fit a second modulation
+on the slow envelope. A bounded retry refines timing, carrier and phase with
+the envelope held fixed. It compares candidates both on that fixed channel
+and after fitting their waveforms. Linear drift recoveries exclude their
+channel from this final retry.
+
 [Verification](ft4/coherent/verify.rs) compares ambiguous subcodes
 against [rival codewords](ft4/subcode/rivals.rs) using shared observations.
 It checks the payload margin, [whole-frame fit](ft4/coherent/verify/frame_fit.rs)
 and [tone transitions](ft4/coherent/verify/edges.rs). The latter use
 forward and backward likelihoods over the four tones. A weak local margin
 on a non-CQ word requires a clear lead over a competing transition fit.
-Only marginal non-CQ results enter the extended list search. A smoothed,
+Weak CQ candidates face a separate comparison against other valid
+calls and grids in the CQ subcode. For numeric reports, inspect the decoded
+field before applying the extra margin checks. The same subcode also
+admits grids and closing messages. For a weak retry, check whether the
+unperturbed list already contains a close legal alternative. If this rules
+out a report on the first pass, end the carrier retry so that a refined
+fit of the same samples cannot reinstate it.
+
+Weak linear drift retries can require
+coherent support from data symbols alone along the same fitted track. A smoothed,
 bounded call-shape weight uses aggregate prefix and suffix-length counts.
 It can favor common prefixes, so preserve rare-call coverage when changing
 it. No complete calls are looked up for this check.
@@ -93,8 +110,10 @@ All rivals stay private. Only the original candidate may be published.
 A deadline can truncate optional comparisons. Never treat an incomplete
 comparison as evidence against a hit.
 
-Deep searches can run concurrently. Only the caller accepts results in
-candidate order and publishes the ready prefix. FT4 deduplicates by message
+The initial search, residual search and deep search run in sequence.
+Each stage can distribute carriers across up to four workers with private
+callsign books. Only the caller checks channel occupancy in candidate
+order and publishes the ready prefix. FT4 deduplicates by message
 text within the slot. Its optional work checks the FT4 session deadline
 when supplied. The FT8 fallback and 30-second sender history apply only
 to FT8.

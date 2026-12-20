@@ -94,6 +94,7 @@ pub(crate) fn recover(
     }
     if cfg.hybrid_experiment && !expired() {
         use crate::decode::experiment::ft4::{compensate_drift, recover, standard_message};
+        let mut linear = Vec::new();
         compensate_drift(samples, false, deadline, |corrected| {
             let mut isolated = Wsjtx(book.clone_book());
             receive(&mut isolated, cfg, corrected, |mut hit| {
@@ -108,6 +109,7 @@ pub(crate) fn recover(
                 if !Trial::Linear.supported(corrected, &hit, native, deadline) {
                     return Ok(());
                 }
+                linear.push(hit.row.decode.freq as f32);
                 hit.row.provenance = StreamDecodeProvenance::Experiment;
                 emit(&hit.row)
             })
@@ -119,6 +121,7 @@ pub(crate) fn recover(
                 book,
                 samples,
                 &occupied,
+                &linear,
                 cancelled.as_deref(),
                 deadline,
                 |decode| {

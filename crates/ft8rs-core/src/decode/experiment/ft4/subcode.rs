@@ -138,7 +138,7 @@ fn basis(code: &Code, d: &[[f32; 4]; 87]) -> (Packed, Vec<Packed>) {
 // Score four adjacent symbols with one lookup. Do not count evidence
 // from the prescribed CQ or closing field toward the payload score.
 fn best_word(code: &Code, d: &[[f32; 4]; 87]) -> Option<(Bits, f32, f32)> {
-    let (mut word, rows) = basis(code, d);
+    let (word, rows) = basis(code, d);
     let mut table = [[0f32; 256]; 22];
     let mut energy = 0.;
     for (i, v) in d.iter().enumerate() {
@@ -150,44 +150,73 @@ fn best_word(code: &Code, d: &[[f32; 4]; 87]) -> Option<(Bits, f32, f32)> {
             *s += v[[0, 3, 1, 2][(b >> (2 * (i % 4))) & 3]];
         }
     }
-    let mut best = (f32::NEG_INFINITY, word);
-    let mut second = f32::NEG_INFINITY;
-    let mut score = |w: &Packed| {
-        let v = w
-            .iter()
-            .zip(&table)
-            .map(|(&k, t)| t[k as usize])
-            .sum::<f32>();
-        if v > best.0 {
-            second = best.0;
-            best = (v, *w);
-        } else {
-            second = second.max(v);
+    #[inline(never)]
+    fn rank(mut word: Packed, rows: &[Packed], table: &[[f32; 256]; 22]) -> ((f32, Packed), f32) {
+        #[inline(always)]
+        fn value(w: &Packed, t: &[[f32; 256]; 22]) -> f32 {
+            w.iter().zip(t).map(|(&j, r)| r[j as usize]).sum::<f32>()
         }
-    };
-    score(&word);
-    for (i, a) in rows.iter().enumerate() {
-        flip(&mut word, a);
-        score(&word);
-        for (j, b) in rows[..i].iter().enumerate() {
-            flip(&mut word, b);
-            score(&word);
-            for (k, c) in rows[..j].iter().enumerate() {
-                flip(&mut word, c);
-                score(&word);
-                // Concentrate fourth-order flips at the least reliable
-                // end of the information set.
-                for e in &rows[rows.len().saturating_sub(46).min(k)..k] {
-                    flip(&mut word, e);
-                    score(&word);
-                    flip(&mut word, e);
+        let mut best = (f32::NEG_INFINITY, word);
+        let mut second = f32::NEG_INFINITY;
+        macro_rules! record {
+            ($v:expr,$w:expr) => {{
+                let value = $v;
+                if value > second {
+                    if value > best.0 {
+                        second = best.0;
+                        best = (value, *$w);
+                    } else {
+                        second = value;
+                    }
                 }
-                flip(&mut word, c);
-            }
-            flip(&mut word, b);
+            }};
         }
-        flip(&mut word, a);
+        // For every possible j the third and fourth changes are exactly
+        // the same prefix. Keep their order, including ties and remainders.
+        let mut pairs = Vec::with_capacity(rows.len() * (rows.len() + 1) / 2);
+        let mut end = Vec::with_capacity(rows.len());
+        for (k, c) in rows.iter().enumerate() {
+            end.push(pairs.len());
+            pairs.push(*c);
+            for e in &rows[rows.len().saturating_sub(46).min(k)..k] {
+                let mut x = *c;
+                flip(&mut x, e);
+                pairs.push(x);
+            }
+        }
+        record!(value(&word, &table), &word);
+        for (i, a) in rows.iter().enumerate() {
+            flip(&mut word, a);
+            record!(value(&word, &table), &word);
+            for (j, b) in rows[..i].iter().enumerate() {
+                flip(&mut word, b);
+                record!(value(&word, &table), &word);
+                let mut chunks = pairs[..end[j]].chunks_exact(8);
+                for group in &mut chunks {
+                    let mut sums = [0.; 8];
+                    for col in 0..22 {
+                        for j in 0..8 {
+                            sums[j] += table[col][(word[col] ^ group[j][col]) as usize];
+                        }
+                    }
+                    for j in 0..8 {
+                        let mut w = word;
+                        flip(&mut w, &group[j]);
+                        record!(sums[j], &w);
+                    }
+                }
+                for e in chunks.remainder() {
+                    let mut w = word;
+                    flip(&mut w, e);
+                    record!(value(&w, &table), &w);
+                }
+                flip(&mut word, b);
+            }
+            flip(&mut word, a);
+        }
+        (best, second)
     }
+    let (best, second) = rank(word, &rows, &table);
     let scale = 0.5 * energy.sqrt();
     if scale <= f32::MIN_POSITIVE || best.0 < 7.2 * scale || best.0 - second < 0.07 * scale {
         return None;
@@ -388,6 +417,77 @@ mod tests {
                     .msg,
                 msg
             );
+        }
+    }
+}
+pub(super) fn hypotheses(
+    d: &[[f32; 4]; 87],
+    cq: bool,
+    lim: Option<std::time::Instant>,
+    quick: bool,
+) -> Vec<(Bits, u16, f32, f32, String)> {
+    let mut out = vec![];
+    for code in codes() {
+        if cq && code.suffix != 0 || lim.is_some_and(|l| std::time::Instant::now() >= l) {
+            break;
+        }
+        if quick {
+            let support = code_score(&d[code.fixed.clone()], &code.base[2 * code.fixed.start..]);
+            if support < 0. {
+                continue;
+            }
+        }
+        let Some((word, score, margin)) = best_word(code, d) else {
+            continue;
+        };
+        if score < 7.8 || !standard(&word) {
+            continue;
+        }
+        let b = std::array::from_fn::<_, 77, _>(|i| word[i] ^ (WHITE[i] - b'0'));
+        if let Some(msg) = packjt77::unpack77(&b, None) {
+            out.push((word, code.suffix, score, margin, msg))
+        }
+    }
+    out
+}
+
+// Use only the CQ subcode. The original candidate remains the only
+// possible output. A truncated list cannot establish a conflict.
+pub(super) fn cq_alternatives(
+    d: &[[f32; 4]; 87],
+    w: &Bits,
+    lim: Option<std::time::Instant>,
+) -> Vec<Bits> {
+    let mut pool = vec![];
+    rivals::list(&codes()[0], d, w, &mut pool, lim);
+    pool
+}
+
+// The report subcode includes short acknowledgements. Check the actual
+// 15-bit grid/report field of the already verified standard message.
+pub(super) fn numeric_report(w: &Bits) -> bool {
+    let field = (59..74).fold(0usize, |n, i| 2 * n + usize::from(w[i] ^ (WHITE[i] - b'0')));
+    field > packjt77::MAXGRID4 + 4
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+    #[test]
+    fn distinguish_numeric_reports_from_closing_fields() {
+        for (last, is_report) in [
+            ("RRR", false),
+            ("73", false),
+            ("RR73", false),
+            ("FN42", false),
+            ("-12", true),
+            ("R-17", true),
+            ("+07", true),
+        ] {
+            let b = packjt77::pack77_strict(&format!("G4ABC K1ABC {last}")).unwrap();
+            let b = std::array::from_fn::<_, 77, _>(|i| b[i] ^ (WHITE[i] - b'0'));
+            let w: Bits = encode174_91(&b).try_into().unwrap();
+            assert_eq!(numeric_report(&w), is_report, "{last}");
         }
     }
 }

@@ -114,7 +114,13 @@ pub(in super::super) fn extend(
     }
 }
 
-fn list(code: &Code, d: &[[f32; 4]; 87], orig: &Bits, pool: &mut Vec<Bits>, lim: Option<Instant>) {
+pub(super) fn list(
+    code: &Code,
+    d: &[[f32; 4]; 87],
+    orig: &Bits,
+    pool: &mut Vec<Bits>,
+    lim: Option<Instant>,
+) {
     let (w, rows) = basis(code, d);
     let mut table = [[0f32; 256]; 22];
     for (i, v) in d.iter().enumerate() {

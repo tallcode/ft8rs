@@ -71,6 +71,9 @@ work here. Keep the following order.
    [waveform checks](../experiment/ft4/trial.rs) for weak shifted-window
    and drift retries. Keep DT relative to the supplied samples and retain
    the original retry provenance when publishing an accepted hit.
+   Pass the frequencies of supported linear drift trials to the coherent
+   receiver to avoid a second recovery on the same channel. Keep those
+   frequencies local to the slot and separate from native observations.
 
 A supplied recovery deadline limits optional work. The FT4 coordinator
 checks it between passes and during recovery, leaving native searches intact.

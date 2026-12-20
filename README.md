@@ -32,9 +32,10 @@ Small devices with limited processing power are outside the supported scope.
   retries to recover more weak-signal messages.
 - **Hybrid** uses separate receiver sessions. FT8 runs WSJT-X+ alongside
   JTDX with AGC off and on. FT4 publishes WSJT-X and both JTDX results in
-  sequence before retrying on shifted windows and residual audio. The optional FT4 experiment
-  uses coherent detection for weak and fading stations, searches overlapping
-  channels on residual audio, and compensates for linear and quadratic drift.
+  sequence before retrying on shifted windows and residual audio. The optional
+  FT4 experiment tracks slow and fast fading, compensates for linear and
+  quadratic drift, and checks ambiguous CQ messages and signal reports
+  against the received waveform.
 
 ## Build and start
 
@@ -118,7 +119,7 @@ timing error below 40 ms and frequency error below 3 Hz. For drifting signals
 we compare frequencies 3 seconds into the slot. Five hits in Hybrid + exp
 came from correcting the frequency of messages Hybrid had already decoded.
 
-![Of 237 FT4 targets, WSJT-X recovered 82, WSJT-X+ 84, JTDX 72, Hybrid 100 and Hybrid + exp 211.](site/ft4-synthetic.svg)
+![Of 237 FT4 targets, WSJT-X recovered 82, WSJT-X+ 84, JTDX 72, Hybrid 100 and Hybrid + exp 213.](site/ft4-synthetic.svg)
 
 #### Real recording test
 
