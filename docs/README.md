@@ -7,6 +7,7 @@ application built on it. Its command-line companion is `ft8rs-cli`.
 |---|---|
 | Build or launch the application | [Project overview](../README.md#build-and-start) |
 | Select a mode, set up audio or compare UDP reports | [ft8.rs usage](USAGE.md) · [FT4 reception](USAGE.md#ft4-reception) |
+| Enable optional FT8 Hybrid NN recovery | [Local model setup](USAGE.md#optional-nn-recovery-for-ft8-hybrid) · [Library configuration](../crates/ft8rs-core/README.md#optional-ft8-hybrid-neural-recovery) |
 | Integrate the library | [Installation](../crates/ft8rs-core/README.md#install) · [FT4 stream](../crates/ft8rs-core/README.md#ft4-stream-decoding) · [WSJT-X facade](../crates/ft8rs-core/README.md#wsjt-x-facade-methods) |
 | Check the published WSJT-X facade | [API reference](https://docs.rs/ft8rs/latest/ft8rs/wsjtx/) |
 | Maintain, validate or package the workspace | [Development](DEVELOPMENT.md) |

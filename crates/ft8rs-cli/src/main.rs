@@ -116,6 +116,10 @@ struct DecodeArgs {
     /// Enable Hybrid weak-signal experiments, including FT4 drift compensation.
     #[arg(long, help_heading = "Decode")]
     hybrid_experiment: bool,
+
+    /// Enable FT8 Hybrid NN recovery using the local v5 ft8nn.onnx file.
+    #[arg(long, value_name = "PATH", help_heading = "Decode")]
+    hybrid_nn_model: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -242,6 +246,14 @@ fn stream_decode_config(args: &DecodeArgs) -> Result<StreamDecodeConfig, String>
         return Err("--hybrid-experiment requires --profile hybrid".to_string());
     }
     config.hybrid_experiment = args.hybrid_experiment;
+    if let Some(path) = &args.hybrid_nn_model {
+        if config.profile != DecodeProfile::Hybrid || config.mode != ft8rs::DecodeMode::Ft8 {
+            return Err("--hybrid-nn-model requires --mode ft8 --profile hybrid".into());
+        }
+        ft8rs::stream::validation::validate_hybrid_nn_model(path)
+            .map_err(|e| format!("--hybrid-nn-model ({}): {e}", path.display()))?;
+        config.hybrid_nn_model = Some(path.clone());
+    }
     if !config.mode.supports(config.profile) {
         return Err("--profile dx requires --mode ft8".into());
     }
@@ -396,6 +408,34 @@ mod tests {
             unreachable!()
         };
         assert!(stream_decode_config(&args.decode).is_ok());
+    }
+
+    #[test]
+    fn neural_requires_ft8_hybrid_and_a_verified_file() {
+        for (mode, profile, expected) in [
+            ("ft4", "hybrid", "requires"),
+            ("ft8", "wsjtx", "requires"),
+            ("ft8", "hybrid", "missing"),
+        ] {
+            let cli = Cli::try_parse_from([
+                "ft8rs-cli",
+                "file",
+                "x.wav",
+                "--mode",
+                mode,
+                "--profile",
+                profile,
+                "--hybrid-nn-model",
+                "absent.onnx",
+            ])
+            .unwrap();
+            let Command::File(args) = cli.command else {
+                unreachable!()
+            };
+            assert!(stream_decode_config(&args.decode)
+                .unwrap_err()
+                .contains(expected));
+        }
     }
 
     #[test]

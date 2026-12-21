@@ -1,6 +1,7 @@
 //! Independent receiver scheduled exclusively as a supplemental Hybrid branch.
 //! No standalone profile, public decoder API or persistent native state.
 pub(crate) mod ft4;
+pub(crate) mod neural;
 mod receiver;
 
 use crate::stream::session::StreamDecodedMessage;

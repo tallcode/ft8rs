@@ -65,16 +65,7 @@ fn parse_manifest(bytes: &[u8]) -> Result<Version, Error> {
 
 fn fetch_latest() -> Result<Version, Error> {
     log::info!("Checking for ft8.rs updates");
-    let tls = ureq::tls::TlsConfig::builder()
-        .provider(ureq::tls::TlsProvider::NativeTls)
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    let agent = ureq::Agent::config_builder()
-        .tls_config(tls)
-        .max_redirects(0)
-        .timeout_global(Some(Duration::from_secs(5)))
-        .build()
-        .new_agent();
+    let agent = super::https_agent(Duration::from_secs(5));
     let mut response = agent
         .get(MANIFEST_URL)
         .header("Accept", "application/json")

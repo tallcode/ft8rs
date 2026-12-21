@@ -14,6 +14,7 @@ use crate::i18n::{Language, Locale};
 use super::decode_log::DecodeSource;
 use super::decode_table::source_color;
 use super::menu::{profile_label, MENU_PROFILES};
+use super::nn_models;
 use super::preferences::SettingsTab;
 use super::updates::{self, Status};
 use super::widgets::{callsign_field, centered_text_edit, grid_field};
@@ -40,6 +41,9 @@ impl Ft8rsApp {
         }
         if !self.settings_open {
             self.update_check.on_settings_open();
+            if self.tab == SettingsTab::Decode {
+                self.preferences.nn_status = None;
+            }
         }
         self.settings_open = true;
         self.settings_focus.request();
@@ -48,6 +52,9 @@ impl Ft8rsApp {
     pub(super) fn select_settings_tab(&mut self, tab: SettingsTab) {
         if self.tab != tab {
             self.tab = tab;
+            if tab == SettingsTab::Decode {
+                self.preferences.nn_status = None;
+            }
             if tab == SettingsTab::Audio {
                 let _ = self.engine.send(EngineCommand::RefreshDevices);
             }
@@ -144,7 +151,75 @@ impl Ft8rsApp {
         }
     }
 
-    fn settings_tab_ui(&mut self, ui: &mut egui::Ui) -> bool {
+    // Hash files on entry and explicit changes, never per frame.
+    fn nn_settings(&mut self, ui: &mut egui::Ui, refresh: bool) -> bool {
+        use nn_models::Status::{Invalid, MainOnly, Missing, Ready};
+        let locale = self.locale;
+        let tr = |text| locale.text(text);
+        let prefs = &mut self.preferences;
+        let download = &mut self.nn_download;
+        let enabled_before = prefs.hybrid_nn;
+        if prefs.nn_status.is_none() || refresh {
+            prefs.check_nn_model();
+            if prefs.nn_status == Some(Ready) {
+                download.error = None;
+            }
+        }
+        setting_row(ui, tr("Neural network (NN)"), |ui| {
+            let ready = prefs.nn_status.is_some_and(nn_models::Status::usable);
+            let changed = ui
+                .add_enabled(ready, egui::Checkbox::without_text(&mut prefs.hybrid_nn))
+                .on_hover_text(tr("Additional FT8 decodes are marked NN."))
+                .changed();
+            if changed && prefs.hybrid_nn {
+                download.error = None;
+                prefs.check_nn_model();
+            }
+            changed
+        });
+        let status = prefs.nn_status.unwrap_or(Missing);
+        setting_row(ui, tr("Model source"), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.hyperlink_to("jasiek/ft8-nn · v5", nn_models::REPOSITORY);
+                if download.busy() {
+                    ui.spinner();
+                    ui.label(tr("Downloading…"));
+                } else if status != Ready {
+                    let label = match status {
+                        Invalid | MainOnly => RichText::new(tr("Repair models"))
+                            .color(ui.visuals().warn_fg_color)
+                            .strong(),
+                        _ => RichText::new(tr("Download models")),
+                    };
+                    let hint = tr("Download missing or damaged files from GitHub (up to 10.73 MB) and verify them.");
+                    if ui.button(label).on_hover_text(hint).clicked() {
+                        download.start(&prefs.nn_path);
+                    }
+                }
+            });
+            false
+        });
+        if !download.busy() {
+            let message = match download.error {
+                Some(reason) => Some(RichText::new(tr(reason)).color(ui.visuals().warn_fg_color)),
+                None if status == MainOnly => Some(
+                    RichText::new(tr("Screener missing or damaged"))
+                        .color(ui.visuals().warn_fg_color),
+                ),
+                None if status == Ready => Some(RichText::new(tr("ft8-nn v5 verified")).weak()),
+                None => None,
+            };
+            if let Some(text) = message {
+                setting_row(ui, "", |ui| {
+                    ui.add(egui::Label::new(text).wrap());
+                    false
+                });
+            }
+        }
+        enabled_before != prefs.hybrid_nn
+    }
+
+    pub(super) fn settings_tab_ui(&mut self, ui: &mut egui::Ui) -> bool {
         let locale = self.locale;
         let tr = |text| locale.text(text);
         let mut commit = false;
@@ -366,6 +441,9 @@ impl Ft8rsApp {
                             .on_hover_text(hint)
                             .changed()
                         });
+                        if self.preferences.mode == ft8rs::DecodeMode::Ft8 {
+                            commit |= self.nn_settings(ui, commit);
+                        }
                     }
                 });
             }

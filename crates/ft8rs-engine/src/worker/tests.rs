@@ -33,6 +33,7 @@ fn hybrid_supplemental_rows_are_displayed_without_seeding_a7() {
         ("CQ W1AW FN31", StreamDecodeProvenance::PlusCompatibility),
         ("CQ N0CAL EM48", StreamDecodeProvenance::CooperativeRecovery),
         ("CQ K7ABC CN87", StreamDecodeProvenance::Experiment),
+        ("CQ K8JAP KL45", StreamDecodeProvenance::Neural),
     ] {
         delivery
             .forward(
@@ -60,7 +61,7 @@ fn hybrid_supplemental_rows_are_displayed_without_seeding_a7() {
     }
     let snapshot = ron::to_string(history.a7_for_slot(&timestamp)).unwrap();
     assert!(snapshot.contains("CQ K1ABC FN42"));
-    for call in ["W9XYZ", "W1AW", "N0CAL", "K7ABC"] {
+    for call in ["W9XYZ", "W1AW", "N0CAL", "K7ABC", "K8JAP"] {
         assert!(!snapshot.contains(call));
     }
 }

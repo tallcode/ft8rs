@@ -18,6 +18,11 @@ pub fn normalize_rx_frequency(rx: f64, low: f64, high: f64) -> Result<f64, Strin
     Ok(if rx >= low && rx <= high { rx } else { 0.0 })
 }
 
+/// Verify the local FT8 Hybrid NN model without creating a session or running inference.
+pub fn validate_hybrid_nn_model(path: &std::path::Path) -> Result<(), &'static str> {
+    crate::decode::experiment::neural::read_model(path).map(drop)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

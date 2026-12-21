@@ -45,27 +45,24 @@
 
         <h3 id="ft8">About FT8</h3>
         <p>FT8 is an amateur-radio digital mode for weak-signal communication. It uses 15-second transmit/receive slots and short, structured messages to exchange callsigns, grid locators, signal reports and contact acknowledgements. It is intended for basic exchanges rather than voice or long conversations. See the <a href="https://wsjt.sourceforge.io/wsjtx-doc/wsjtx-main-3.0.0.html">official WSJT-X User Guide</a> for background.</p>
-
-        <h3 id="ft4">About FT4</h3>
-        <p>FT4 uses 7.5-second slots. Hybrid displays the original decodes first, then searches shifted time windows and the audio left after cancelling strong signals. The optional experimental decoder also searches for weak signals affected by fading and nonlinear frequency drift.</p>
       </section>
 
       <section aria-labelledby="sensitivity">
         <h2 id="sensitivity">Sensitivity comparison</h2>
-        <p>Both FT8 tests use the ft8.rs GUI profile defaults. AP is on and SWL is off in all five modes. WSJT-X+ and both Hybrid modes use compatibility recovery (Pc) and candidate retry (Pr). Both Hybrid modes use cross cancellation, and Hybrid + exp also enables the experimental decoder.</p>
+        <p>Both FT8 tests use the same six configurations with AP on and SWL off. WSJT-X+ and all three Hybrid configurations use compatibility recovery (Pc) and candidate retry (Pr). Hybrid also uses cross cancellation. The labels exp and NN indicate the experimental decoder and neural recovery with a local ft8-nn v5 model, respectively.</p>
         <h3 id="synthetic">FT8 synthetic data test</h3>
-        <p>We replayed the same 144 FT8 recordings with the five decoder configurations shown below. They cover stable weak signals and selected interference conditions, with known target messages, frequencies and timing.</p>
+        <p>Each configuration replayed the same 144 FT8 recordings. They cover stable weak signals and selected interference conditions, with known target messages, frequencies and timing.</p>
         <figure class="sensitivity-chart">
-          <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="348" alt="Of 144 test cases, WSJT-X recovered 50 targets, WSJT-X+ recovered 66 targets, JTDX recovered 30 targets, Hybrid recovered 66 targets, Hybrid + exp recovered 119 targets.">
+          <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="400" alt="Of 144 test cases, WSJT-X recovered 50 targets, WSJT-X+ recovered 66 targets, JTDX recovered 30 targets, Hybrid recovered 66 targets, Hybrid + exp recovered 119 targets, Hybrid + NN + exp recovered 125 targets.">
           <figcaption>The chart shows known targets recovered out of 144. Each 15-second input starts a fresh session.</figcaption>
         </figure>
         <p>Each recording combines a generated FT8 waveform (produced by an implementation based on WSJT-X's <code>gen_ft8wave.f90</code>) with synthetic noise, a continuous tone, or overlapping signals. The generator chooses target callsigns and grids independently. The original message, frequency and timing provide the reference for scoring. Another 48 recordings without target messages check for false decodes. The chart counts the 144 known targets. No incorrect messages were observed from any mode across these 192 recordings.</p>
         <p>These conditions were deliberately chosen for the experiment. In everyday reception, weak signals often face changing fading, drift and interference; they are rarely this stable or controlled. The increase shown here cannot be used to predict real-world decode rates, and it does not mean every receive slot will yield more messages.</p>
 
         <h3 id="recording">FT8 real recording test</h3>
-        <p>Each mode replays the same 19 slots in one continuous session. The reference set includes 11 additional messages accepted on manual review. Totals include reference matches and known errors, excluding pending rows.</p>
+        <p>All six configurations replayed the same 19 consecutive slots. The shared reference set includes 32 additional messages confirmed by manual review and 29 accepted based on contact history. Totals include reference matches and known errors and exclude unverified messages.</p>
         <figure class="sensitivity-chart">
-          <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="348" alt="Reviewed output rows from the long recording replay: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502.">
+          <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="400" alt="Reviewed output rows from the long recording replay: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502, Hybrid + NN + exp 547.">
         </figure>
         <div class="comparison-table-scroll">
           <table class="comparison-table">
@@ -76,10 +73,11 @@
               <tr><th scope="row">JTDX</th><td>455</td><td>453</td><td>2</td></tr>
               <tr><th scope="row">Hybrid</th><td>486</td><td>484</td><td>2</td></tr>
               <tr><th scope="row">Hybrid + exp</th><td>502</td><td>500</td><td>2</td></tr>
+              <tr><th scope="row">Hybrid + NN + exp</th><td>547</td><td>545</td><td>2</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="comparison-note">Both known errors in this replay came from the JTDX decode path. Standalone JTDX, Hybrid, and Hybrid + exp all produced the same two errors. The replay uses one JTDX partition, with counts tallied per slot.</p>
+        <p class="comparison-note">JTDX and all three Hybrid configurations produced the same two known errors from the JTDX path. Another 3 messages from Hybrid + NN + exp remain unverified. The replay used one JTDX partition and counted messages per slot.</p>
 
         <h3 id="ft4-synthetic">FT4 synthetic data test</h3>
         <p>The 237 known signals include weak stations down to −21 dB, overlapping signals, fading and nonlinear frequency drift. We require exact text, timing error below 40 ms and frequency error below 3 Hz.</p>
@@ -153,7 +151,8 @@
           <dd>
             Runs one WSJT-X+ path and two JTDX paths, then merges their results and removes duplicates. The primary WSJT-X+ path automatically uses compatibility recovery (Pc) and candidate retry (Pr), including the weak CQ search. The JTDX paths use the original audio and audio with automatic gain adjustment. Running these paths together uses more computing resources. Hybrid automatically runs <strong>cross cancellation (SIC)</strong>: it cancels an already decoded signal from a copy of the audio, then searches for messages that signal may have masked.
             <ul>
-              <li><strong>Experimental decoder:</strong> Off by default. Enable <strong>Exp. decoder</strong> in <strong>Settings → Decode</strong> to use the <strong>Hybrid + exp</strong> benchmark mode. It can recover weak signals affected by interference, fading or multipath. Baseline results appear first. Additional results may appear several seconds later. The live processing budget per slot is 10 seconds for FT8 and 5 seconds for FT4.</li>
+              <li><strong>Experimental decoder (exp)</strong> is off by default. Enable <strong>Exp. decoder</strong> in <strong>Settings → Decode</strong> to recover weak signals affected by interference, fading or multipath. Baseline results appear first. Additional results may appear several seconds later. The live processing budget per slot is 10 seconds for FT8 and 5 seconds for FT4.</li>
+              <li><strong>Neural network (NN)</strong> is off by default. You can enable NN independently after loading the ft8-nn v5 model.</li>
             </ul>
           </dd>
           <dt>DX</dt>
@@ -187,7 +186,7 @@
     </main>
 
     <footer>
-      <p><a href="https://github.com/tallcode/ft8rs">GitHub</a> · <a href="https://wsjtx.github.io/wsjtx/index.html">WSJT-X website</a> · <a href="https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf">Technical reference</a> · GPL-3.0-only</p>
+      <p><a href="https://github.com/tallcode/ft8rs">GitHub</a> · <a href="https://github.com/jasiek/ft8-nn">ft8-nn</a> · <a href="https://wsjtx.github.io/wsjtx/index.html">WSJT-X website</a> · <a href="https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf">Technical reference</a> · GPL-3.0-only</p>
     </footer>
   </body>
 </html>

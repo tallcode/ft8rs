@@ -14,7 +14,7 @@ window with eight pages:
 |---|---|
 | General | My Station (Callsign and Grid), Display (Language) |
 | Audio | Input device, channel, input level and capture discontinuity count |
-| Decode | Mode, profile, SWL and the Hybrid experimental decoder |
+| Decode | Mode, profile, SWL, Hybrid experimental decoder and FT8 NN recovery |
 | Frequency | Lower and upper audio-frequency bounds |
 | Compare | Listen to UDP, listener address and frequency matching tolerance |
 | Output | Outgoing UDP decode reports, host and port |
@@ -168,6 +168,48 @@ the experimental decoder either off or on.
 The two JTDX variants are one algorithm family for evidence accounting. Enable
 the experimental decoder to use the **Hybrid + exp** mode from the benchmarks.
 
+### Optional NN recovery for FT8 Hybrid
+
+Under **Settings → Decode**, select **FT8** and **Hybrid**. The GUI checks for
+[ft8-nn v5](https://github.com/jasiek/ft8-nn/tree/de15e4b282a570567ef390f794e3dc02dda01c24/models/v5)
+automatically. If needed, click **Download models** or **Repair models**.
+After verification, turn on **Neural network (NN)**. It is off by default
+and works independently of **Exp. decoder**.
+
+The application ships without weights. Only a click on a model download or
+repair button starts a transfer from the author's GitHub repository (up to
+10.73 MB). The GUI reuses verified files, checks each download's size and
+SHA-256 digest, and installs the models in `models/ft8-nn/v5/` next to the
+executable or, if that fails, under the application's settings directory.
+It also recognizes the previous settings location and previously saved model
+paths. No folder selection is needed. The GUI checks the files again after
+installation, when you reopen **Decode** settings and when you enable NN.
+
+The main model `ft8nn.onnx` is required. If the optional `screener.onnx` is
+missing or invalid, **Repair models** restores candidate filtering. The main
+model can still run without it, but later passes may have less time. If you
+repair the screener during reception, turn NN off and on to reload both
+files in a new session. FT4 hides these controls and skips model checks and
+inference. Returning to FT8 Hybrid restores the saved preference if the model
+is still available.
+
+The neural search starts with the final FT8 stage. It runs alongside the
+other receivers, which keep delivering their results. Live reception budgets
+about three seconds for neural search. File replay allows up to ten seconds.
+Search stops at checkpoints and earlier paths have priority during duplicate
+removal, so an additional message can appear after the search budget expires.
+
+Only additional messages carry the display suffix `NN`. Existing signals keep
+their original source. The suffix stays out of the FT8 message and UDP reports.
+A missing or incompatible model leaves the other Hybrid paths available.
+For the CLI, pass the model path explicitly. Invalid paths produce a startup error.
+
+```sh
+ft8rs-cli file recording.wav --start-time 120000 --profile hybrid --hybrid-nn-model /path/to/ft8nn.onnx
+```
+
+### DX and source annotations
+
 For a deeper search near a target station's RX audio frequency, use **DX**.
 Select it in **Settings → Decode → Profile**, enter the target in the main
 window's **Callsign** field and set **RX** to its audio frequency in Hz if known.
@@ -184,6 +226,7 @@ rows supply weak hints rather than independent confirmation.
 Plus compatibility and candidate retry results carry `Pc` and `Pr` in the
 GUI and CLI. The GUI also uses `sic` for isolated cancellation recovery,
 `ctx` for DX context recovery and `exp` for the opt-in Hybrid experimental receiver.
+Both the GUI and CLI use `NN` for additional FT8 Hybrid neural results.
 WSJT-X+ and the primary path in both Hybrid modes also use `Pr` for standard
 CQ messages recovered by the same weak-CQ search. This search can use audio
 from the same sequence 30 seconds earlier.
@@ -280,6 +323,7 @@ The file command writes console results; UDP output options are monitor-only.
 | `--swl` | | Both | JTDX SWL; both JTDX paths in Hybrid; DX manages its own policy |
 | `--jtdx-threads` | | Both | FT8 only. Use 1–24 logical partitions (default 1) or 0 for automatic selection. |
 | `--nagain` | | Both | FT8 only. Explicit RX-focused decoding for WSJT-X, WSJT-X+, JTDX and Hybrid. DX chooses its own focused passes. |
+| `--hybrid-nn-model PATH` | | Both | Use a verified local v5 model for FT8 Hybrid only |
 | `--hybrid-experiment` | | Both | Enable additional weak-signal and interference recovery with `--profile hybrid` |
 | `--udp` | `-u` | Monitor | Enable outgoing decode reports; default off |
 | `--udp-host` / `--udp-port` | `-o` / `-p` | Monitor | Destination, default `127.0.0.1:2238` |

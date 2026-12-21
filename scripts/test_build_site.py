@@ -166,11 +166,24 @@ class BuildSiteTests(unittest.TestCase):
                     table = re.search(r'<table class="comparison-table">(.*?)</table>', html, re.S)
                     self.assertIsNotNone(table)
                     self.assertEqual(re.findall(r'<th scope="col">([^<]+)</th>', table[1]), expected)
-                    rows = re.findall(r'<tr><th scope="row">[^<]+</th>(.*?)</tr>', table[1])
-                    self.assertEqual(len(rows), 5)
-                    for row in rows:
+                    rows = re.findall(r'<tr><th scope="row">([^<]+)</th>(.*?)</tr>', table[1])
+                    modes = ["WSJT-X", "WSJT-X+", "JTDX", "Hybrid", "Hybrid + exp", "Hybrid + NN + exp"]
+                    self.assertEqual([name for name, _ in rows], modes)
+                    totals = []
+                    for _, row in rows:
                         total, matches, errors = map(int, re.findall(r"<td>(\d+)</td>", row))
                         self.assertEqual(total, matches + errors)
+                        totals.append(total)
+                    self.assertNotIn('<h3 id="ft4">', html)
+                    for chart in ("synthetic", "recording", "ft4-synthetic", "ft4-recording"):
+                        svg = ElementTree.parse(output / f"{chart}.svg")
+                        labels = svg.findall(".//{*}text[@class='label']")
+                        values = svg.findall(".//{*}text[@class='value']")
+                        expected_modes = modes[:-1] if chart.startswith("ft4-") else modes
+                        self.assertEqual([label.text for label in labels], expected_modes)
+                        self.assertEqual(len(values), len(labels))
+                        if chart == "recording":
+                            self.assertEqual([int(v.text) for v in values], totals)
 
     def test_unpublished_and_prerelease_versions_cannot_replace_existing_page(self):
         with tempfile.TemporaryDirectory() as directory:

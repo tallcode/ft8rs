@@ -13,8 +13,9 @@ ft8rs 库把接收模式和解码方案分开选择。[DecodeMode](../../crates/
 | [WSJT-X](WSJTX.md) | 经典分阶段接收 | 6.048 秒原版窗口 | [lib_wsjtx](../../crates/ft8rs-core/src/decode/lib_wsjtx/README.md) |
 | [JTDX](JTDX.md) | 独立搜索与历史，支持逻辑频段划分 | 6.144 秒原版窗口，独立时间偏移状态 | [lib_jtdx](../../crates/ft8rs-core/src/decode/lib_jtdx/README.md) |
 | [WSJT-X+](WSJTX_PLUS.md) | 兼容恢复和候选重试 | 原版结果加末窗重试 | [lib_wsjtx_plus](../../crates/ft8rs-core/src/decode/lib_wsjtx_plus/README.md) |
-| [Hybrid](HYBRID.md) | Plus 与两路 JTDX 协作 | 顺序交付三路原版结果，再隔离恢复 | [hybrid](../../crates/ft8rs-core/src/decode/hybrid/README.md) |
+| [Hybrid](HYBRID.md) | Plus 与两路 JTDX 协作，可选 NN 补解 | 顺序交付三路原版结果，再隔离恢复 | [hybrid](../../crates/ft8rs-core/src/decode/hybrid/README.md) |
 | [Hybrid + exp](HYBRID_EXP.md) | 单时隙接收、末端 AP、衰落补偿和波形恢复 | 相干弱信号搜索、重叠恢复和频漂跟踪 | [experiment](../../crates/ft8rs-core/src/decode/experiment/README.md) |
+| [Hybrid 的 NN 补解](HYBRID.md#可选的-nn-补解) | 独立盲搜、私有相消、同频重试和历史辅助 | 不加载模型 | [神经网络接收分支](../../crates/ft8rs-core/src/decode/experiment/README.md#neural-receiver) |
 | [DX](DX.md) | 围绕目标呼号组织监听和恢复 | 不支持 | [dx](../../crates/ft8rs-core/src/decode/dx/README.md) |
 
 ## 从 PCM 到回调
@@ -41,7 +42,7 @@ ft8rs 库把接收模式和解码方案分开选择。[DecodeMode](../../crates/
 ## 维护分工
 
 - 原版对齐变更独立核对上游行为。增强方案不得修改原版数学运算、阈值、候选顺序或 AP 调度。
-- 延伸 Plus 自身搜索、解调与恢复的工作归 Plus。Hybrid 和 DX 只负责调用既有能力、选择任务、管理状态和交付结果。独立自研接收算法由 Hybrid 的可选 exp 分支承担。
+- 延伸 Plus 自身搜索、解调与恢复的工作归 Plus。Hybrid 和 DX 只负责调用既有能力、选择任务、管理状态和交付结果。Hybrid 的补充接收算法归 experiment 模块，exp 和 FT8 NN 分别启用。
 - 各路会话独立持有可变状态。恢复使用隔离状态和音频副本，不回灌原版 AP、哈希或呼号记忆。未知来源保持未知。同族路径、重复重试及恢复结果不能制造独立确认。
 - 保留旧消息，单独报告丢失、新增、错误和未确认结果。新能力先验证再接入，更新对应模块说明、方案页和回归覆盖。详见[解码变更审查](../DEVELOPMENT.md#decoder-change-review)。
 

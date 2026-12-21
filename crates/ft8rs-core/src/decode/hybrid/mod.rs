@@ -24,6 +24,7 @@ mod field;
 pub(crate) mod ft4;
 mod tail;
 use crate::decode::experiment::field::{Cache, Stage};
+use crate::decode::experiment::neural;
 mod report;
 mod shared;
 pub use crate::decode::experiment::ExperimentDiagnostics;
@@ -66,6 +67,10 @@ pub struct HybridSlotDiagnostics {
     pub rejected_seeds: usize,
     pub elapsed: Duration,
     pub experiment: ExperimentDiagnostics,
+    /// End of NN computation, independent of callback priority.
+    pub nn_finish: Option<Duration>,
+    pub nn_error: Option<String>,
+    pub nn_screener: bool,
 }
 
 enum WorkerEvent {
@@ -207,6 +212,7 @@ pub struct HybridStreamDecodeSession {
     last_evidence_store: SharedEvidenceStore,
     active_call_context: ActiveCallContext,
     field_history: field::History,
+    neural: Option<Box<neural::Receiver>>,
     diagnostics: HybridSlotDiagnostics,
 }
 
@@ -225,6 +231,7 @@ impl HybridStreamDecodeSession {
             last_evidence_store: SharedEvidenceStore::new(),
             active_call_context: ActiveCallContext::new(4),
             field_history: field::History::default(),
+            neural: None,
             diagnostics: HybridSlotDiagnostics::default(),
         }
     }
@@ -569,6 +576,34 @@ impl HybridStreamDecodeSession {
                 });
                 let _ = agc_tx.send(WorkerEvent::AgcDone(result));
             });
+            // NN runs in isolation. Queue its hits until earlier paths have
+            // established the representatives for this slot.
+            let nn_worker = config
+                .hybrid_nn_model
+                .as_deref()
+                .filter(|_| {
+                    config.profile == DecodeProfile::Hybrid
+                        && config.mode == crate::DecodeMode::Ft8
+                        && within_budget()
+                })
+                .map(|path| {
+                    let (send, rows) = mpsc::channel();
+                    let receiver = &mut self.neural;
+                    let config = &config;
+                    let done = scope.spawn(move || {
+                        let result = guard_worker(|| {
+                            let model = match receiver {
+                                Some(model) => model,
+                                None => receiver.insert(Box::new(neural::Receiver::load(path)?)),
+                            };
+                            model.receive(samples, config, timestamp, field_deadline, |row| {
+                                let _ = send.send(row);
+                            })
+                        });
+                        (result, clock.elapsed())
+                    });
+                    (rows, done)
+                });
             // Blind reception has no dependency on a native snapshot.
             let field_worker = (stage >= Stage::Shared && within_budget()).then(|| {
                 field::launch(
@@ -1112,7 +1147,32 @@ impl HybridStreamDecodeSession {
                     }
                 }
             }
+            if let Some((rows, done)) = nn_worker {
+                // The supervised path normally forwards repeats. NN must only
+                // emit new signals, and never provide an A7 or SIC seed.
+                ledger.forward_duplicates(false);
+                for row in rows {
+                    if first_error.is_none() && output_error.is_none() && agc_error.is_none() {
+                        publish(
+                            &mut ledger,
+                            SignalSource::Recovery,
+                            &row,
+                            StreamDecodeProvenance::Neural,
+                            &mut output_error,
+                            &mut on_decode,
+                        );
+                    }
+                }
+                match done.join() {
+                    Ok((result, at)) => {
+                        diagnostics.nn_finish = Some(at);
+                        diagnostics.nn_error = result.err();
+                    }
+                    Err(_) => diagnostics.nn_error = Some("NN worker failed".into()),
+                }
+            }
         });
+        diagnostics.nn_screener = self.neural.as_ref().is_some_and(|m| m.has_screener());
         let baseline = baseline.unwrap_or_default();
         let w_rows = w_rows.unwrap_or_default();
         let j_rows = j_rows.unwrap_or_default();
@@ -1299,7 +1359,9 @@ fn provenance_from_stream(provenance: StreamDecodeProvenance) -> Provenance {
         StreamDecodeProvenance::ContextRecovery
         | StreamDecodeProvenance::PlusCompatibility
         | StreamDecodeProvenance::CandidateRetry => Provenance::ImportedMemory,
-        StreamDecodeProvenance::Experiment => Provenance::Experiment,
+        StreamDecodeProvenance::Experiment | StreamDecodeProvenance::Neural => {
+            Provenance::Experiment
+        }
         StreamDecodeProvenance::Regular => Provenance::Regular,
         StreamDecodeProvenance::ApMask => Provenance::ApMask,
         StreamDecodeProvenance::A7Memory => Provenance::A7Memory,

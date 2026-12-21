@@ -45,27 +45,24 @@
 
         <h3 id="ft8">FT8 简介</h3>
         <p>FT8 是业余无线电中用于弱信号通信的一种数字模式。它以 15 秒为一个收发时隙，通过简短、结构化的消息交换呼号、网格位置、信号报告和通联确认，适合在信号较弱时进行基本信息交流。它不是语音模式，也不是用来长篇聊天的。更多背景可阅读 <a href="https://wsjt.sourceforge.io/wsjtx-doc/wsjtx-main-3.0.0.html">WSJT-X 官方用户指南</a>。</p>
-
-        <h3 id="ft4">FT4 简介</h3>
-        <p>FT4 每个时隙为 7.5 秒。Hybrid 先显示原版解码结果，再移动接收时间窗口重试，并在抵消强台信号后搜索被遮住的弱台。开启实验解码器后，还会尝试恢复受衰落和非线性频漂影响的弱信号。</p>
       </section>
 
       <section aria-labelledby="sensitivity">
         <h2 id="sensitivity">灵敏度对比</h2>
-        <p>两项 FT8 测试均按 ft8.rs 的 GUI 档位默认值回放。五档均开启 AP，SWL 关闭。WSJT-X+ 和两档 Hybrid 均开启兼容恢复（Pc）和候选重试（Pr）。两档 Hybrid 都启用交叉抵消，Hybrid + exp 额外开启实验解码器。</p>
+        <p>两项 FT8 测试使用相同的六种配置，均开启 AP、关闭 SWL。WSJT-X+ 和三种 Hybrid 配置均开启兼容恢复（Pc）和候选重试（Pr）。Hybrid 同时启用交叉抵消。配置名中的 exp 表示实验解码器，NN 表示使用本地 ft8-nn v5 模型补解。</p>
         <h3 id="synthetic">FT8 合成音频测试</h3>
-        <p>用下方五种解码配置重放同一批 144 组 FT8 音频，测试稳定弱信号和几种干扰条件。每组音频的目标消息、频率和时间均已知。</p>
+        <p>每种配置回放相同的 144 组 FT8 音频，测试稳定弱信号和几种干扰条件。每组音频的目标消息、频率和时间均已知。</p>
         <figure class="sensitivity-chart">
-          <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="348" alt="144 组测试中，WSJT-X 解出 50 组、WSJT-X+ 解出 66 组、JTDX 解出 30 组、Hybrid 解出 66 组、Hybrid + exp 解出 119 组。">
+          <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="400" alt="144 组测试中，WSJT-X 解出 50 组、WSJT-X+ 解出 66 组、JTDX 解出 30 组、Hybrid 解出 66 组、Hybrid + exp 解出 119 组、Hybrid + NN + exp 解出 125 组。">
           <figcaption>图中是解出的已知目标数，满分为 144。每组 15 秒音频均新建会话。</figcaption>
         </figure>
         <p>测试音频把 FT8 消息波形（参照 WSJT-X 的 <code>gen_ft8wave.f90</code> 实现生成）与合成噪声、持续单音或重叠信号混合。目标呼号和网格由脚本分别生成，以编码前的消息、频率和时间核对解码结果。另有 48 组无目标消息的对照音频用于检查误码，图中只统计 144 个已知目标。在这 192 组测试中，各模式均未观察到错误消息。</p>
         <p>这是一组有意挑选的实验条件。日常接收中，弱信号往往会同时受到变化的衰落、漂移和干扰影响，很少有这样稳定、可控的信号。因此，图中的提升不能推算为实际使用时的解码率，也不保证每一轮都能多收到消息。</p>
 
         <h3 id="recording">FT8 真实录音回放</h3>
-        <p>各模式连续回放同一段录音的 19 个时隙，统一使用补充了 11 条人工认可消息的参考集。图表总数为参考命中与已知误码之和，待核消息不计入。</p>
+        <p>六种配置连续回放同一段录音的 19 个时隙，使用同一份参考集，其中补充了 32 条人工确认的消息和 29 条根据通联上下文采纳的消息。图表总数为参考命中与已知误码之和，待核消息不计入。</p>
         <figure class="sensitivity-chart">
-          <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="348" alt="长录音回放中已核对的输出行数：WSJT-X 434、WSJT-X+ 468、JTDX 455、Hybrid 486、Hybrid + exp 502。">
+          <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="400" alt="长录音回放中已核对的输出行数：WSJT-X 434、WSJT-X+ 468、JTDX 455、Hybrid 486、Hybrid + exp 502、Hybrid + NN + exp 547。">
         </figure>
         <div class="comparison-table-scroll">
           <table class="comparison-table">
@@ -76,10 +73,11 @@
               <tr><th scope="row">JTDX</th><td>455</td><td>453</td><td>2</td></tr>
               <tr><th scope="row">Hybrid</th><td>486</td><td>484</td><td>2</td></tr>
               <tr><th scope="row">Hybrid + exp</th><td>502</td><td>500</td><td>2</td></tr>
+              <tr><th scope="row">Hybrid + NN + exp</th><td>547</td><td>545</td><td>2</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="comparison-note">本次回放中的两条已知误码均来自 JTDX 解码路径。单独运行 JTDX、Hybrid 和 Hybrid + exp 时，出现的是同样的两条误码。回放使用1 个 JTDX 分区，按时隙计数。</p>
+        <p class="comparison-note">JTDX 和三种 Hybrid 配置出现了相同的两条已知误码，均来自 JTDX 路径。Hybrid + NN + exp 另有 3 条待核消息。回放使用 1 个 JTDX 分区，按时隙计数。</p>
 
         <h3 id="ft4-synthetic">FT4 合成音频测试</h3>
         <p>237 个已知目标涵盖低至 −21 dB 的弱信号、强弱台频谱重叠、衰落和非线性频漂。只有消息正文完全一致、时间误差小于 40 毫秒、频率误差小于 3 Hz 才计为命中。</p>
@@ -153,7 +151,8 @@
           <dd>
             同时运行一路 WSJT-X+ 和两路 JTDX 解码，再合并结果、去除重复消息。WSJT-X+ 主路自动启用兼容恢复（Pc）和候选重试（Pr），也会复查弱 CQ。两路 JTDX 分别使用原始音频和自动增益调整后的音频。这种组合会使用更多计算资源。Hybrid 会自动执行<strong>交叉抵消（SIC）</strong>：在音频副本中抵消已解出的信号，再搜索可能被它遮住的消息。
             <ul>
-              <li><strong>实验解码器：</strong>默认关闭。在<strong>设置 → 解码</strong>中开启后，即可使用评测中的 <strong>Hybrid + exp</strong> 档，尝试恢复受干扰、衰落或多径传播影响的弱信号。基础结果先显示，补充结果可能晚几秒出现。实时解码每轮的处理时限为 FT8 10 秒、FT4 5 秒。</li>
+              <li><strong>实验解码器（exp）</strong>默认关闭。可在<strong>设置 → 解码</strong>中开启，尝试恢复受干扰、衰落或多径传播影响的弱信号。基础结果先显示，补充结果可能晚几秒出现。实时解码每轮的处理时限为 FT8 10 秒、FT4 5 秒。</li>
+              <li><strong>神经网络（NN）</strong>默认关闭。加载 ft8-nn v5 模型后可单独开启。</li>
             </ul>
           </dd>
           <dt>DX</dt>
@@ -187,7 +186,7 @@
     </main>
 
     <footer>
-      <p><a href="https://github.com/tallcode/ft8rs">GitHub</a> · <a href="https://wsjtx.github.io/wsjtx/index.html">WSJT-X 官网</a> · <a href="https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf">技术资料</a> · GPL-3.0-only</p>
+      <p><a href="https://github.com/tallcode/ft8rs">GitHub</a> · <a href="https://github.com/jasiek/ft8-nn">ft8-nn</a> · <a href="https://wsjtx.github.io/wsjtx/index.html">WSJT-X 官网</a> · <a href="https://wsjt.sourceforge.io/FT4_FT8_QEX.pdf">技术资料</a> · GPL-3.0-only</p>
     </footer>
   </body>
 </html>

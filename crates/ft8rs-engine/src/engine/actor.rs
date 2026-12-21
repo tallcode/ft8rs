@@ -271,6 +271,9 @@ pub(crate) fn decode_actor(
                             },
                         );
                         if let ProfileStreamDecodeSession::Hybrid(session) = p {
+                            if let Some(error) = &session.last_diagnostics().nn_error {
+                                log::warn!("Hybrid NN skipped: {error}");
+                            }
                             log::info!(target: "ft8rs_engine::engine",
                                 "Hybrid slot {}: experiment_enabled={} samples={} diagnostics={:?}",
                                 timestamp.format_time(),

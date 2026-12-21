@@ -36,6 +36,11 @@ Small devices with limited processing power are outside the supported scope.
   FT4 experiment tracks slow and fast fading, compensates for linear and
   quadratic drift, and checks ambiguous CQ messages and signal reports
   against the received waveform.
+- **FT8 Hybrid** can also use [NN recovery](docs/USAGE.md#optional-nn-recovery-for-ft8-hybrid)
+  with a local ft8-nn v5 model. It is off by default and works independently
+  of the experimental decoder. The application ships without model weights.
+  The GUI detects local models and offers a one-click download from
+  [ft8-nn](https://github.com/jasiek/ft8-nn) when files are missing or damaged.
 
 ## Build and start
 
@@ -70,10 +75,11 @@ runtime copy.
 
 ### FT8 benchmarks
 
-Both replays use the ft8.rs GUI profile defaults with AP on and SWL off.
-WSJT-X+ and both Hybrid modes enable compatibility recovery (`Pc`) and candidate
-retry (`Pr`). Both Hybrid modes use cross cancellation. Hybrid + exp also
-enables the experimental decoder.
+Both FT8 tests use six configurations with AP on and SWL off.
+WSJT-X+ and all three Hybrid configurations enable compatibility recovery
+(`Pc`) and candidate retry (`Pr`). Hybrid also uses cross cancellation.
+`exp` enables the experimental decoder and `NN` adds neural recovery with
+the local ft8-nn v5 model.
 
 #### Synthetic data test
 
@@ -81,7 +87,7 @@ Each mode replays the same 144 synthetic FT8 recordings under selected
 weak-signal and interference conditions. The test scores known targets by
 message, frequency and timing.
 
-![Known targets recovered out of 144: WSJT-X 50, WSJT-X+ 66, JTDX 30, Hybrid 66, Hybrid + exp 119.](site/synthetic.svg)
+![Known targets recovered out of 144: WSJT-X 50, WSJT-X+ 66, JTDX 30, Hybrid 66, Hybrid + exp 119, Hybrid + NN + exp 125.](site/synthetic.svg)
 
 *Each 15-second input starts a fresh session.*
 
@@ -91,10 +97,11 @@ incorrect message. The recovery rates apply to these controlled conditions.
 #### Real recording test
 
 Each mode replays the same 19 consecutive slots in one continuous session.
-All modes use the same reference set, including 11 messages added after manual
-review. Totals include reference matches and known errors, excluding pending rows.
+All modes use the same reference set, including 32 additional messages confirmed
+by manual review and 29 accepted based on contact history. Totals include
+reference matches and known errors, excluding pending rows.
 
-![Reviewed recording outputs: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502.](site/recording.svg)
+![Reviewed recording outputs: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502, Hybrid + NN + exp 547.](site/recording.svg)
 
 | Mode | Total | Reference matches | Known errors |
 |---|---:|---:|---:|
@@ -103,9 +110,12 @@ review. Totals include reference matches and known errors, excluding pending row
 | JTDX | 455 | 453 | 2 |
 | Hybrid | 486 | 484 | 2 |
 | Hybrid + exp | 502 | 500 | 2 |
+| Hybrid + NN + exp | 547 | 545 | 2 |
 
-JTDX, Hybrid and Hybrid + exp produced the same two known errors through the
-JTDX path. The replay uses one JTDX partition. Results can vary with the callsign database.
+JTDX and all three Hybrid configurations produced the same two known errors
+through the JTDX path. The table excludes 3 unverified messages from
+Hybrid + NN + exp. The replay uses one JTDX partition. Results can vary
+with the callsign database.
 
 [Homepage comparison](https://ft8.rs/en/#sensitivity)
 
@@ -241,6 +251,9 @@ target/release/ft8rs-cli monitor --device "VB-Cable A" --channel mono --profile 
 # Decode your own timestamped recording
 target/release/ft8rs-cli file 261103_120000.wav
 
+# Include optional FT8 Hybrid recovery with a local v5 model
+target/release/ft8rs-cli file 261103_120000.wav --profile hybrid --hybrid-nn-model /path/to/ft8nn.onnx
+
 # Monitor FT4 or replay a local FT4 recording
 target/release/ft8rs-cli monitor --device 0 --mode ft4 --profile hybrid
 target/release/ft8rs-cli file 261103_120007.5.wav --mode ft4 --profile hybrid --hybrid-experiment
@@ -284,7 +297,9 @@ Hybrid and DX combine existing native capabilities in the orchestration layer.
 Their sessions keep independent hash books, AP memory and residuals. Unknown
 native provenance stays unknown; recovered messages do not become independent
 confirmation. GUI markers `sic`, `ctx` and `exp` identify recovery and
-experimental results; unknown native provenance has no visible tag.
+experimental results. The GUI and CLI mark additional neural decodes with
+`NN`. These markers stay out of message text and UDP reports.
+Unknown native provenance has no visible tag.
 
 FT8 JTDX defaults to **one logical frequency partition**, including its two Hybrid
 paths. CLI `--jtdx-threads 0` explicitly enables CPU-dependent automatic selection.

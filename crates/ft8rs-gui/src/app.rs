@@ -23,6 +23,7 @@ mod decode_log;
 mod decode_table;
 mod dialogs;
 mod menu;
+mod nn_models;
 mod preferences;
 mod settings_view;
 mod updates;
@@ -32,6 +33,19 @@ use decode_log::{external_decode_row, local_decode_row, DecodeLog};
 use dialogs::DialogFocus;
 use menu::{profile_label, NativeMenu};
 use preferences::{parse_port, Preferences, SettingsTab};
+
+fn https_agent(timeout: Duration) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .max_redirects(0)
+        .timeout_global(Some(timeout))
+        .build()
+        .new_agent()
+}
 
 /// Cooperative input budget; final batch compaction happens once afterwards.
 const EVENT_BUDGET: Duration = Duration::from_millis(2);
@@ -93,6 +107,7 @@ pub struct Ft8rsApp {
     copyright_open: bool,
     tab: SettingsTab,
     update_check: updates::Check,
+    nn_download: nn_models::Download,
 
     menu_events: Receiver<muda::MenuEvent>,
 
@@ -187,6 +202,7 @@ impl Ft8rsApp {
             copyright_open: false,
             tab: SettingsTab::General,
             update_check: Default::default(),
+            nn_download: Default::default(),
             menu_events,
             native_menu,
             menu_synced,
@@ -248,6 +264,7 @@ impl Ft8rsApp {
             self.open_settings();
             return;
         }
+        self.preferences.refresh_enabled_nn();
         let state = match self.preferences.build_state(&self.devices) {
             Ok(state) => state,
             Err(err) => {
@@ -283,6 +300,14 @@ impl Ft8rsApp {
         if self.dx_needs_hiscall() {
             self.error = Some("DX requires a target callsign.".to_string());
             return; // would be invalid; leave the running session as-is
+        }
+        // Quick menu switches bypass the settings panel. Recheck when
+        // entering FT8 Hybrid with a saved preference, even during capture.
+        if self.monitor.submitted_state.as_ref().is_some_and(|state| {
+            state.config.mode != self.preferences.mode
+                || state.config.profile != self.preferences.profile
+        }) {
+            self.preferences.refresh_enabled_nn();
         }
         let desired = match self.preferences.build_state(&self.devices) {
             Ok(state) => state,
@@ -525,6 +550,16 @@ impl eframe::App for Ft8rsApp {
         self.pump_events(ctx);
         self.pump_clock_sync();
         self.update_check.poll();
+        if let Some(path) = self.nn_download.poll() {
+            self.preferences.nn_path = path;
+            let active = self.preferences.hybrid_nn
+                && self.preferences.mode == ft8rs::DecodeMode::Ft8
+                && self.preferences.profile == DecodeProfile::Hybrid;
+            self.preferences.check_nn_model();
+            if active {
+                self.apply_if_changed();
+            }
+        }
         match self.debug_info.poll() {
             Ok(Some(path)) if self.debug_info.active() => self.debug_result = Some(Ok(path)),
             Ok(_) => {}

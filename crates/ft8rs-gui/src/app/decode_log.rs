@@ -249,6 +249,7 @@ fn provenance_tag(provenance: StreamDecodeProvenance) -> &'static str {
         StreamDecodeProvenance::PlusCompatibility => "Pc",
         StreamDecodeProvenance::CandidateRetry => "Pr",
         StreamDecodeProvenance::Experiment => "exp",
+        StreamDecodeProvenance::Neural => "NN",
         StreamDecodeProvenance::A7Memory => "a7",
         StreamDecodeProvenance::ApMask => "ap",
         StreamDecodeProvenance::WsjtxAp(ap_type) => ap_type.annotation(),

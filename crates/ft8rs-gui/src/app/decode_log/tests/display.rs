@@ -612,3 +612,24 @@ fn ft4_half_slots_do_not_fold_into_each_other_or_ft8() {
         "------ 1970-01-01 - 00:00:37.5 UTC - FT4 ------"
     );
 }
+
+#[test]
+fn neural_annotation_stays_outside_payload() {
+    let row = ft8rs_engine::protocol::DecodeRecord {
+        mode: ft8rs::DecodeMode::Ft8,
+        timestamp: ft8rs::SlotTimestamp::parse("120000").unwrap(),
+        row: ft8rs::stream::StreamDecodedMessage {
+            freq: 321.125,
+            dt: 0.335,
+            snr: -22.,
+            msg: "CQ K8JAP KL45".into(),
+            sync: 0.,
+            itone: [0; 79],
+        },
+        provenance: StreamDecodeProvenance::Neural,
+        stage: ft8rs_engine::protocol::DecodeStage::Final,
+    };
+    assert!(local_decode_text(&row, None).ends_with(" NN"));
+    assert_eq!(row.row.msg, "CQ K8JAP KL45");
+    assert_eq!(clean_message("TEST NN"), "TEST NN");
+}

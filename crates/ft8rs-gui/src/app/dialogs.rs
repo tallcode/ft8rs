@@ -85,6 +85,7 @@ impl Ft8rsApp {
         }
     }
 
+    // Keep the About window and its credits in English for every UI language.
     pub(super) fn about_window(&mut self, ctx: &egui::Context) {
         if !self.about_open {
             return;
@@ -96,7 +97,7 @@ impl Ft8rsApp {
         ctx.show_viewport_immediate(
             viewport_id,
             egui::ViewportBuilder::default()
-                .with_title(self.locale.text("About ft8.rs"))
+                .with_title("About ft8.rs")
                 .with_inner_size([440.0, 500.0])
                 .with_resizable(false)
                 .with_minimize_button(false)
@@ -113,7 +114,7 @@ impl Ft8rsApp {
                     .show(vctx, |ui| {
                         ui.style_mut().override_font_id = Some(egui::FontId::monospace(12.0));
                         ui.spacing_mut().item_spacing.y = 4.0;
-                        // Scroll the credits in case fonts/translations overflow the window.
+                        // Scroll the credits if they overflow the window.
                         egui::ScrollArea::vertical()
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
@@ -209,6 +210,15 @@ impl Ft8rsApp {
                                             ui.add_space(4.0);
                                         }
                                         ui.add_space(4.0);
+                                        ui.label(RichText::new("Neural network models").strong());
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.hyperlink_to(
+                                                "ft8-nn v5",
+                                                super::nn_models::REPOSITORY,
+                                            );
+                                            ui.label("by jasiek and contributors");
+                                        });
+                                        ui.add_space(8.0);
                                         ui.label(RichText::new("Also built with").strong());
                                         ui.add_space(4.0);
                                         for (name, role) in ft8rs::about::LIBRARIES {

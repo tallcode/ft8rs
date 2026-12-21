@@ -1,7 +1,8 @@
 # Hybrid supplementary receiver
 
-The ft8rs library exposes this receiver through `DecodeProfile::Hybrid` with
-`StreamDecodeConfig.hybrid_experiment` enabled. The option defaults to off.
+The ft8rs library exposes these receivers through `DecodeProfile::Hybrid`.
+The exp receiver uses `StreamDecodeConfig.hybrid_experiment`. The FT8 neural
+receiver uses `hybrid_nn_model` independently. Both default to off.
 The module has no standalone profile or public decoder entry point.
 
 ## Receive flow
@@ -65,6 +66,26 @@ Require signal support across the whole frame and in each half. For
 hinted decodes, also score the untouched data symbols. Marginalize every
 symbol containing even one hinted bit. The upper bound for this check
 must sum over these tones on the outgoing transition as well.
+
+### Neural receiver
+
+[RTen](neural/mod.rs) uses SHA-256 pinned v5 exports. Check the bytes
+before [lowering the fused attention operators](neural/model.rs) in memory.
+The [front end](neural/signal.rs) first searches up to 80 Costas peaks
+without prefiltering. Then it explores additional time tracks, refines two
+possible sync points and optionally screens weaker candidates with the
+adjacent v5 screener. Within the deadline it searches up to four rounds
+with [private cancellation](neural/cancel.rs), followed by co-channel,
+local refinement and history retries. Each batch of up to 16 candidates supplies 79 × 48 features per
+candidate. The 174 soft values feed the original FT8 FEC and protocol routines
+via [direct and assisted checks](neural/fec.rs). Re-encode each accepted
+codeword. Allow CQ hints when AP is enabled. Only full AP can use prior
+messages and soft combining. [Memory](neural/memory.rs) stores direct
+observations for up to six same-parity cycles and combines weak observations
+from 30 or 60 seconds ago with fresh evidence. Keep assisted decisions out
+of the direct history and cancellation seeds. Do not import calls,
+reuse native scratch data or send hits back into the exp receiver.
+Mark this branch with `StreamDecodeProvenance::Neural` and display `NN` only.
 
 ## FT4
 
@@ -150,7 +171,7 @@ to FT8.
 - Preserve baseline messages. Supplemental results cannot seed native AP,
   callsign memory, hash books or further Hybrid cancellation. Preserve
   unknown provenance when a native path supplies no source information.
-- Mark supplemental results with `StreamDecodeProvenance::Experiment`.
+- Mark exp results with `StreamDecodeProvenance::Experiment`.
   The display suffix `exp` stays outside message text and UDP payloads.
 - Verify each claimed capability against known signals. Track lost,
   incorrect and unresolved messages separately. Count gains at the callback

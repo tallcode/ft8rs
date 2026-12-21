@@ -53,6 +53,7 @@ fn headless_app() -> Ft8rsApp {
         copyright_open: false,
         tab: SettingsTab::General,
         update_check: Default::default(),
+        nn_download: Default::default(),
         menu_events: mpsc::channel().1,
         native_menu: NativeMenu::default(),
         menu_synced,
@@ -213,5 +214,82 @@ fn mode_menu_updates_title_and_blocks_ft4_dx() {
         assert_eq!(app.preferences.profile, profile);
         assert!(app.last_title.contains(mode.as_str()));
         assert_eq!(app.menu_synced.3, mode);
+    }
+}
+
+#[test]
+fn decode_settings_manage_models_without_exposing_a_path() {
+    use nn_models::Status::{Invalid, MainOnly, Missing, Ready};
+
+    let mut app = headless_app();
+    app.tab = SettingsTab::Decode;
+    app.preferences.nn_path = "never-show-a-file-path.onnx".into();
+    let ctx = egui::Context::default();
+    apply_style(&ctx, egui::Theme::Light);
+    let mut render = |mode, profile, status, locale| {
+        app.preferences.mode = mode;
+        app.preferences.profile = profile;
+        app.preferences.nn_status = Some(status);
+        app.locale = locale;
+        let draw = |app: &mut Ft8rsApp| {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(320.0, 450.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    app.settings_tab_ui(ui);
+                },
+            )
+        };
+        draw(&mut app);
+        let out = draw(&mut app);
+        let labels = out
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(!labels.contains(".onnx"));
+        assert!(!labels.contains("Recheck") && !labels.contains("重新检查"));
+        assert!(!app.nn_download.busy());
+        assert!(!app.preferences.hybrid_nn);
+        labels
+    };
+    use ft8rs::DecodeMode::{Ft4, Ft8};
+    use DecodeProfile::{Hybrid, Wsjtx};
+    for (status, label) in [
+        (Missing, "Download models"),
+        (Invalid, "Repair models"),
+        (MainOnly, "Repair models"),
+        (Ready, "ft8-nn v5 verified"),
+    ] {
+        let labels = render(Ft8, Hybrid, status, Locale::English);
+        assert!(labels.contains(label), "{labels}");
+        assert!(labels.contains("jasiek/ft8-nn"));
+        assert_eq!(
+            labels.contains("Screener missing or damaged"),
+            status == MainOnly
+        );
+        assert!(!labels.contains("NN model"));
+    }
+    let missing = render(Ft8, Hybrid, Missing, Locale::Chinese);
+    assert!(missing.contains("下载模型"));
+    assert!(!missing.contains("尚未安装"));
+    for status in [Invalid, MainOnly] {
+        let labels = render(Ft8, Hybrid, status, Locale::Chinese);
+        assert!(labels.contains("修复模型"), "{labels}");
+        assert!(!labels.contains("下载模型"));
+        assert_eq!(labels.contains("筛选模型缺失或损坏"), status == MainOnly);
+    }
+    for (mode, profile) in [(Ft4, Hybrid), (Ft8, Wsjtx)] {
+        let labels = render(mode, profile, Missing, Locale::English);
+        assert!(!labels.contains("ft8-nn") && !labels.contains("Download models"));
     }
 }

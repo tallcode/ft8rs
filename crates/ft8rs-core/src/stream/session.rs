@@ -217,6 +217,10 @@ pub struct StreamDecodeConfig {
     /// It checks ambiguous CQ and report candidates against the audio
     /// before publication. Native messages remain available.
     pub hybrid_experiment: bool,
+    /// Local ft8-nn v5 model for supplemental FT8 Hybrid reception.
+    /// None (the default) disables inference, independently of hybrid_experiment.
+    #[serde(default)]
+    pub hybrid_nn_model: Option<std::path::PathBuf>,
     /// Real-time scheduling may use already-seen peer results. File mode uses
     /// a completed baseline barrier and deterministic seeds instead.
     pub cooperative_realtime: bool,
@@ -267,6 +271,7 @@ impl Default for StreamDecodeConfig {
             dx_monitor_watchdog_ms: None,
             hybrid_sic: true,
             hybrid_experiment: false,
+            hybrid_nn_model: None,
             cooperative_realtime: false,
             mycall: None,
             mygrid: None,
@@ -368,6 +373,8 @@ pub enum StreamDecodeProvenance {
     ContextRecovery,
     /// Hybrid-only independent DSP.
     Experiment,
+    /// Supplemental FT8 Hybrid result from the v5 neural receiver.
+    Neural,
     Regular,
     ApMask,
     WsjtxAp(WsjtxApType),
@@ -1274,6 +1281,22 @@ mod tests {
         A7SaveEntry, FixedMsg37, StreamDecodeConfig, StreamDecodeSession,
     };
     use crate::stream::time::SlotTimestamp;
+
+    #[test]
+    fn hybrid_nn_is_opt_in_across_session_serialization() {
+        let mut config = StreamDecodeConfig::default();
+        assert!(config.hybrid_nn_model.is_none());
+        config.profile = super::DecodeProfile::Hybrid;
+        config.hybrid_nn_model = Some("models/ft8nn.onnx".into());
+        let mut json = serde_json::to_value(&config).unwrap();
+        let restored: StreamDecodeConfig = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(restored.hybrid_nn_model, config.hybrid_nn_model);
+        assert!(!restored.hybrid_experiment);
+
+        json.as_object_mut().unwrap().remove("hybrid_nn_model");
+        let legacy: StreamDecodeConfig = serde_json::from_value(json).unwrap();
+        assert!(legacy.hybrid_nn_model.is_none());
+    }
 
     #[test]
     fn older_config_enables_candidate_retry_and_explicit_false_survives() {

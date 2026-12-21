@@ -97,6 +97,7 @@ pub enum ConfigField {
     HideHash,
     HybridSic,
     HybridExperiment,
+    HybridNnModel,
 }
 
 /// Diff the GUI-exposed decode-config fields.
@@ -145,6 +146,15 @@ pub fn config_diff(old: &StreamDecodeConfig, new: &StreamDecodeConfig) -> BTreeS
     note(
         old.hybrid_experiment != new.hybrid_experiment,
         ConfigField::HybridExperiment,
+    );
+    // A stored FT8 model path is inert in FT4 and in other profiles.
+    // Changing it there must not discard the active receiver's history.
+    let uses_nn = |config: &StreamDecodeConfig| {
+        config.mode == ft8rs::DecodeMode::Ft8 && config.profile == DecodeProfile::Hybrid
+    };
+    note(
+        (uses_nn(old) || uses_nn(new)) && old.hybrid_nn_model != new.hybrid_nn_model,
+        ConfigField::HybridNnModel,
     );
     changed
 }
@@ -367,6 +377,43 @@ mod tests {
             assert!(out.rebuild_session, "expected session rebuild");
             assert!(out.migrate.contains(&StateBucket::HashBook));
             assert!(!out.confirm_required);
+        }
+    }
+
+    #[test]
+    fn inactive_model_path_preserves_the_running_session() {
+        for (mode, profile) in [
+            (ft8rs::DecodeMode::Ft4, DecodeProfile::Hybrid),
+            (ft8rs::DecodeMode::Ft8, DecodeProfile::Wsjtx),
+            (ft8rs::DecodeMode::Ft8, DecodeProfile::Dx),
+        ] {
+            let mut old = base();
+            old.config.mode = mode;
+            old.config.profile = profile;
+            let mut new = old.clone();
+            new.config.hybrid_nn_model = Some("saved.onnx".into());
+            assert!(config_diff(&old.config, &new.config).is_empty());
+            assert!(!plan_reconfig(&old, &new).rebuild_session);
+            assert!(!plan_reconfig(&new, &old).rebuild_session);
+        }
+    }
+
+    #[test]
+    fn neural_path_change_rebuilds_the_session() {
+        let mut old = base();
+        old.config.profile = DecodeProfile::Hybrid;
+        for model in [Some("a.onnx"), Some("b.onnx"), None] {
+            let mut new = old.clone();
+            new.config.hybrid_nn_model = model.map(Into::into);
+            assert_eq!(
+                config_diff(&old.config, &new.config),
+                [ConfigField::HybridNnModel].into_iter().collect()
+            );
+            let plan = plan_reconfig(&old, &new);
+            assert!(plan.rebuild_session);
+            assert!(!plan.restart_capture);
+            assert!(!plan.rebuild_output);
+            old = new;
         }
     }
 

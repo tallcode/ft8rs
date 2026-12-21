@@ -74,6 +74,8 @@ ft8.rs also links the following third-party Rust crates, used under their own
 (permissive) licenses; see each crate for its terms:
 
     RustFFT          fast Fourier transform engine
+    RTen             local ONNX graph loading, tensors and CPU inference
+    sha2             local model integrity checks
     libm             error function for FT4 signal subtraction
     egui / eframe    graphical user interface
     cpal             cross-platform audio capture

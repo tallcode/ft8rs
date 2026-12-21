@@ -48,6 +48,7 @@ fn decode_line(
 ) -> String {
     let suffix = match provenance {
         StreamDecodeProvenance::Experiment => "exp",
+        StreamDecodeProvenance::Neural => "NN",
         StreamDecodeProvenance::PlusCompatibility => "Pc",
         StreamDecodeProvenance::CandidateRetry => "Pr",
         StreamDecodeProvenance::WsjtxAp(ap_type) => ap_type.annotation(),
@@ -90,6 +91,7 @@ mod tests {
             format!("{plain} exp")
         );
         for (provenance, tag) in [
+            (StreamDecodeProvenance::Neural, "NN"),
             (StreamDecodeProvenance::PlusCompatibility, "Pc"),
             (StreamDecodeProvenance::CandidateRetry, "Pr"),
             (StreamDecodeProvenance::WsjtxAp(WsjtxApType::Cq), "a1"),

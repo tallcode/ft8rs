@@ -51,6 +51,21 @@ JTDX sessions at N50.
   against all three baseline paths. Its [terminal passes](tail.rs) never
   consume cancellation or retry results.
 
+### Optional FT8 neural leg
+
+A configured `hybrid_nn_model` starts the [NN worker](../experiment/neural/mod.rs)
+at N50 or the corresponding file pass. It runs concurrently on a private copy.
+Keep all existing callbacks streaming and reserve priority for every existing
+path. Drain the supplemental queue through the ledger with duplicate forwarding
+disabled, even for supervised live reception. Only additional rows receive
+`Neural` provenance. Keep them out of native and exp history, passive evidence and
+cancellation. Only the isolated NN receiver keeps private observations.
+The [receiver](../experiment/README.md#neural-receiver) owns its search
+and checks both its own budget and the coordinator deadline. Check
+`nn_finish` separately from publication and slot completion. Model errors
+are diagnostic and local to this worker. Rebuild the session when changing
+the active model. FT4 never starts this worker.
+
 ## FT4
 
 The [FT4 session](../../stream/ft4.rs) decodes at the final stage of a

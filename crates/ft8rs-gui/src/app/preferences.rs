@@ -5,6 +5,7 @@ use ft8rs_engine::report::UdpConfig;
 use ft8rs_engine::soundcard::{InputChannel, SoundcardDeviceInfo};
 
 use super::decode_log::DisplayFilters;
+use super::nn_models::{self, Status as ModelStatus};
 use super::norm;
 use crate::i18n::Language;
 
@@ -30,6 +31,9 @@ pub(super) struct Preferences {
     pub(super) profile: DecodeProfile,
     pub(super) swl: bool,
     pub(super) hybrid_experiment: bool,
+    pub(super) hybrid_nn: bool,
+    pub(super) nn_path: String,
+    pub(super) nn_status: Option<ModelStatus>,
     pub(super) nfa: String,
     pub(super) nfb: String,
     pub(super) mygrid: String,
@@ -77,7 +81,8 @@ impl Preferences {
         }
         let mycall = load("mycall", "");
 
-        Self {
+        let default_model = nn_models::legacy_path();
+        let mut prefs = Self {
             language,
             mycall,
             hiscall: load("hiscall", ""),
@@ -87,6 +92,9 @@ impl Preferences {
             mode,
             swl: load_bool("swl", false),
             hybrid_experiment: load_bool("hybrid_experiment", false),
+            hybrid_nn: load_bool("hybrid_nn", false),
+            nn_path: load("hybrid_nn_model", &default_model.to_string_lossy()),
+            nn_status: None,
             nfa: load("nfa", "200"),
             nfb: load("nfb", "3000"),
             mygrid: load("mygrid", ""),
@@ -106,6 +114,28 @@ impl Preferences {
             // Preserve the operator's channel choice; Mono negotiates a native
             // mono stream and otherwise takes the first capture channel.
             input_channel: InputChannel::parse(&load("audio_channel", "mono")).unwrap_or_default(),
+        };
+        prefs.refresh_enabled_nn();
+        prefs
+    }
+
+    pub(super) fn refresh_enabled_nn(&mut self) {
+        self.refresh_nn(false, nn_models::discover);
+    }
+
+    pub(super) fn check_nn_model(&mut self) {
+        self.refresh_nn(true, nn_models::discover);
+    }
+
+    fn refresh_nn(&mut self, force: bool, discover: impl FnOnce(&mut String) -> ModelStatus) {
+        if self.mode != ft8rs::DecodeMode::Ft8 || self.profile != DecodeProfile::Hybrid {
+            self.nn_status = None;
+        } else if force || self.hybrid_nn {
+            let status = discover(&mut self.nn_path);
+            if !status.usable() {
+                self.hybrid_nn = false;
+            }
+            self.nn_status = Some(status);
         }
     }
 
@@ -121,6 +151,8 @@ impl Preferences {
         storage.set_string("profile", self.profile.as_str().to_string());
         storage.set_string("swl", bs(self.swl));
         storage.set_string("hybrid_experiment", bs(self.hybrid_experiment));
+        storage.set_string("hybrid_nn", bs(self.hybrid_nn));
+        storage.set_string("hybrid_nn_model", self.nn_path.clone());
         storage.set_string("nfa", self.nfa.clone());
         storage.set_string("nfb", self.nfb.clone());
         storage.set_string("udp_on", bs(self.udp_on));
@@ -149,6 +181,11 @@ impl Preferences {
             hisgrid: norm(&self.hisgrid),
             swl: self.swl,
             hybrid_experiment: self.hybrid_experiment,
+            hybrid_nn_model: (self.mode == ft8rs::DecodeMode::Ft8
+                && self.profile == DecodeProfile::Hybrid
+                && self.hybrid_nn
+                && self.nn_status.is_some_and(ModelStatus::usable))
+            .then(|| self.nn_path.trim().into()),
             nagain: false,
             filter: false,
             hide_dupes: false,
@@ -268,7 +305,19 @@ mod tests {
         preferences.select_mode(DecodeMode::Ft4);
         assert_eq!(preferences.profile, DecodeProfile::Hybrid);
         preferences.hybrid_experiment = true;
+        // A saved FT8 preference must not even probe the filesystem in FT4.
+        preferences.hybrid_nn = true;
+        preferences.nn_path = "missing-v5.onnx".into();
         preferences.save(&mut storage);
+        let restored = Preferences::load(Some(&storage));
+        assert!(restored.hybrid_nn);
+        assert!(restored.nn_status.is_none());
+        assert!(restored
+            .build_state(&[])
+            .unwrap()
+            .config
+            .hybrid_nn_model
+            .is_none());
         let saved = Preferences::load(Some(&storage)).build_state(&[]).unwrap();
         assert_eq!(saved.config.mode, DecodeMode::Ft4);
         assert_eq!(saved.config.profile, DecodeProfile::Hybrid);
@@ -278,6 +327,37 @@ mod tests {
             Preferences::load(Some(&storage)).profile,
             DecodeProfile::Hybrid
         );
+    }
+
+    #[test]
+    fn neural_is_opt_in_and_requires_a_valid_model_in_ft8_hybrid() {
+        let mut p = Preferences::load(None);
+        p.profile = DecodeProfile::Hybrid;
+        assert!(!p.hybrid_nn);
+        assert!(p.build_state(&[]).unwrap().config.hybrid_nn_model.is_none());
+        p.hybrid_nn = true;
+        p.nn_path = "missing-v5.onnx".into();
+        p.refresh_nn(true, |_| ModelStatus::Missing);
+        assert!(!p.hybrid_nn);
+        assert_eq!(p.nn_status, Some(ModelStatus::Missing));
+        p.nn_status = Some(ModelStatus::Ready);
+        p.hybrid_nn = true;
+        let cfg = p.build_state(&[]).unwrap().config;
+        assert!(!cfg.hybrid_experiment);
+        assert_eq!(cfg.hybrid_nn_model, Some("missing-v5.onnx".into()));
+        p.select_mode(ft8rs::DecodeMode::Ft4);
+        p.refresh_nn(true, |_| panic!("FT4 must not inspect models"));
+        assert!(p.hybrid_nn);
+        assert!(p.nn_status.is_none());
+        assert!(p.build_state(&[]).unwrap().config.hybrid_nn_model.is_none());
+        p.select_mode(ft8rs::DecodeMode::Ft8);
+        p.refresh_nn(false, |_| ModelStatus::Missing);
+        assert!(!p.hybrid_nn);
+        assert_eq!(p.nn_status, Some(ModelStatus::Missing));
+        p.hybrid_nn = true;
+        p.nn_status = Some(ModelStatus::Ready);
+        p.profile = DecodeProfile::Wsjtx;
+        assert!(p.build_state(&[]).unwrap().config.hybrid_nn_model.is_none());
     }
 
     #[test]
