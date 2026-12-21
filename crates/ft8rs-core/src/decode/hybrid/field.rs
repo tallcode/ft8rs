@@ -98,6 +98,7 @@ pub(super) fn launch<'s, 'env>(
                 deadline,
                 history: if config.lapcqonly { &[] } else { history },
                 cache,
+                allow_reports: config.lft8apon && !config.lapcqonly && config.ncontest < 6,
                 context: PolarApContext {
                     enabled: config.lft8apon,
                     mycall: if config.lapcqonly {

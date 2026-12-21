@@ -42,7 +42,7 @@ pub(super) struct Hint {
     pub name: &'static str,
 }
 
-fn hint(template: &str, ranges: &[(usize, usize)], name: &'static str) -> Option<Hint> {
+pub(super) fn hint(template: &str, ranges: &[(usize, usize)], name: &'static str) -> Option<Hint> {
     let bits = crate::decode::packjt77::pack77_strict(template)?;
     if bits.len() != 77 {
         return None;
@@ -54,12 +54,16 @@ fn hint(template: &str, ranges: &[(usize, usize)], name: &'static str) -> Option
     Some(Hint { bits, mask, name })
 }
 
+pub(super) fn cq_hint() -> Hint {
+    hint("CQ K1ABC AA00", &[(0, 29), (74, 77)], "cq").unwrap()
+}
+
 pub(super) fn hints(context: ApContext<'_>, frequency: f64) -> Vec<Hint> {
     if !context.enabled {
         return Vec::new();
     }
     // CQ and standard-message type are a public hypothesis, not a target oracle.
-    let mut out = vec![hint("CQ K1ABC AA00", &[(0, 29), (74, 77)], "cq").unwrap()];
+    let mut out = vec![cq_hint()];
     if !frequency.is_finite()
         || !context.frequency.is_finite()
         || !context.width.is_finite()

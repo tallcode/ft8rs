@@ -1,5 +1,8 @@
 //! Time-varying gain, frequency and continuous phase across tone transitions.
 use super::*;
+
+pub(super) mod fade;
+
 const AMP: [f64; 3] = [0.45, 1.45, 2.7];
 const NA: usize = AMP.len();
 const NF: usize = 7;
@@ -305,8 +308,11 @@ fn fine_peaks(b: &Band, p: Peak, fft: &dyn rustfft::Fft<f64>) -> Vec<Peak> {
 // Every sample between the first and last symbol centers enters once.
 // Edge k represents tone k followed by tone k+1.
 fn edges(b: &Band, p: Peak) -> Vec<Edges> {
-    let y = mixed(b, p);
-    let (start, offset) = coords(p.dt);
+    mixed_edges(&mixed(b, p), p.dt)
+}
+
+fn mixed_edges(y: &[C], dt: f64) -> Vec<Edges> {
+    let (start, offset) = coords(dt);
     let refs = &patterns()[offset];
     (0..78)
         .map(|k| std::array::from_fn(|pair| dot(&y[start + 16 + 32 * k..], &refs[pair])))

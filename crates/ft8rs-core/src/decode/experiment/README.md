@@ -17,9 +17,9 @@ The two modes use different receivers and retain separate state.
 primary sessions decode. The two supplemental paths use private audio and
 can share read-only intermediate results.
 
-- The [field receiver](field/mod.rs) searches the current slot without
-  callsign memory, prior bits or baseline messages. It combines
-  [phase decoding](field/phase.rs), [channel tracking](field/track.rs),
+- The [field receiver](field/mod.rs) starts with a blind search of the
+  current slot without callsign memory, prior bits or baseline messages.
+  It combines [phase decoding](field/phase.rs), [channel tracking](field/track.rs),
   [two-path fitting](field/echo.rs) and [frame checks](field_floor.rs).
   Only direct blind hits can seed same-slot suppression.
 - [Terminal AP](field_ap.rs) can retry failed direct candidates when
@@ -40,6 +40,31 @@ They use the supplied slot deadline or a ten-second fallback from slot
 processing start. A deadline stops new work at checkpoints. An active FFT
 or FEC call may finish later. Keep callback latency separate from elapsed
 time through the return of the slot call.
+
+### Fading signals
+
+After optional terminal AP, the [fading pass](field/track/fade/mod.rs)
+revisits unresolved direct peaks on the original audio. It estimates residual frequency, linear drift
+and changing gain from Costas pilots and soft tone probabilities. If this
+fit fails to yield a decode on a nearly steady carrier, the worker can fit
+slow and fast gain variations together and weight individual samples.
+At most three peaks reach fine timing refinement in this second pass.
+Both passes share a limit of 48 additional FEC calls per slot, including
+at most 14 for the second pass. The field budget and slot deadline still apply.
+In `FieldDiagnostics`, `fade_calls` is part of `blind_calls`. Both
+`fade_dual_calls` and `fade_hint_calls` count subsets of `fade_calls`.
+A dual-rate attempt with a hint contributes to both subsets.
+
+Freeze each channel fit before FEC. Check sync support and an upper bound
+on the achievable score before spending a call. Only the first decoding
+round for a given fit may use hints. `lft8apon` permits public CQ bits.
+Other shared bits of standard messages also qualify when `lapcqonly` is
+off and `ncontest < 6`. Neither pass uses target or historical callsigns.
+
+Require signal support across the whole frame and in each half. For
+hinted decodes, also score the untouched data symbols. Marginalize every
+symbol containing even one hinted bit. The upper bound for this check
+must sum over these tones on the outgoing transition as well.
 
 ## FT4
 

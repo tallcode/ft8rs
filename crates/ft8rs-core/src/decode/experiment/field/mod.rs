@@ -42,7 +42,14 @@ impl Stage {
 pub struct FieldDiagnostics {
     pub elapsed: Duration,
     pub history_senders: usize,
+    /// Includes the terminal fading retries, even when using public format bits.
     pub blind_calls: usize,
+    /// Subset of blind_calls spent on fading retries.
+    pub fade_calls: usize,
+    /// Fading attempts using public format bits, including dual-rate attempts.
+    pub fade_hint_calls: usize,
+    /// Dual-rate subset of fade_calls, including attempts with hints.
+    pub fade_dual_calls: usize,
     pub floor_calls: usize,
     pub cross_calls: usize,
     pub ap_calls: usize,
@@ -191,8 +198,10 @@ impl Session<'_> {
     }
 }
 
+const MIN_EVIDENCE_BITS: f64 = 91.;
+
 fn quality(bits: f64, halves: [f64; 2], wins: usize) -> bool {
-    bits >= 91. && halves.iter().all(|x| *x > 1.) && wins >= 18
+    bits >= MIN_EVIDENCE_BITS && halves.iter().all(|x| *x > 1.) && wins >= 18
 }
 pub(super) fn supported(s: &Spectrum, tones: &[i32; 79]) -> bool {
     let (sync, pairs) = support(s, tones);
@@ -469,6 +478,7 @@ pub(crate) struct Job<'a> {
     pub low: f64,
     pub high: f64,
     pub deadline: Instant,
+    pub allow_reports: bool,
     pub context: PolarApContext<'a>,
     pub history: &'a [(String, f64)],
     pub cache: &'a Cache,
@@ -499,6 +509,7 @@ impl Job<'_> {
             high,
             deadline,
             context,
+            allow_reports,
             history,
             cache,
         } = self;
@@ -587,6 +598,12 @@ impl Job<'_> {
                 out.diag.ap_rejected += stats.rejected;
                 out.diag.ap_accepted += stats.accepted;
             }
+        }
+        // Run last, after dropping the AP bank. Only the original, unprojected
+        // bands and the two public-format permissions reach this pass.
+        if stage == Stage::Terminal && !out.stopped() {
+            out.projected = false;
+            track::fade::run(bands, &queue, &mut out, context.enabled, allow_reports);
         }
         out.diag.exhausted = out.stopped();
         out.diag.elapsed = start.elapsed();

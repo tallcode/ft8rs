@@ -44,9 +44,12 @@ JTDX sessions at N50.
   retain the distinction between observations and derived results.
 - When enabled, the [field worker](field.rs) can start its blind search
   alongside the baseline. Terminal AP can use a corroborated sender from
-  exactly 30 seconds earlier. The other specialist search finalizes its
-  models against all three baseline paths. Its [terminal passes](tail.rs)
-  never consume cancellation or retry results.
+  exactly 30 seconds earlier. Subsequent retries for
+  [fading signals](../experiment/README.md#fading-signals) use only public
+  protocol hints and can run unassisted with AP off. Keep these results
+  out of the subtraction seeds. The waveform receiver finalizes its models
+  against all three baseline paths. Its [terminal passes](tail.rs) never
+  consume cancellation or retry results.
 
 ## FT4
 

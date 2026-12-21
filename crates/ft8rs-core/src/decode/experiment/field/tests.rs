@@ -47,6 +47,7 @@ fn trial(id: usize, path: &str) -> serde_json::Value {
         low: 200.,
         high: 3000.,
         deadline: Instant::now() + Duration::from_secs(60),
+        allow_reports: true,
         context: PolarApContext {
             enabled: true,
             ..Default::default()
@@ -87,6 +88,7 @@ fn disabled_and_incomplete_inputs_do_not_start_search() {
             low: 200.,
             high: 3000.,
             deadline: Instant::now() + Duration::from_secs(3),
+            allow_reports: false,
             context: PolarApContext::default(),
             history: &[],
             cache: &cache,
@@ -120,6 +122,7 @@ fn partial_driver_block_preserves_complete_frames_and_has_no_ap_when_disabled() 
         low: 1130.,
         high: 1170.,
         deadline: Instant::now() + Duration::from_secs(10),
+        allow_reports: false,
         context: PolarApContext::default(),
         history: &[("W9XYZ".to_string(), 1150.)],
         cache: &cache,
@@ -128,6 +131,7 @@ fn partial_driver_block_preserves_complete_frames_and_has_no_ap_when_disabled() 
     let result = job.run(&mut |r| accepted.push(r.clone()));
     assert_eq!(original, samples);
     assert_eq!(result.ap_calls, 0);
+    assert_eq!(result.fade_hint_calls, 0);
     assert!(!result.exhausted);
     assert_eq!(accepted.len(), 1);
     assert_eq!(accepted[0].itone, tones);
