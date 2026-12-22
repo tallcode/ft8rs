@@ -1,4 +1,5 @@
 //! Independent wide-time Costas acquisition and v5 symbol spectra.
+use rayon::prelude::*;
 use rustfft::{num_complex::Complex32 as C, Fft, FftPlanner};
 use std::{
     f32::consts::{PI, TAU},
@@ -12,19 +13,15 @@ const BASE: usize = 3200;
 const GRID: f32 = 3.125;
 const SYNC: [usize; 7] = [3, 1, 4, 0, 6, 5, 2];
 const BLOCKS: [usize; 3] = [0, 36, 72];
-pub(crate) const FEATURES: usize = 79 * 48;
+pub(super) const FEATURES: usize = 79 * 48;
 
-#[derive(Clone, Copy)]
-pub(crate) struct Peak {
-    pub f: f32,
-    pub dt: f32,
-    pub score: f32,
-}
-
-pub(crate) struct Search {
-    spectrum: Vec<C>,
-    inverse: Arc<dyn Fft<f32>>,
-    symbol: Arc<dyn Fft<f32>>,
+pub(super) use super::aligned::Peak;
+pub(super) struct Search {
+    pub(super) forward: Arc<dyn Fft<f32>>,
+    baseband: super::super::shared::Band<C>,
+    spectrum: Arc<Vec<C>>,
+    pub(super) inverse: Arc<dyn Fft<f32>>,
+    pub(super) symbol: Arc<dyn Fft<f32>>,
     window: Vec<f32>,
 }
 impl Search {
@@ -42,7 +39,9 @@ impl Search {
             })
             .collect();
         Self {
-            spectrum,
+            baseband: super::super::shared::Band::new(),
+            spectrum: Arc::new(spectrum),
+            forward: plan.plan_fft_forward(BASE),
             inverse: plan.plan_fft_inverse(BASE),
             symbol: plan.plan_fft_forward(64),
             window,
@@ -50,16 +49,18 @@ impl Search {
     }
     // At 200 Hz each 160 ms symbol spans 32 complex samples. Keep the
     // 1.5 tone guard on both sides, with a raised cosine across each edge.
-    fn downsample(&self, f: f32) -> Vec<C> {
+    pub(super) fn downsample(&self, f: f32) -> Arc<Vec<C>> {
         let center = (f * 16.).round_ties_even() as usize;
-        let mut y = vec![C::default(); BASE];
-        for (i, &w) in self.window.iter().enumerate() {
-            if center + i >= 150 {
-                y[(i + BASE - 150) % BASE] = self.spectrum[center + i - 150] * w;
+        self.baseband.get(center, || {
+            let mut y = vec![C::default(); BASE];
+            for (i, &w) in self.window.iter().enumerate() {
+                if center + i >= 150 {
+                    y[(i + BASE - 150) % BASE] = self.spectrum[center + i - 150] * w;
+                }
             }
-        }
-        self.inverse.process(&mut y);
-        y
+            self.inverse.process(&mut y);
+            y
+        })
     }
     pub fn refine(&self, seed: Peak) -> Peak {
         let y = self.downsample(seed.f);
@@ -91,6 +92,7 @@ impl Search {
                 }
                 if power > best.score {
                     best = Peak {
+                        origin: 0.,
                         f: seed.f + df,
                         dt: start as f32 / 200. - 0.5,
                         score: power,
@@ -102,7 +104,7 @@ impl Search {
         best
     }
     pub(super) fn extract(&self, p: Peak, out: &mut Vec<f32>, precise: bool) {
-        let mut y = self.downsample(p.f);
+        let mut y = self.downsample(p.f).as_ref().clone();
         if precise {
             let pos = (p.dt + 0.5) * 200.;
             let tau = pos - pos.round_ties_even();
@@ -151,7 +153,7 @@ impl Search {
     }
 }
 
-pub(crate) fn candidates(audio: &[f32], low: f32, high: f32, deadline: Instant) -> Vec<Peak> {
+pub(super) fn spectra(audio: &[f32]) -> Vec<Vec<f32>> {
     let fft = FftPlanner::new().plan_fft_forward(2 * SYMBOL);
     let mut z = vec![C::default(); 2 * SYMBOL];
     let mut scratch = vec![C::default(); fft.get_inplace_scratch_len()];
@@ -164,46 +166,63 @@ pub(crate) fn candidates(audio: &[f32], low: f32, high: f32, deadline: Instant) 
         fft.process_with_scratch(&mut z, &mut scratch);
         spectra.push(z[..SYMBOL].iter().map(C::norm_sqr).collect::<Vec<_>>());
     }
-    let mut all = Vec::new();
+
+    spectra
+}
+pub(super) fn candidates(
+    spectra: &[Vec<f32>],
+    low: f32,
+    high: f32,
+    deadline: Instant,
+) -> Vec<Peak> {
     let first = (low / GRID).floor() as usize;
     let last = (high / GRID).ceil() as usize;
-    for bin in first..=last {
-        if bin % 32 == 0 && Instant::now() >= deadline {
-            return Vec::new();
-        }
-        let mut peaks = [Peak {
-            f: bin as f32 * GRID,
-            dt: 0.,
-            score: 0.,
-        }; 2];
-        for lag in -25..=95i32 {
-            let mut good = 0.;
-            let mut total = 0.;
-            let mut count = 0;
-            for block in BLOCKS {
-                for (k, &tone) in SYNC.iter().enumerate() {
-                    let Some(row) = spectra.get((lag + 4 * (block + k) as i32) as usize) else {
-                        continue;
-                    };
-                    let s = &row[bin..bin + 15];
-                    good += s[2 * tone];
-                    total += (0..8).map(|i| s[2 * i]).sum::<f32>();
-                    count += 1;
+    let cells = (first..last + 1)
+        .into_par_iter()
+        .map(|bin| {
+            let mut peaks = [Peak {
+                origin: 0.,
+                f: bin as f32 * GRID,
+                dt: 0.,
+                score: 0.,
+            }; 2];
+            for lag in -25..=95i32 {
+                let mut good = 0.;
+                let mut total = 0.;
+                let mut count = 0;
+                for block in BLOCKS {
+                    for (k, &tone) in SYNC.iter().enumerate() {
+                        let Some(row) = spectra.get((lag + 4 * (block + k) as i32) as usize) else {
+                            continue;
+                        };
+                        let s = &row[bin..bin + 15];
+                        good += s[2 * tone];
+                        total += (0..8).map(|i| s[2 * i]).sum::<f32>();
+                        count += 1;
+                    }
+                }
+                if count < 14 || total <= 0. {
+                    continue;
+                }
+                let score = good / total * (count as f32 / 21.).sqrt();
+                let dt = lag as f32 * 0.04 - 0.5;
+                let peak = &mut peaks[usize::from(dt > 2.)];
+                if score > peak.score {
+                    peak.dt = dt;
+                    peak.score = score
                 }
             }
-            if count < 14 || total <= 0. {
-                continue;
-            }
-            let score = good / total * (count as f32 / 21.).sqrt();
-            let dt = lag as f32 * 0.04 - 0.5;
-            let peak = &mut peaks[usize::from(dt > 2.)];
-            if score > peak.score {
-                peak.dt = dt;
-                peak.score = score
-            }
-        }
-        all.extend(peaks.into_iter().filter(|p| p.score >= 0.208));
+            peaks
+        })
+        .collect::<Vec<_>>();
+    if Instant::now() >= deadline {
+        return vec![];
     }
+    let mut all: Vec<_> = cells
+        .into_iter()
+        .flatten()
+        .filter(|p| p.score >= 0.208)
+        .collect();
     all.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
     let mut chosen: Vec<Peak> = Vec::new();
     for p in all {
@@ -222,78 +241,49 @@ pub(crate) fn candidates(audio: &[f32], low: f32, high: f32, deadline: Instant) 
 
 // Multiple timing tracks, normalized against off-tone power. Median energy
 // keeps a single strong interferer out of the reference noise estimate.
-pub(super) fn scan(audio: &[f32], low: f32, high: f32, shift: f32, deadline: Instant) -> Vec<Peak> {
+pub(super) fn scan(
+    spectra: &[Vec<f32>],
+    low: f32,
+    high: f32,
+    shift: f32,
+    deadline: Instant,
+) -> Vec<Peak> {
     let first = (low / GRID).floor() as usize;
     let width = (high / GRID).ceil() as usize - first + 1;
-    let fft = FftPlanner::new().plan_fft_forward(2 * SYMBOL);
-    let mut z = vec![C::default(); 2 * SYMBOL];
-    let mut scratch = vec![C::default(); fft.get_inplace_scratch_len()];
-    let mut spec = Vec::new();
-    for window in audio.windows(SYMBOL).step_by(480) {
-        z[SYMBOL..].fill(C::default());
-        for (v, &a) in z.iter_mut().zip(window) {
-            *v = C::new(a, 0.)
-        }
-        fft.process_with_scratch(&mut z, &mut scratch);
-        spec.push(
-            z[first..first + width + 14]
-                .iter()
-                .map(C::norm_sqr)
-                .collect::<Vec<_>>(),
-        );
-    }
+    let spec: Vec<_> = spectra
+        .iter()
+        .map(|z| &z[first..first + width + 14])
+        .collect();
     let offset = (shift * 25.).round() as i32;
+    let med = super::super::shared::ranks32(&spec, width);
     let mut ratios = vec![0.; width * 127];
-    let mut noise = vec![0.; width];
-    for (index, row) in ratios.chunks_exact_mut(width).enumerate() {
-        if index % 16 == 0 && Instant::now() >= deadline {
-            return vec![];
-        }
-        let lag = index as i32 - 51 + offset;
-        noise.fill(0.);
-        for base in BLOCKS {
-            for (k, &tone) in SYNC.iter().enumerate() {
-                let Some(bins) = spec.get((lag + 4 * (base + k) as i32) as usize) else {
-                    continue;
-                };
-                let mut others = [0; 7];
-                for (p, v) in (0..8).filter(|&v| v != tone).enumerate() {
-                    others[p] = 2 * v
-                }
-                for (i, v) in row.iter_mut().enumerate() {
-                    *v += bins[i + 2 * tone];
-                    let mut a = others.map(|j| bins[i + j]);
-                    // Small fixed sorting network for the middle order statistic.
-                    for (u, w) in [
-                        (0, 1),
-                        (2, 3),
-                        (4, 5),
-                        (0, 2),
-                        (1, 3),
-                        (4, 6),
-                        (1, 2),
-                        (5, 6),
-                        (0, 4),
-                        (1, 5),
-                        (2, 6),
-                        (2, 4),
-                        (3, 5),
-                        (1, 2),
-                        (3, 4),
-                        (5, 6),
-                    ] {
-                        let x = a[u];
-                        let y = a[w];
-                        a[u] = x.min(y);
-                        a[w] = x.max(y);
+    ratios
+        .par_chunks_exact_mut(width)
+        .enumerate()
+        .for_each(|(index, row)| {
+            let mut noise = vec![0.; width];
+            let lag = index as i32 - 51 + offset;
+            noise.fill(0.);
+            for base in BLOCKS {
+                for (k, &tone) in SYNC.iter().enumerate() {
+                    let Some(bins) = spec.get((lag + 4 * (base + k) as i32) as usize) else {
+                        continue;
+                    };
+                    let rank = &med[(lag + 4 * (base + k) as i32) as usize];
+                    for (i, v) in row.iter_mut().enumerate() {
+                        let x = bins[i + 2 * tone];
+                        *v += x;
+                        let [lo, hi] = rank[i];
+                        noise[i] += if x <= lo { hi } else { lo };
                     }
-                    noise[i] += a[3];
                 }
             }
-        }
-        for (r, v) in row.iter_mut().zip(&noise) {
-            *r /= v.max(1e-30)
-        }
+            for (r, v) in row.iter_mut().zip(&noise) {
+                *r /= v.max(1e-30)
+            }
+        });
+    if Instant::now() >= deadline {
+        return vec![];
     }
     let mut values = ratios[25 * width..].to_vec();
     let mid = values.len() / 2;
@@ -324,6 +314,7 @@ pub(super) fn scan(audio: &[f32], low: f32, high: f32, shift: f32, deadline: Ins
                 continue;
             }
             out.push(Peak {
+                origin: 0.,
                 f: (first + i) as f32 * GRID,
                 dt: (index as i32 - 63 + offset) as f32 / 25.,
                 score,
@@ -413,6 +404,7 @@ impl Search {
                 0.
             };
             Peak {
+                origin: 0.,
                 f: seed.f + 0.2 * (i as f32 - 13. + x),
                 dt: (start as f32 + j as f32 + t) / 200. - 0.5,
                 score: seed.score * if best[0].2 > 0. { v / best[0].2 } else { 0. },
@@ -482,6 +474,7 @@ impl Search {
                 let df = i as f32 - 9. + parabola(grid[i - 1][t], v, grid[i + 1][t]);
                 let dt = t as f32 - 13. + parabola(grid[i][t - 1], v, grid[i][t + 1]);
                 out.push(Peak {
+                    origin: 0.,
                     f: p.f + df,
                     dt: (start as f32 + dt * 4. - 1.) / 200. - 0.5,
                     score: v,
@@ -490,6 +483,84 @@ impl Search {
         }
         out.sort_by(|x, y| y.score.total_cmp(&x.score));
         out.truncate(3);
+        out
+    }
+    pub(super) fn dense_channel(&self, p: Peak) -> Vec<Peak> {
+        const F: usize = 37;
+        const T: usize = 53;
+        let y = self.downsample(p.f);
+        let start = ((p.dt + 0.5) * 200.).round() as i32;
+        let mut grid = [[0.; T]; F];
+        for (i, row) in grid.iter_mut().enumerate() {
+            let df = i as f32 * 0.5 - 9.;
+            let mut den = [0f32; T];
+            for k in (7..36).chain(43..72) {
+                let a = start + k * 32 - 52;
+                let mut high = [0f32; T];
+                let mut guard = [0f32; T];
+                for tone in -1..9 {
+                    let w = C::from_polar(1., -TAU * (tone as f32 / 32. + df / 200.));
+                    let edge = C::from_polar(1., -TAU * df * 0.16);
+                    let sample = |j: i32| y.get(j as usize).copied().unwrap_or_default();
+                    let mut v = C::default();
+                    for t in (0..32).rev() {
+                        v = v * w + sample(a + t)
+                    }
+                    for t in 0..T {
+                        let pow = v.norm_sqr();
+                        if tone == -1 || tone == 8 {
+                            guard[t] = guard[t].max(pow)
+                        } else {
+                            high[t] = high[t].max(pow);
+                            den[t] += pow
+                        }
+                        for j in 0..2 {
+                            let pos = a + t as i32 * 2 + j;
+                            v = (v - sample(pos) + edge * sample(pos + 32)) * w.conj();
+                        }
+                    }
+                }
+                for t in 0..T {
+                    row[t] += high[t] - guard[t]
+                }
+            }
+            for t in 0..T {
+                row[t] *= 8. / den[t].max(1e-24)
+            }
+        }
+        let mut out = Vec::new();
+        for i in 1..F - 1 {
+            for t in 1..T - 1 {
+                let v = grid[i][t];
+                if v < 3.0
+                    || grid[i - 1..=i + 1]
+                        .iter()
+                        .any(|r| r[t - 1..=t + 1].iter().any(|&x| x > v))
+                {
+                    continue;
+                }
+                let df = i as f32 * 0.5 - 9. + 0.5 * parabola(grid[i - 1][t], v, grid[i + 1][t]);
+                let dt = t as f32 - 26. + parabola(grid[i][t - 1], v, grid[i][t + 1]);
+                out.push(Peak {
+                    origin: 0.,
+                    f: p.f + df,
+                    dt: (start as f32 + dt * 2.) / 200. - 0.5,
+                    score: v,
+                });
+            }
+        }
+        out.sort_by(|x, y| y.score.total_cmp(&x.score));
+        let mut near = 0;
+        let mut far = 0;
+        out.retain(|v| {
+            if (v.dt - p.dt).abs() <= 0.12 {
+                near += 1;
+                near <= 2
+            } else {
+                far += 1;
+                far <= 1
+            }
+        });
         out
     }
 }

@@ -51,17 +51,36 @@ JTDX sessions at N50.
   against all three baseline paths. Its [terminal passes](tail.rs) never
   consume cancellation or retry results.
 
+### FT8 delivery and annotation
+
+Keep the [delivery view](delivery.rs) outside the worker ledger. First arrival
+wins across N41 and N50, including when a later copy has higher SNR. Reuse
+`same_hybrid_delivery` in the live supervisor that also observes JTDX
+checkpoints. Do not run this check on cancellation, AP or evidence inputs.
+An independent slot resets the view even if its timestamp is reused.
+
+A different frequency requires equal valid 79-tone sequences and a DT
+difference of at most 0.3 s. The existing location-aware comparison handles
+offsets up to 5 Hz. The first row anchors each group. Use
+`last_primary_rows` with the original audio in an ordinary offline session
+to select labels. A supervised child cannot reconstruct the order in which
+the parent received concurrent checkpoints.
+[Data-tone power](../experiment/strength.rs) is measured only on request.
+No second publication follows a change in the offline representative.
+
 ### Optional FT8 neural leg
 
 A configured `hybrid_nn_model` starts the [NN worker](../experiment/neural/mod.rs)
-at N50 or the corresponding file pass. It runs concurrently on a private copy.
+at N50 or the corresponding file pass. It borrows the input and uses private residuals.
 Keep all existing callbacks streaming and reserve priority for every existing
 path. Drain the supplemental queue through the ledger with duplicate forwarding
 disabled, even for supervised live reception. Only additional rows receive
 `Neural` provenance. Keep them out of native and exp history, passive evidence and
 cancellation. Only the isolated NN receiver keeps private observations.
 The [receiver](../experiment/README.md#neural-receiver) owns its search
-and checks both its own budget and the coordinator deadline. Check
+and checks the earlier of the outer deadline and the NN budget
+(5 s live, 10 s file) at search checkpoints. A running stage can overrun
+this soft budget. Check
 `nn_finish` separately from publication and slot completion. Model errors
 are diagnostic and local to this worker. Rebuild the session when changing
 the active model. FT4 never starts this worker.

@@ -1612,6 +1612,7 @@ dependencies = [
  "hound",
  "libm",
  "num-bigint",
+ "rayon",
  "rten",
  "rten-onnx",
  "rten-tensor",

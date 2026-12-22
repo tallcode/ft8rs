@@ -384,3 +384,95 @@ fn ipc_roundtrip_preserves_every_config_and_decode_field() {
     };
     assert_eq!(expected, format!("{restored:?}"));
 }
+
+#[test]
+fn ft8_hybrid_shows_first_frequency_and_counts_one_even_when_stronger_arrives_later() {
+    let timestamp = SlotTimestamp::parse("261030_120000").unwrap();
+    let mut tones = vec![1; 79];
+    for j in [0, 36, 72] {
+        tones[j..j + 7].copy_from_slice(&[3, 1, 4, 0, 6, 5, 2]);
+    }
+    for (mode, profile, expected) in [
+        (ft8rs::DecodeMode::Ft8, DecodeProfile::Hybrid, 1),
+        (ft8rs::DecodeMode::Ft8, DecodeProfile::WsjtxPlus, 2),
+        (ft8rs::DecodeMode::Ft4, DecodeProfile::Hybrid, 2),
+    ] {
+        let config = StreamDecodeConfig {
+            mode,
+            profile,
+            ..Default::default()
+        };
+        let mut delivery = SlotDelivery::default();
+        let mut history = WorkerHistory::default();
+        let (events, received) = mpsc::channel();
+        for (freq, dt, snr, stage, provenance) in [
+            (
+                1250.,
+                0.,
+                -17.,
+                DecodeStage::Early,
+                StreamDecodeProvenance::Unknown,
+            ),
+            (
+                1000.,
+                0.2,
+                8.,
+                DecodeStage::Final,
+                StreamDecodeProvenance::Experiment,
+            ),
+            // Still a near-frequency match for the hidden second carrier.
+            (
+                1000.,
+                0.4,
+                9.,
+                DecodeStage::Final,
+                StreamDecodeProvenance::Neural,
+            ),
+        ] {
+            delivery
+                .forward(
+                    Response::Decode {
+                        mode,
+                        timestamp: timestamp.format(),
+                        freq,
+                        dt,
+                        snr,
+                        sync: 1.,
+                        message: "CQ K1ABC FN42".into(),
+                        tones: tones.clone(),
+                        provenance,
+                        stage,
+                    },
+                    &mut history,
+                    &config,
+                    &events,
+                )
+                .unwrap();
+            if freq == 1250. {
+                assert!(
+                    matches!(received.try_recv(),Ok(EngineEvent::Decode(r)) if r.row.freq==freq)
+                );
+            }
+        }
+        assert_eq!(delivery.rows.len(), expected);
+        assert_eq!(delivery.rows[0].freq, 1250.);
+        if expected == 2 {
+            assert!(matches!(received.try_recv(),Ok(EngineEvent::Decode(r)) if r.row.freq==1000.));
+        }
+        delivery
+            .forward(
+                Response::SlotComplete {
+                    timestamp: timestamp.format(),
+                    count: 2,
+                },
+                &mut history,
+                &config,
+                &events,
+            )
+            .unwrap();
+        assert!(
+            matches!(received.try_recv(),Ok(EngineEvent::SlotComplete{count,..}) if count==expected)
+        );
+        assert!(received.try_recv().is_err());
+    }
+}

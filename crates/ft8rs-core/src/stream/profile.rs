@@ -12,6 +12,7 @@ use crate::stream::time::SlotTimestamp;
 use std::time::Instant;
 
 pub use crate::decode::cooperative::ledger::same_signal;
+pub use crate::decode::hybrid::delivery::same_hybrid_delivery;
 pub use crate::decode::lib_jtdx::{JtdxBranch, JtdxCheckpoint, JtdxRestore};
 pub use crate::decode::lib_wsjtx_plus::session::A7Snapshot;
 

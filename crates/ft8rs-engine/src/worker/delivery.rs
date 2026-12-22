@@ -1,7 +1,9 @@
 //! Slot result delivery and checkpoints retained across worker replacement.
 use std::sync::mpsc::Sender;
 
-use ft8rs::stream::profile::{same_signal, A7Snapshot, JtdxCheckpoint, JtdxRestore};
+use ft8rs::stream::profile::{
+    same_hybrid_delivery, same_signal, A7Snapshot, JtdxCheckpoint, JtdxRestore,
+};
 use ft8rs::stream::session::StreamDecodeProvenance;
 use ft8rs::{DecodeProfile, SlotTimestamp, StreamDecodeConfig, StreamDecodedMessage};
 
@@ -43,6 +45,9 @@ impl WorkerHistory {
 #[derive(Default)]
 pub(super) struct SlotDelivery {
     pub(super) rows: Vec<StreamDecodedMessage>,
+    // Preserve the near-frequency ledger for suppressed FT8 carriers, too.
+    // Only visible rows can anchor a new cross-frequency match.
+    hidden_carriers: Vec<StreamDecodedMessage>,
     pub(super) complete: bool,
 }
 
@@ -135,11 +140,22 @@ impl SlotDelivery {
                         .a7_for_slot(&record.timestamp)
                         .record(&record.row, frequency);
                 }
-                if self.rows.iter().any(|row| {
+                let hybrid = config.mode == ft8rs::DecodeMode::Ft8
+                    && config.profile == DecodeProfile::Hybrid;
+                if self.rows.iter().chain(&self.hidden_carriers).any(|row| {
                     (config.profile != DecodeProfile::Dx
                         || (row.freq - record.row.freq).abs() <= 3.0)
                         && same_signal(row, &record.row)
                 }) {
+                    return Ok(());
+                }
+                if hybrid
+                    && self
+                        .rows
+                        .iter()
+                        .any(|row| same_hybrid_delivery(row, &record.row))
+                {
+                    self.hidden_carriers.push(record.row);
                     return Ok(());
                 }
                 self.rows.push(record.row.clone());

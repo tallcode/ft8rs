@@ -2,6 +2,7 @@
 //! Failed hypotheses may be combined once with fresh channel evidence.
 use super::{Peak, SlotTimestamp, StreamDecodedMessage, Weak};
 
+#[derive(Clone)]
 pub(super) struct Observation {
     pub row: StreamDecodedMessage,
     pub direct: bool,
@@ -13,6 +14,7 @@ pub(super) struct Prior {
 struct Frame {
     time: SlotTimestamp,
     prior: Vec<Prior>,
+    cq: Vec<Prior>,
     weak: Vec<Weak>,
 }
 #[derive(Default)]
@@ -35,6 +37,7 @@ impl Memory {
             .map(|h| Prior {
                 bits: code(&h.row.itone),
                 p: Peak {
+                    origin: 0.,
                     f: h.row.freq as f32,
                     dt: h.row.dt as f32,
                     score: 1.,
@@ -57,8 +60,36 @@ impl Memory {
         self.0.push(Frame {
             time: time.clone(),
             prior,
+            cq: vec![],
             weak: cells,
         });
+    }
+    // CQ-only hypotheses may be tested against a fresh slot, never used as hard
+    // AP context. Neither a trial nor a repeat can create another trial.
+    pub fn save_trials(&mut self, rows: Vec<StreamDecodedMessage>) {
+        if let Some(slot) = self.0.last_mut() {
+            slot.cq = rows
+                .iter()
+                .map(|r| Prior {
+                    p: Peak {
+                        origin: 0.,
+                        f: r.freq as f32,
+                        dt: r.dt as f32,
+                        score: 0.,
+                    },
+                    bits: code(&r.itone),
+                })
+                .collect();
+        }
+    }
+    pub fn trials<'a>(&'a self, t: &'a SlotTimestamp) -> impl Iterator<Item = &'a Prior> {
+        self.prior(t).chain(
+            self.0
+                .iter()
+                .rev()
+                .filter(move |f| f.time.add_seconds(30) == *t)
+                .flat_map(|f| &f.cq),
+        )
     }
     pub fn prior<'a>(&'a self, t: &'a SlotTimestamp) -> impl Iterator<Item = &'a Prior> {
         self.0
@@ -120,6 +151,7 @@ mod tests {
             },
         };
         let p = Peak {
+            origin: 0.,
             f: 1200.,
             dt: 0.,
             score: 1.,
@@ -134,6 +166,10 @@ mod tests {
             &[row(1200., true), row(1250., false)],
             &[weak.clone(), weak],
         );
+        memory.save_trials(vec![row(1300., false).row]);
+        assert_eq!(memory.trials(&at(30)).count(), 2);
+        assert_eq!(memory.trials(&at(60)).count(), 1);
+        assert_eq!(memory.trials(&at(15)).count(), 0);
         for age in [-30, 0, 15, 45, 210] {
             assert_eq!(memory.prior(&at(age)).count(), 0);
             assert_eq!(memory.weak(&at(age), p).count(), 0);

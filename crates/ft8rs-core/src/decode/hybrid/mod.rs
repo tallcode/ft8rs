@@ -19,6 +19,7 @@ use crate::stream::session::{
 use crate::stream::time::SlotTimestamp;
 
 mod context;
+pub(crate) mod delivery;
 mod evidence;
 mod field;
 pub(crate) mod ft4;
@@ -190,7 +191,18 @@ fn baseline_snapshot(
 }
 
 /// In-progress state for the WSJT-X leg of a Hybrid slot.
-pub struct HybridSlotDecodeState(WsjtxPlusSlotState);
+pub struct HybridSlotDecodeState {
+    wsjtx: WsjtxPlusSlotState,
+    supervised: bool,
+}
+
+impl HybridSlotDecodeState {
+    /// Route every early observation to the supervisor that owns the display
+    /// across N41, checkpoints and N50. Normal clients should leave this off.
+    pub fn forward_to_supervisor(&mut self) {
+        self.supervised = true;
+    }
+}
 
 fn wsjtx_session(config: &StreamDecodeConfig, primary: bool) -> WsjtxPlusSession {
     let mut config = config.clone_for_profile_wsjt_x();
@@ -209,6 +221,7 @@ pub struct HybridStreamDecodeSession {
     jtdx_agc: JtdxStreamDecodeSession,
     config: StreamDecodeConfig,
     early: Vec<StreamDecodedWithProvenance>,
+    delivered: delivery::Delivery,
     last_evidence_store: SharedEvidenceStore,
     active_call_context: ActiveCallContext,
     field_history: field::History,
@@ -228,6 +241,7 @@ impl HybridStreamDecodeSession {
             jtdx_agc: crate::stream::session::seeded_jtdx_session(agc),
             config,
             early: Vec::new(),
+            delivered: delivery::Delivery::default(),
             last_evidence_store: SharedEvidenceStore::new(),
             active_call_context: ActiveCallContext::new(4),
             field_history: field::History::default(),
@@ -235,6 +249,15 @@ impl HybridStreamDecodeSession {
             diagnostics: HybridSlotDiagnostics::default(),
         }
     }
+    /// Offline FT8 annotations in first-delivery order. Supply the same
+    /// original 12 kHz audio as the completed slot to rank alternate carriers.
+    /// If power cannot be measured the SNR is used as a fallback. The first
+    /// callback and normal decoded rows never change. Read before starting
+    /// the next slot.
+    pub fn last_primary_rows(&self, samples: &[f32]) -> Vec<&StreamDecodedWithProvenance> {
+        self.delivered.primaries(samples)
+    }
+
     pub fn last_evidence_store(&self) -> &SharedEvidenceStore {
         &self.last_evidence_store
     }
@@ -283,12 +306,17 @@ impl HybridStreamDecodeSession {
         F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
     {
         self.early.clear();
+        self.delivered.clear();
         self.run_slot(timestamp, samples, None, SlotRecovery::default(), on_decode)
     }
     pub fn start_slot(&mut self) -> HybridSlotDecodeState {
         // No shared calls are injected into either long-lived baseline book.
         self.early.clear();
-        HybridSlotDecodeState(self.wsjtx.start_slot_decode())
+        self.delivered.clear();
+        HybridSlotDecodeState {
+            wsjtx: self.wsjtx.start_slot_decode(),
+            supervised: false,
+        }
     }
     pub fn decode_slot_nzhsym41<F>(
         &mut self,
@@ -313,20 +341,24 @@ impl HybridStreamDecodeSession {
         F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
     {
         self.early.clear();
+        self.delivered.clear();
         self.wsjtx
-            .decode_slot_nzhsym41_tagged(timestamp, &mut state.0, samples, |row| {
+            .decode_slot_nzhsym41_tagged(timestamp, &mut state.wsjtx, samples, |row| {
                 let mut tagged = row.clone();
                 if tagged.provenance == StreamDecodeProvenance::Regular {
                     tagged.provenance = StreamDecodeProvenance::Unknown;
                 }
-                on_decode(&tagged)?;
+                let first = self.delivered.admit(&tagged);
+                if first || state.supervised {
+                    on_decode(&tagged)?;
+                }
                 self.early.push(tagged);
                 Ok(())
             })?;
-        Ok(self.early.len())
+        Ok(self.delivered.len())
     }
     pub fn subtract_slot_nzhsym47(&mut self, state: &mut HybridSlotDecodeState, samples: &[f32]) {
-        self.wsjtx.subtract_slot_nzhsym47(&mut state.0, samples);
+        self.wsjtx.subtract_slot_nzhsym47(&mut state.wsjtx, samples);
     }
     pub fn decode_slot_nzhsym50<F>(
         &mut self,
@@ -395,9 +427,17 @@ impl HybridStreamDecodeSession {
         let mut ledger = OutputLedger::default();
         // Supervised live output is deduplicated by the parent. Keep the local
         // ledger unique for file output and diagnostics.
-        ledger.forward_duplicates(
-            self.config.cooperative_realtime && recovery.jtdx_checkpoint.is_some(),
-        );
+        let supervised = self.config.cooperative_realtime && recovery.jtdx_checkpoint.is_some();
+        ledger.forward_duplicates(supervised);
+        let delivered = &mut self.delivered;
+        let mut on_decode = |row: &StreamDecodedWithProvenance| {
+            // Only the supervisor sees concurrent checkpoint notifications.
+            // It must be able to compare these against every raw observation.
+            if supervised || delivered.admit(row) {
+                on_decode(row)?;
+            }
+            Ok(())
+        };
         for row in &self.early {
             ledger.admit(SignalSource::Wsjtx, &row.decode, row.provenance);
         }
@@ -433,6 +473,8 @@ impl HybridStreamDecodeSession {
             Stage::Baseline
         };
         let field_deadline = deadline.unwrap_or(clock + Duration::from_secs(10));
+        let neural_deadline =
+            field_deadline.min(clock + Duration::from_secs(if realtime { 5 } else { 10 }));
         let history = self.field_history.earlier(timestamp);
         let cache = Cache::default();
         let parallel_exp = realtime
@@ -455,7 +497,7 @@ impl HybridStreamDecodeSession {
                 let result = guard_worker(|| {
                     wsjtx.decode_hybrid_slot_tagged(
                         timestamp,
-                        state.map(|state| state.0),
+                        state.map(|state| state.wsjtx),
                         samples,
                         SlotRecovery {
                             deadline,
@@ -596,7 +638,7 @@ impl HybridStreamDecodeSession {
                                 Some(model) => model,
                                 None => receiver.insert(Box::new(neural::Receiver::load(path)?)),
                             };
-                            model.receive(samples, config, timestamp, field_deadline, |row| {
+                            model.receive(samples, config, timestamp, neural_deadline, |row| {
                                 let _ = send.send(row);
                             })
                         });
@@ -1219,12 +1261,23 @@ impl HybridStreamDecodeSession {
         // became the displayed representative of a signal.
         self.wsjtx.add_a7_rows(timestamp, baseline.iter());
         self.early.clear();
+        if supervised {
+            // Preserve the same final view without delaying IPC callbacks.
+            self.delivered.clear();
+            for row in ledger.tagged() {
+                self.delivered.admit(row);
+            }
+        }
         diagnostics.elapsed = clock.elapsed();
         self.diagnostics = diagnostics;
         if let Some(error) = output_error.or(first_error).or(agc_error) {
             Err(error)
         } else {
-            Ok(ledger.into_sorted())
+            let mut rows = ledger.into_sorted();
+            if rows.len() != self.delivered.len() {
+                rows.retain(|row| self.delivered.is_first(row));
+            }
+            Ok(rows)
         }
     }
 }

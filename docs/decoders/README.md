@@ -15,7 +15,7 @@ ft8rs 库把接收模式和解码方案分开选择。[DecodeMode](../../crates/
 | [WSJT-X+](WSJTX_PLUS.md) | 兼容恢复和候选重试 | 原版结果加末窗重试 | [lib_wsjtx_plus](../../crates/ft8rs-core/src/decode/lib_wsjtx_plus/README.md) |
 | [Hybrid](HYBRID.md) | Plus 与两路 JTDX 协作，可选 NN 补解 | 顺序交付三路原版结果，再隔离恢复 | [hybrid](../../crates/ft8rs-core/src/decode/hybrid/README.md) |
 | [Hybrid + exp](HYBRID_EXP.md) | 单时隙接收、末端 AP、衰落补偿和波形恢复 | 相干弱信号搜索、重叠恢复和频漂跟踪 | [experiment](../../crates/ft8rs-core/src/decode/experiment/README.md) |
-| [Hybrid 的 NN 补解](HYBRID.md#可选的-nn-补解) | 独立盲搜、私有相消、同频重试和历史辅助 | 不加载模型 | [神经网络接收分支](../../crates/ft8rs-core/src/decode/experiment/README.md#neural-receiver) |
+| [Hybrid 的 NN 补解](HYBRID.md#可选的-nn-补解) | 自研与整槽接收路径、私有相消和历史辅助 | 不加载模型 | [神经网络接收分支](../../crates/ft8rs-core/src/decode/experiment/README.md#neural-receiver) |
 | [DX](DX.md) | 围绕目标呼号组织监听和恢复 | 不支持 | [dx](../../crates/ft8rs-core/src/decode/dx/README.md) |
 
 ## 从 PCM 到回调

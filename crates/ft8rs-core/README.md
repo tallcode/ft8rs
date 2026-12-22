@@ -35,7 +35,7 @@ For FT4, select `ft8rs::DecodeMode::Ft4` and supply a 7.5-second slot.
 ## Build requirements
 
 The crate uses `serde`, `rustfft`, `hound`, `libm` and `num-bigint`. The optional
-neural receiver uses `rten`, `rten-onnx`, `rten-tensor` and `sha2`. These Rust
+neural receiver uses `rten`, `rten-onnx`, `rten-tensor`, `rayon` and `sha2`. These Rust
 dependencies build with the library. Inference requires no external ONNX
 Runtime or Python installation. The crate has no GUI or audio-capture dependency.
 
@@ -86,6 +86,21 @@ For a multi-slot stream, `ft8rs::stream::slot::decode_12k_slots_streaming_tagged
 advances the UTC timestamp and calls a separate completion handler. The library
 does not impose the application's live process deadline on offline calls.
 
+## FT8 Hybrid delivery
+
+Live callbacks keep the first arrival. Across frequencies more than 5 Hz
+apart, Hybrid groups only identical, valid 79-tone sequences within 0.3 s
+of each other in the same slot. The first row keeps its timing, frequency
+and provenance. Recovery and cancellation still use the original observations.
+The rule also applies with both supplemental paths disabled.
+
+For offline annotation, match `ProfileStreamDecodeSession::Hybrid(session)`
+and call `session.last_primary_rows(samples)` before opening the next slot.
+Supply the original 12 kHz input for that slot. The method returns one row
+per group, in callback order, using median data-tone energy to select a
+carrier. If the energy comparison is inconclusive, it uses SNR. This
+optional computation does not change callbacks or feed receiver history.
+
 ## Optional FT8 Hybrid neural recovery
 
 Set `StreamDecodeConfig.hybrid_nn_model` to `Some(path.into())` for a local
@@ -96,9 +111,14 @@ with a path before enabling the option. A failed load leaves other paths active
 and sets `HybridSlotDiagnostics.nn_error`. A session reuses its loaded model.
 Rebuild the session to change models. If the matching optional v5
 `screener.onnx` is present beside the model, the receiver prefilters extended
-search candidates. Check `HybridSlotDiagnostics.nn_screener` for availability.
-A missing or invalid screener falls back to the main model alone. The amount
-of search completed within the time budget may vary.
+search candidates and enables a second search on complete slots. The two
+receivers share model weights and a private four-thread DSP pool while keeping
+their own audio residuals and history. Check `HybridSlotDiagnostics.nn_screener`
+for availability.
+A missing or invalid screener falls back to the main model alone. The session
+checks again on subsequent slots until it loads a valid screener. The neural
+search uses a soft budget of five seconds for live reception and ten seconds
+for file replay. A search in progress can overrun this budget.
 
 The tagged callback reports additional rows as `StreamDecodeProvenance::Neural`.
 The SNR estimate uses a 2,500 Hz reference bandwidth. NN sync is a search score
@@ -109,7 +129,7 @@ default to disabled. The separate `wsjtx::Config` facade has no NN option.
 
 Use the same session for consecutive slots to retain private FT8 observations.
 With `cooperative_realtime` enabled the neural search has a soft limit of
-3 seconds. File processing allows up to 10 seconds. An outer deadline may
+5 seconds. File processing allows up to 10 seconds. An outer deadline may
 shorten either search. Existing paths publish first and retain their provenance.
 `nn_finish` measures worker completion, so measure callback times separately.
 

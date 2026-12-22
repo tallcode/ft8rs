@@ -34,6 +34,7 @@ default = []
 fftw = []
 
 [dependencies]
+rayon = "1"
 serde = { version = "1.0.229", features = ["derive"] }
 rustfft = "6.4.1"
 hound = "3.5.1"

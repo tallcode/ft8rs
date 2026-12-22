@@ -168,6 +168,15 @@ the experimental decoder either off or on.
 The two JTDX variants are one algorithm family for evidence accounting. Enable
 the experimental decoder to use the **Hybrid + exp** mode from the benchmarks.
 
+### Repeated FT8 signals on different frequencies
+
+FT8 Hybrid displays the first copy of a message immediately. If the same
+complete tone sequence arrives within 0.3 seconds of that signal on another
+frequency in the same slot, the first frequency and source stay on screen.
+A stronger copy does not generate another log entry, UDP report or decode
+count. This also applies with NN and the experimental decoder switched off.
+The displayed frequency can differ from the strongest signal in the recording.
+
 ### Optional NN recovery for FT8 Hybrid
 
 Under **Settings → Decode**, select **FT8** and **Hybrid**. The GUI checks for
@@ -186,18 +195,18 @@ paths. No folder selection is needed. The GUI checks the files again after
 installation, when you reopen **Decode** settings and when you enable NN.
 
 The main model `ft8nn.onnx` is required. If the optional `screener.onnx` is
-missing or invalid, **Repair models** restores candidate filtering. The main
-model can still run without it, but later passes may have less time. If you
-repair the screener during reception, turn NN off and on to reload both
-files in a new session. FT4 hides these controls and skips model checks and
+missing or invalid, **Repair models** restores candidate filtering and the
+second full-slot search. The main model can still run on its own. The next
+neural search automatically picks up a repaired screener.
+FT4 hides these controls and skips model checks and
 inference. Returning to FT8 Hybrid restores the saved preference if the model
 is still available.
 
 The neural search starts with the final FT8 stage. It runs alongside the
-other receivers, which keep delivering their results. Live reception budgets
-about three seconds for neural search. File replay allows up to ten seconds.
-Search stops at checkpoints and earlier paths have priority during duplicate
-removal, so an additional message can appear after the search budget expires.
+other receivers, which keep delivering their results. The neural search has
+a soft budget of five seconds for live reception and ten seconds for file
+replay. Work in progress can finish after the budget expires. Earlier paths
+have priority during duplicate removal.
 
 Only additional messages carry the display suffix `NN`. Existing signals keep
 their original source. The suffix stays out of the FT8 message and UDP reports.

@@ -69,23 +69,38 @@ must sum over these tones on the outgoing transition as well.
 
 ### Neural receiver
 
-[RTen](neural/mod.rs) uses SHA-256 pinned v5 exports. Check the bytes
-before [lowering the fused attention operators](neural/model.rs) in memory.
-The [front end](neural/signal.rs) first searches up to 80 Costas peaks
-without prefiltering. Then it explores additional time tracks, refines two
-possible sync points and optionally screens weaker candidates with the
-adjacent v5 screener. Within the deadline it searches up to four rounds
-with [private cancellation](neural/cancel.rs), followed by co-channel,
-local refinement and history retries. Each batch of up to 16 candidates supplies 79 × 48 features per
-candidate. The 174 soft values feed the original FT8 FEC and protocol routines
-via [direct and assisted checks](neural/fec.rs). Re-encode each accepted
-codeword. Allow CQ hints when AP is enabled. Only full AP can use prior
-messages and soft combining. [Memory](neural/memory.rs) stores direct
-observations for up to six same-parity cycles and combines weak observations
-from 30 or 60 seconds ago with fresh evidence. Keep assisted decisions out
-of the direct history and cancellation seeds. Do not import calls,
-reuse native scratch data or send hits back into the exp receiver.
-Mark this branch with `StreamDecodeProvenance::Neural` and display `NN` only.
+[RTen](neural/mod.rs) validates the pinned v5 models before
+[lowering their attention operators](neural/model.rs). One session owns the
+prepacked graphs and a four-thread Rayon DSP pool. Keep blocking queues and
+inference outside this pool. Each search uses its own RTen run options,
+audio residuals, synchronization hypotheses and history.
+
+- The [weak signal receiver](neural/gate/mod.rs) starts with a blind
+  [sync search](neural/gate/signal.rs). It tries alternative time offsets
+  and up to four passes of [private cancellation](neural/gate/cancel.rs).
+  [Peak selection](neural/gate/peak.rs) suppresses competing hypotheses
+  after a verified hit. [Targeted recovery](neural/gate/targeted.rs)
+  revisits weak candidates without feeding the native sessions.
+- The [full-slot receiver](neural/reference/mod.rs) requires the screener
+  and at least 172,800 samples at N50. The NN worker zero-pads short sound
+  card blocks or takes the first 180,000 samples of a longer buffer.
+  The receiver normalizes its own input, keeps a private
+  spectrum per residual and tries [adaptive correction](neural/reference/fec.rs).
+  [Post-processing](neural/reference/post.rs) combines weak observations
+  and tests repeated payloads. A [local retry](neural/reference/retry.rs)
+  revisits nearby alternate candidates after the history snapshot.
+- The receivers share [synchronization primitives](neural/shared.rs),
+  [channel routines](neural/channel.rs) and validated weights. A change
+  in residual audio invalidates derived spectra. Do not substitute nearby
+  candidates for identical model inputs. Keep [gate history](neural/gate/memory.rs)
+  and reference history separate. Full AP may use prior same-parity slots
+  up to 180 seconds back. Never export observations to native AP or exp.
+- Merge matching payloads at matching coordinates first. Hold only a
+  resolved hash from the reference path for up to 700 ms to prefer the
+  established spelling. Stop waiting at the earlier of the slot deadline
+  and 4.25 seconds into the neural search. Other callbacks continue.
+  Mark additional results with `StreamDecodeProvenance::Neural` and
+  keep the display-only `NN` suffix outside protocol text.
 
 ## FT4
 

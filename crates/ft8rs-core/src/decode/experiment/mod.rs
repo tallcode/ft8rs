@@ -3,6 +3,7 @@
 pub(crate) mod ft4;
 pub(crate) mod neural;
 mod receiver;
+pub(crate) mod strength;
 
 use crate::stream::session::StreamDecodedMessage;
 use std::time::Instant;

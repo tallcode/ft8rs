@@ -218,6 +218,11 @@ pub(crate) fn decode_actor(
                     }
                     p.restore_jtdx(restore_jtdx);
                     let mut state = p.start_slot();
+                    if let ProfileSlotState::Hybrid(slot) = &mut state {
+                        if supervised {
+                            slot.forward_to_supervisor();
+                        }
+                    }
                     match p.decode_slot_nzhsym41_streaming_with_provenance(
                         &timestamp,
                         &mut state,

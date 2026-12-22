@@ -1,5 +1,5 @@
 //! Check codeword integrity first, then measure support on unpinned bits.
-use super::{Peak, Slot};
+use super::{Peak, ReadOnly};
 use crate::decode::{
     decode174_91::{decode174_91, DecodeResult},
     encode174_91::encode174_91,
@@ -33,7 +33,7 @@ fn verify(hit: DecodeResult, raw: &[f32], max: usize) -> Option<Message> {
     }
     Some((msg, get_ft8_tones_from_codeword(cw)))
 }
-fn agreement(llr: &[f32], cw: &[u8]) -> f32 {
+pub(super) fn agreement(llr: &[f32], cw: &[u8]) -> f32 {
     let mut den = 0.;
     let mut sum = 0.;
     for (&x, &b) in llr.iter().zip(cw) {
@@ -44,6 +44,9 @@ fn agreement(llr: &[f32], cw: &[u8]) -> f32 {
     sum / den.max(1e-6)
 }
 
+pub(super) fn deeper(y: &[f32]) -> Option<Message> {
+    verify(osd_decode174_91(y, &[0; 174], 4)?, y, 40)
+}
 fn direct(y: &[f32], ee: f32) -> Option<Message> {
     if ee >= 69. {
         return None;
@@ -83,13 +86,13 @@ pub(super) fn decode<'a>(
     p: Peak,
     y: &[f32],
     ee: f32,
-    job: &Slot<'_>,
+    job: &ReadOnly<'_>,
     stage: &'a str,
 ) -> Option<(String, [i32; 79], &'a str, bool)> {
     if let Some((m, t)) = direct(y, ee) {
         return Some((m, t, stage, true));
     }
-    let history = &job.net.memory;
+    let history = job.memory;
     if stage == "revisit" && ee < 72. {
         if let Some((m, t)) = repeat(y, p, job) {
             return Some((m, t, "repeat", false));
@@ -154,10 +157,9 @@ pub(super) fn decode<'a>(
 
 // Compare full codewords, including the parity and CRC bits for each alternative.
 // Never replay a historical payload without support from the current waveform.
-fn repeat(y: &[f32], p: Peak, job: &Slot<'_>) -> Option<Message> {
+fn repeat(y: &[f32], p: Peak, job: &ReadOnly<'_>) -> Option<Message> {
     let mut choices = Vec::new();
     for old in job
-        .net
         .memory
         .prior(job.time)
         .filter(|r| (r.p.f - p.f).abs() < 3. && (r.p.dt - p.dt).abs() < 0.2)
@@ -195,7 +197,7 @@ fn repeat(y: &[f32], p: Peak, job: &Slot<'_>) -> Option<Message> {
                 if bits[..] == best[..77] {
                     continue;
                 }
-                let cw = encode174_91(&bits);
+                let cw = super::super::hypotheses::predict(&bits);
                 runner = runner.max(agreement(y, &cw));
             }
         }
