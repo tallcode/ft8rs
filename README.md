@@ -89,7 +89,7 @@ message, frequency and timing.
 
 ![Known targets recovered out of 144: WSJT-X 50, WSJT-X+ 66, JTDX 30, Hybrid 66, Hybrid + exp 119, Hybrid + NN + exp 125.](site/synthetic.svg)
 
-*Each 15-second input starts a fresh session.*
+*Each 15-second input starts a fresh session. Hybrid + exp recovered 119 of 144 targets. With NN enabled, it recovered 125 (86.8%).*
 
 Across the 144 target inputs and 48 target-free controls, no mode produced an
 incorrect message. The recovery rates apply to these controlled conditions.
@@ -97,11 +97,11 @@ incorrect message. The recovery rates apply to these controlled conditions.
 #### Real recording test
 
 Each mode replays the same 19 consecutive slots in one continuous session.
-All modes use the same reference set, including 32 additional messages confirmed
-by manual review and 29 accepted based on contact history. Totals include
+All modes use the same reference set, including 39 additional messages confirmed
+by manual review and 45 accepted based on contact history. Totals include
 reference matches and known errors, excluding pending rows.
 
-![Reviewed recording outputs: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502, Hybrid + NN + exp 547.](site/recording.svg)
+![Reviewed recording outputs: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502, Hybrid + NN + exp 580.](site/recording.svg)
 
 | Mode | Total | Reference matches | Known errors |
 |---|---:|---:|---:|
@@ -110,11 +110,10 @@ reference matches and known errors, excluding pending rows.
 | JTDX | 455 | 453 | 2 |
 | Hybrid | 486 | 484 | 2 |
 | Hybrid + exp | 502 | 500 | 2 |
-| Hybrid + NN + exp | 547 | 545 | 2 |
+| Hybrid + NN + exp | 580 | 578 | 2 |
 
 JTDX and all three Hybrid configurations produced the same two known errors
-through the JTDX path. The table excludes 3 unverified messages from
-Hybrid + NN + exp. The replay uses one JTDX partition. Results can vary
+through the JTDX path. The replay uses one JTDX partition. Results can vary
 with the callsign database.
 
 [Homepage comparison](https://ft8.rs/en/#sensitivity)

@@ -158,6 +158,21 @@ ol {
   text-align: right;
 }
 
+@media (max-width: 460px) {
+  .comparison-table {
+    font-size: 0.875rem;
+  }
+
+  .comparison-table th,
+  .comparison-table td {
+    padding-inline: 0.3rem;
+  }
+
+  .comparison-table th {
+    word-break: keep-all;
+  }
+}
+
 .comparison-note {
   color: #555;
   font-size: 0.925rem;

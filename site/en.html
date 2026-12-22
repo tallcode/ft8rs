@@ -54,15 +54,15 @@
         <p>Each configuration replayed the same 144 FT8 recordings. They cover stable weak signals and selected interference conditions, with known target messages, frequencies and timing.</p>
         <figure class="sensitivity-chart">
           <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="400" alt="Of 144 test cases, WSJT-X recovered 50 targets, WSJT-X+ recovered 66 targets, JTDX recovered 30 targets, Hybrid recovered 66 targets, Hybrid + exp recovered 119 targets, Hybrid + NN + exp recovered 125 targets.">
-          <figcaption>The chart shows known targets recovered out of 144. Each 15-second input starts a fresh session.</figcaption>
+          <figcaption>Each 15-second input starts a fresh session. Hybrid + exp recovered 119 of 144 targets. With NN enabled, it recovered 125 (86.8%).</figcaption>
         </figure>
         <p>Each recording combines a generated FT8 waveform (produced by an implementation based on WSJT-X's <code>gen_ft8wave.f90</code>) with synthetic noise, a continuous tone, or overlapping signals. The generator chooses target callsigns and grids independently. The original message, frequency and timing provide the reference for scoring. Another 48 recordings without target messages check for false decodes. The chart counts the 144 known targets. No incorrect messages were observed from any mode across these 192 recordings.</p>
         <p>These conditions were deliberately chosen for the experiment. In everyday reception, weak signals often face changing fading, drift and interference; they are rarely this stable or controlled. The increase shown here cannot be used to predict real-world decode rates, and it does not mean every receive slot will yield more messages.</p>
 
         <h3 id="recording">FT8 real recording test</h3>
-        <p>All six configurations replayed the same 19 consecutive slots. The shared reference set includes 32 additional messages confirmed by manual review and 29 accepted based on contact history. Totals include reference matches and known errors and exclude unverified messages.</p>
+        <p>All six configurations replayed the same 19 consecutive slots. The shared reference set includes 39 additional messages confirmed by manual review and 45 accepted based on contact history. Totals include reference matches and known errors and exclude unverified messages.</p>
         <figure class="sensitivity-chart">
-          <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="400" alt="Reviewed output rows from the long recording replay: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502, Hybrid + NN + exp 547.">
+          <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="400" alt="Reviewed output rows from the long recording replay: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502, Hybrid + NN + exp 580.">
         </figure>
         <div class="comparison-table-scroll">
           <table class="comparison-table">
@@ -73,11 +73,11 @@
               <tr><th scope="row">JTDX</th><td>455</td><td>453</td><td>2</td></tr>
               <tr><th scope="row">Hybrid</th><td>486</td><td>484</td><td>2</td></tr>
               <tr><th scope="row">Hybrid + exp</th><td>502</td><td>500</td><td>2</td></tr>
-              <tr><th scope="row">Hybrid + NN + exp</th><td>547</td><td>545</td><td>2</td></tr>
+              <tr><th scope="row">Hybrid + NN + exp</th><td>580</td><td>578</td><td>2</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="comparison-note">JTDX and all three Hybrid configurations produced the same two known errors from the JTDX path. Another 3 messages from Hybrid + NN + exp remain unverified. The replay used one JTDX partition and counted messages per slot.</p>
+        <p class="comparison-note">JTDX and all three Hybrid configurations produced the same two known errors from the JTDX path. The replay used one JTDX partition and counted messages per slot.</p>
 
         <h3 id="ft4-synthetic">FT4 synthetic data test</h3>
         <p>The 237 known signals include weak stations down to −21 dB, overlapping signals, fading and nonlinear frequency drift. We require exact text, timing error below 40 ms and frequency error below 3 Hz.</p>

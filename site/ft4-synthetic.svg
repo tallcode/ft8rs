@@ -3,39 +3,39 @@
   <desc id="description">WSJT-X 82, WSJT-X+ 84, JTDX 72, Hybrid 100, Hybrid + exp 213. Each hit requires exact text, a time error below 40 ms and a frequency error below 3 Hz.</desc>
   <style>
     text { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif; fill: #243342; }
-    .label { font-size: 17px; font-weight: 600; }
-    .value { font-size: 20px; font-weight: 700; }
+    .label { text-anchor: end; font-size: 17px; font-weight: 600; }
+    .value { text-anchor: end; font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 700; }
     .axis { font-size: 13px; fill: #667381; }
   </style>
   <rect width="100%" height="100%" fill="#fff" />
-  <g aria-hidden="true" transform="translate(32 0)">
-    <rect x="205" y="32" width="400" height="34" rx="6" fill="#f0f2f4" />
-    <rect x="205" y="84" width="400" height="34" rx="6" fill="#f0f2f4" />
-    <rect x="205" y="136" width="400" height="34" rx="6" fill="#f0f2f4" />
-    <rect x="205" y="188" width="400" height="34" rx="6" fill="#f0f2f4" />
-    <rect x="205" y="240" width="400" height="34" rx="6" fill="#f0f2f4" />
-    <rect x="205" y="32" width="138.4" height="34" rx="6" fill="#60778e" />
-    <rect x="205" y="84" width="141.8" height="34" rx="6" fill="#2563eb" />
-    <rect x="205" y="136" width="121.5" height="34" rx="6" fill="#7e96a6" />
-    <rect x="205" y="188" width="168.8" height="34" rx="6" fill="#247a86" />
-    <rect x="205" y="240" width="359.5" height="34" rx="6" fill="#d45e34" />
-    <text class="label" x="0" y="55">WSJT-X</text>
-    <text class="label" x="0" y="107">WSJT-X+</text>
-    <text class="label" x="0" y="159">JTDX</text>
-    <text class="label" x="0" y="211">Hybrid</text>
-    <text class="label" x="0" y="263">Hybrid + exp</text>
-    <text class="value" x="353.4" y="55">82</text>
-    <text class="value" x="356.8" y="107">84</text>
-    <text class="value" x="336.5" y="159">72</text>
-    <text class="value" x="383.8" y="211">100</text>
-    <text class="value" x="574.5" y="263">213</text>
-    <path d="M205 291H605" stroke="#d2d8dd" />
-    <path d="M205 291v6M289 291v6M374 291v6M458 291v6M543 291v6M605 291v6" stroke="#d2d8dd" />
-    <text class="axis" x="205" y="317" text-anchor="middle">0</text>
-    <text class="axis" x="289" y="317" text-anchor="middle">50</text>
-    <text class="axis" x="374" y="317" text-anchor="middle">100</text>
-    <text class="axis" x="458" y="317" text-anchor="middle">150</text>
-    <text class="axis" x="543" y="317" text-anchor="middle">200</text>
-    <text class="axis" x="605" y="317" text-anchor="middle">237</text>
+  <g aria-hidden="true">
+    <rect x="150" y="32" width="450" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="150" y="84" width="450" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="150" y="136" width="450" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="150" y="188" width="450" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="150" y="240" width="450" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="150" y="32" width="155.7" height="34" rx="6" fill="#60778e" />
+    <rect x="150" y="84" width="159.5" height="34" rx="6" fill="#2563eb" />
+    <rect x="150" y="136" width="136.7" height="34" rx="6" fill="#7e96a6" />
+    <rect x="150" y="188" width="189.9" height="34" rx="6" fill="#247a86" />
+    <rect x="150" y="240" width="404.4" height="34" rx="6" fill="#d45e34" />
+    <text class="label" x="134" y="55">WSJT-X</text>
+    <text class="label" x="134" y="107">WSJT-X+</text>
+    <text class="label" x="134" y="159">JTDX</text>
+    <text class="label" x="134" y="211">Hybrid</text>
+    <text class="label" x="134" y="263">Hybrid + exp</text>
+    <text class="value" x="664" y="55">82</text>
+    <text class="value" x="664" y="107">84</text>
+    <text class="value" x="664" y="159">72</text>
+    <text class="value" x="664" y="211">100</text>
+    <text class="value" x="664" y="263">213</text>
+    <path d="M150 291H600" stroke="#d2d8dd" />
+    <path d="M150 291v6M244.9 291v6M339.9 291v6M434.8 291v6M529.7 291v6M600 291v6" stroke="#d2d8dd" />
+    <text class="axis" x="150" y="317" text-anchor="middle">0</text>
+    <text class="axis" x="244.9" y="317" text-anchor="middle">50</text>
+    <text class="axis" x="339.9" y="317" text-anchor="middle">100</text>
+    <text class="axis" x="434.8" y="317" text-anchor="middle">150</text>
+    <text class="axis" x="529.7" y="317" text-anchor="middle">200</text>
+    <text class="axis" x="600" y="317" text-anchor="middle">237</text>
   </g>
 </svg>
