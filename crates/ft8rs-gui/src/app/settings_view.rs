@@ -151,6 +151,31 @@ impl Ft8rsApp {
         }
     }
 
+    fn callsign_settings(&mut self, ui: &mut egui::Ui, refresh: bool) -> bool {
+        let locale = self.locale;
+        let prefs = &mut self.preferences;
+        let before = prefs.hybrid_callsign_filter;
+        prefs.refresh_callsign_filter(refresh);
+        let ready = prefs.callsign_filter_ready();
+        let hint = locale
+            .text("Check callsign format and prefixes. Some special callsigns may be hidden.");
+        let changed = setting_row(ui, locale.text("Callsign check"), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let checkbox = egui::Checkbox::without_text(&mut prefs.hybrid_callsign_filter);
+                let toggle = ui.add_enabled(ready, checkbox).on_hover_text(hint);
+                if !ready {
+                    ui.weak(locale.text("cty.dat missing or invalid"));
+                }
+                toggle.changed()
+            })
+            .inner
+        });
+        if changed && prefs.hybrid_callsign_filter {
+            prefs.refresh_callsign_filter(true);
+        }
+        before != prefs.hybrid_callsign_filter
+    }
+
     // Hash files on entry and explicit changes, never per frame.
     fn nn_settings(&mut self, ui: &mut egui::Ui, refresh: bool) -> bool {
         use nn_models::Status::{Invalid, MainOnly, Missing, Ready};
@@ -165,7 +190,7 @@ impl Ft8rsApp {
                 download.error = None;
             }
         }
-        setting_row(ui, tr("Neural network (NN)"), |ui| {
+        setting_row(ui, tr("Neural network"), |ui| {
             let ready = prefs.nn_status.is_some_and(nn_models::Status::usable);
             let changed = ui
                 .add_enabled(ready, egui::Checkbox::without_text(&mut prefs.hybrid_nn))
@@ -181,23 +206,27 @@ impl Ft8rsApp {
         });
         let status = prefs.nn_status.unwrap_or(Missing);
         setting_row(ui, tr("Model source"), |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.hyperlink_to("jasiek/ft8-nn · v5", nn_models::REPOSITORY);
-                if download.busy() {
-                    ui.spinner();
-                    ui.label(tr("Downloading…"));
-                } else if status != Ready {
-                    let label = match status {
-                        Invalid | MainOnly => RichText::new(tr("Repair models"))
-                            .color(ui.visuals().warn_fg_color)
-                            .strong(),
-                        _ => RichText::new(tr("Download models")),
-                    };
-                    let hint = tr("Download missing or damaged files from GitHub (up to 10.73 MB) and verify them.");
-                    if ui.button(label).on_hover_text(hint).clicked() {
-                        download.start(&prefs.nn_path);
+            // Measure all wrapped lines from the top of the cell. Centering a
+            // single-line allocation in the grid can overlap the status row.
+            ui.vertical(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.hyperlink_to("jasiek/ft8-nn · v5", nn_models::REPOSITORY);
+                    if download.busy() {
+                        ui.spinner();
+                        ui.label(tr("Downloading…"));
+                    } else if status != Ready {
+                        let label = match status {
+                            Invalid | MainOnly => RichText::new(tr("Repair models"))
+                                .color(ui.visuals().warn_fg_color)
+                                .strong(),
+                            _ => RichText::new(tr("Download models")),
+                        };
+                        let hint = tr("Download missing or damaged files from GitHub (up to 10.73 MB) and verify them.");
+                        if ui.button(label).on_hover_text(hint).clicked() {
+                            download.start(&prefs.nn_path);
+                        }
                     }
-                }
+                });
             });
             false
         });
@@ -433,7 +462,11 @@ impl Ft8rsApp {
                     }
                     if self.preferences.profile == DecodeProfile::Hybrid {
                         match self.preferences.mode {
-                            ft8rs::DecodeMode::Ft8 => commit |= self.nn_settings(ui, commit),
+                            ft8rs::DecodeMode::Ft8 => {
+                                let refresh = commit;
+                                commit |= self.callsign_settings(ui, refresh);
+                                commit |= self.nn_settings(ui, refresh);
+                            }
                             ft8rs::DecodeMode::Ft4 => {
                                 commit |= setting_row(ui, tr("Exp. decoder"), |ui| {
                                     ui.add(egui::Checkbox::without_text(

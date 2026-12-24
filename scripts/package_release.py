@@ -70,8 +70,8 @@ def readme_text(info):
     if windows:
         start = (
             "WINDOWS QUICK START\n"
-            "1. Extract the entire ZIP into a folder. Keep ALLCALL7.TXT beside\n"
-            "   ft8rs.exe and ft8rs-cli.exe.\n"
+            "1. Extract the entire ZIP into a folder. Keep the data files\n"
+            "   beside ft8rs.exe and ft8rs-cli.exe.\n"
             "2. Double-click ft8rs.exe.\n"
             "3. In Settings > Audio, select the receiver input and the channel\n"
             "   carrying the signal. Route receiver audio to this input.\n"
@@ -85,7 +85,7 @@ def readme_text(info):
         start = (
             "LINUX QUICK START\n"
             "1. Extract the entire archive, then open a terminal in its folder.\n"
-            "   Keep ALLCALL7.TXT beside ft8rs-cli.\n"
+            "   Keep the data files beside ft8rs-cli.\n"
             "2. Run ./ft8rs-cli monitor to list audio input devices.\n"
             "3. Choose a device and route receiver audio to that input, then run\n"
             "   ./ft8rs-cli monitor --device 0 --profile wsjtx\n"
@@ -107,11 +107,12 @@ def readme_text(info):
         f"  {cli} file recording.wav --start-time 261103_120000\n"
         f"  {cli} file recording.wav --mode ft4 --start-time 120007.5\n"
         f"  {cli} --help\n\n"
-        "PROFILES AND DATABASE\n"
+        "PROFILES AND DATA FILES\n"
         "Both modes support WSJT-X (default), WSJT-X+, JTDX and Hybrid.\n"
         "For additional weak-signal searches, use --profile hybrid with\n"
         "--hybrid-experiment. DX requires FT8 and a target callsign.\n"
-        "Keep ALLCALL7.TXT beside the executables for callsign lookup.\n\n"
+        "Keep ALLCALL7.TXT and cty.dat beside the executables.\n"
+        "The prefix data notice is in cty.dat_copyright.txt.\n\n"
         "IF NO MESSAGES APPEAR\n"
         "Check the selected input and channel, receiver audio routing and\n"
         "input level. Match the mode to the received signal, synchronize the\n"
@@ -140,7 +141,8 @@ def package(root, info, output):
             shutil.copy2(root / "target/release" / binary, destination)
             if not windows:
                 destination.chmod(destination.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-        shutil.copy2(root / "crates/ft8rs-core/ALLCALL7.TXT", staging / "ALLCALL7.TXT")
+        for name in ("ALLCALL7.TXT", "cty.dat", "cty.dat_copyright.txt"):
+            shutil.copy2(root / "crates/ft8rs-core" / name, staging / name)
         (staging / "BUILD-INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
         (staging / "README.txt").write_text(
             readme_text(info),

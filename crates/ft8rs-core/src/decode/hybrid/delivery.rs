@@ -1,5 +1,6 @@
 //! FT8 Hybrid output only. Never group the worker ledger, evidence, AP or
 //! cancellation seeds. A secondary carrier cannot contribute a second vote.
+use super::callsign::Filter;
 use crate::decode::cooperative::same_signal;
 use crate::decode::experiment::{strength::tone_power, valid_tones};
 use crate::stream::session::{StreamDecodedMessage, StreamDecodedWithProvenance};
@@ -19,11 +20,32 @@ pub fn same_hybrid_delivery(a: &StreamDecodedMessage, b: &StreamDecodedMessage) 
 
 #[derive(Default)]
 pub(super) struct Delivery {
+    filter: Option<Filter>,
     first: Vec<StreamDecodedWithProvenance>,
     copies: Vec<(usize, StreamDecodedWithProvenance)>,
 }
 
 impl Delivery {
+    pub(super) fn new(filter: Option<Filter>) -> Self {
+        Self {
+            filter,
+            ..Self::default()
+        }
+    }
+
+    // A rejected observation must not reserve a position or escape through
+    // the supervisor's duplicate-forwarding path.
+    pub(super) fn offer(&mut self, row: &StreamDecodedWithProvenance) -> Option<bool> {
+        if self.conflicting_ack(row) || self.filter.as_mut().is_some_and(|f| !f.accepts(row)) {
+            return None;
+        }
+        Some(self.admit(row))
+    }
+
+    pub(super) fn early_messages(&self) -> Vec<StreamDecodedMessage> {
+        self.first.iter().map(|r| r.decode.clone()).collect()
+    }
+
     /// A late deep hypothesis can complete an exchange that is still sending
     /// a signal report. Only veto that terminal reply at the same RF position.
     /// Never defer the earlier callback or merge concurrent stations.
@@ -53,6 +75,7 @@ impl Delivery {
         })
     }
 
+    // Slot-local state only. The optional callsign filter lives for the session.
     pub(super) fn clear(&mut self) {
         self.first.clear();
         self.copies.clear();

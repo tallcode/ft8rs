@@ -42,9 +42,33 @@ first-pass candidate searches. A local v5 model enables the two neural paths.
 Both FT8 configurations keep waveform recovery and its terminal jobs off.
 The field receiver can produce `Experiment` rows in both.
 
+### Optional callsign checks
+
+[Callsign admission](callsign/mod.rs) belongs to the delivery view. Both N41
+and N50 use `Delivery::offer` before forwarding to callers or a supervisor.
+A rejected observation must reserve no duplicate position. The independent
+evidence path keeps its original confidence rules, including for Plus native
+ordinary results whose source is now visible. Never change a checkpoint,
+worker cancellation seed or AP history based on this setting.
+
+Use the same [CTY reader](callsign/prefix.rs) for availability and session
+creation. Ignore exact callsign overrides. Require the entire file to parse
+before enabling. Do not guess unknown AP positions or parse free text as
+callsigns. Always retain the distinction between a complete received word and
+a history template with no tones.
+
+[Recent callsigns](callsign/recent.rs) live inside the optional delivery
+filter. Keep this memory across slot resets and discard it with the session.
+Only complete, directly encoded fields from a structurally valid `Regular`
+row can add or refresh entries. Recheck the codeword and unpack without a
+hash book. Update before duplicate detection so late ordinary copies count.
+Other sources only look up exact fields after the basic check. A match skips
+the extended shape and prefix tests for that field alone. Do not export this
+state to AP, worker checkpoints, cancellation or independent evidence.
+
 ### FT8 delivery and annotation
 
-Keep the [delivery view](delivery.rs) outside the worker ledger. First arrival
+Keep the [delivery view](delivery.rs) outside the worker ledger. First accepted arrival
 wins across N41 and N50, including when a later copy has higher SNR. Reuse
 `same_hybrid_delivery` in the live supervisor that also observes JTDX
 checkpoints. Do not run this check on cancellation, AP or evidence inputs.

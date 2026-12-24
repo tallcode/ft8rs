@@ -21,7 +21,7 @@ APP_NAME="ft8rs"
 BIN_NAME="ft8rs"
 BUNDLE_ID="io.github.tallcode.ft8rs"
 PNG="crates/ft8rs-gui/assets/ft8rs.png"
-ALLCALL="crates/ft8rs-core/ALLCALL7.TXT"
+DATA_DIR="crates/ft8rs-core"
 
 APP="dist/${APP_NAME}.app"
 CONTENTS="$APP/Contents"
@@ -56,9 +56,10 @@ chmod +x "$MACOS_DIR/$BIN_NAME"
 iconutil -c icns "$ICONSET" -o "$RES_DIR/${APP_NAME}.icns"
 rm -rf "$(dirname "$ICONSET")"
 
-# ALLCALL7.TXT next to the binary (searchcalls looks in the exe directory first)
-# so the JTDX profile's callsign filtering works in the bundled app.
-[ -f "$ALLCALL" ] && cp "$ALLCALL" "$MACOS_DIR/ALLCALL7.TXT"
+# Keep both data files and the CTY notice beside the executable.
+for name in ALLCALL7.TXT cty.dat cty.dat_copyright.txt; do
+  cp "$DATA_DIR/$name" "$MACOS_DIR/$name"
+done
 
 cat > "$CONTENTS/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

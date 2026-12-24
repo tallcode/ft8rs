@@ -6,19 +6,21 @@ use std::process::Command;
 fn main() {
     bind_jtdx();
     link_fftw_when_enabled();
-    copy_allcall7_to_binary_dir();
+    for name in ["ALLCALL7.TXT", "cty.dat", "cty.dat_copyright.txt"] {
+        println!("cargo:rerun-if-changed={name}");
+        copy_runtime_file_to_binary_dir(name);
+    }
 
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_PATH");
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_LIBDIR");
     println!("cargo:rerun-if-env-changed=PKG_CONFIG_SYSROOT_DIR");
-    println!("cargo:rerun-if-changed=ALLCALL7.TXT");
 }
 
-fn copy_allcall7_to_binary_dir() {
+fn copy_runtime_file_to_binary_dir(name: &str) {
     let Ok(manifest_dir) = env::var("CARGO_MANIFEST_DIR") else {
         return;
     };
-    let source = PathBuf::from(manifest_dir).join("ALLCALL7.TXT");
+    let source = PathBuf::from(manifest_dir).join(name);
     if !source.exists() {
         return;
     }
@@ -27,11 +29,11 @@ fn copy_allcall7_to_binary_dir() {
     };
     if let Err(err) = fs::create_dir_all(&binary_dir) {
         panic!(
-            "failed to create binary directory {} for ALLCALL7.TXT: {err}",
+            "failed to create binary directory {} for {name}: {err}",
             binary_dir.display()
         );
     }
-    let target = binary_dir.join("ALLCALL7.TXT");
+    let target = binary_dir.join(name);
     if let Err(err) = fs::copy(&source, &target) {
         panic!(
             "failed to copy {} to {}: {err}",

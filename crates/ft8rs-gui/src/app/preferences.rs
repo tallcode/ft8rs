@@ -3,6 +3,7 @@ use ft8rs::stream::session::{DecodeProfile, StreamDecodeConfig};
 use ft8rs_engine::reconfig::EngineState;
 use ft8rs_engine::report::UdpConfig;
 use ft8rs_engine::soundcard::{InputChannel, SoundcardDeviceInfo};
+use std::time::{Duration, Instant, SystemTime};
 
 use super::decode_log::DisplayFilters;
 use super::nn_models::{self, Status as ModelStatus};
@@ -21,6 +22,34 @@ pub(super) enum SettingsTab {
     Updates,
 }
 
+#[derive(Default)]
+struct PrefixTable {
+    ready: bool,
+    checked: Option<Instant>,
+    stamp: Option<(SystemTime, u64)>,
+}
+
+impl PrefixTable {
+    fn refresh(&mut self, force: bool) {
+        if !force
+            && self
+                .checked
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+        {
+            return;
+        }
+        let stamp = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.with_file_name("cty.dat").metadata().ok())
+            .and_then(|m| Some((m.modified().ok()?, m.len())));
+        if force || self.checked.is_none() || self.stamp != stamp || stamp.is_none() {
+            self.ready = ft8rs::stream::validation::validate_local_cty().is_ok();
+            self.stamp = stamp;
+        }
+        self.checked = Some(Instant::now());
+    }
+}
+
 pub(super) struct Preferences {
     pub(super) mycall: String,
     pub(super) hiscall: String,
@@ -32,6 +61,8 @@ pub(super) struct Preferences {
     pub(super) swl: bool,
     pub(super) hybrid_experiment: bool,
     pub(super) hybrid_nn: bool,
+    pub(super) hybrid_callsign_filter: bool,
+    prefix_table: PrefixTable,
     pub(super) nn_path: String,
     pub(super) nn_status: Option<ModelStatus>,
     pub(super) nfa: String,
@@ -92,6 +123,8 @@ impl Preferences {
             mode,
             swl: load_bool("swl", false),
             hybrid_experiment: load_bool("hybrid_experiment", false),
+            hybrid_callsign_filter: load_bool("hybrid_callsign_filter", false),
+            prefix_table: PrefixTable::default(),
             hybrid_nn: load_bool("hybrid_nn", false),
             nn_path: load("hybrid_nn_model", &default_model.to_string_lossy()),
             nn_status: None,
@@ -115,12 +148,36 @@ impl Preferences {
             // mono stream and otherwise takes the first capture channel.
             input_channel: InputChannel::parse(&load("audio_channel", "mono")).unwrap_or_default(),
         };
-        prefs.refresh_enabled_nn();
+        prefs.refresh_hybrid_options();
         prefs
     }
 
-    pub(super) fn refresh_enabled_nn(&mut self) {
+    pub(super) fn refresh_hybrid_options(&mut self) {
         self.refresh_nn(false, nn_models::discover);
+        if self.hybrid_callsign_filter {
+            self.refresh_callsign_filter(true);
+        }
+    }
+
+    pub(super) fn ft8_hybrid(&self) -> bool {
+        self.mode == ft8rs::DecodeMode::Ft8 && self.profile == DecodeProfile::Hybrid
+    }
+
+    pub(super) fn callsign_filter_ready(&self) -> bool {
+        self.ft8_hybrid() && self.prefix_table.ready
+    }
+
+    // Remember the FT8 preference in other modes. Never activate it there.
+    pub(super) fn refresh_callsign_filter(&mut self, force: bool) -> bool {
+        if !self.ft8_hybrid() {
+            return false;
+        }
+        self.prefix_table.refresh(force);
+        if self.hybrid_callsign_filter && !self.prefix_table.ready {
+            self.hybrid_callsign_filter = false;
+            return true;
+        }
+        false
     }
 
     pub(super) fn check_nn_model(&mut self) {
@@ -151,6 +208,7 @@ impl Preferences {
         storage.set_string("profile", self.profile.as_str().to_string());
         storage.set_string("swl", bs(self.swl));
         storage.set_string("hybrid_experiment", bs(self.hybrid_experiment));
+        storage.set_string("hybrid_callsign_filter", bs(self.hybrid_callsign_filter));
         storage.set_string("hybrid_nn", bs(self.hybrid_nn));
         storage.set_string("hybrid_nn_model", self.nn_path.clone());
         storage.set_string("nfa", self.nfa.clone());
@@ -181,6 +239,7 @@ impl Preferences {
             hisgrid: norm(&self.hisgrid),
             swl: self.swl,
             hybrid_experiment: self.mode == ft8rs::DecodeMode::Ft4 && self.hybrid_experiment,
+            hybrid_callsign_filter: self.hybrid_callsign_filter && self.callsign_filter_ready(),
             hybrid_nn_model: (self.mode == ft8rs::DecodeMode::Ft8
                 && self.profile == DecodeProfile::Hybrid
                 && self.hybrid_nn
@@ -306,10 +365,21 @@ mod tests {
         assert_eq!(preferences.profile, DecodeProfile::Hybrid);
         preferences.hybrid_experiment = true;
         // A saved FT8 preference must not even probe the filesystem in FT4.
+        assert!(!preferences.hybrid_callsign_filter);
+        preferences.hybrid_callsign_filter = true;
         preferences.hybrid_nn = true;
         preferences.nn_path = "missing-v5.onnx".into();
         preferences.save(&mut storage);
         let restored = Preferences::load(Some(&storage));
+        assert!(restored.hybrid_callsign_filter);
+        assert!(restored.prefix_table.checked.is_none());
+        assert!(
+            !restored
+                .build_state(&[])
+                .unwrap()
+                .config
+                .hybrid_callsign_filter
+        );
         assert!(restored.hybrid_nn);
         assert!(restored.nn_status.is_none());
         assert!(restored
@@ -383,5 +453,27 @@ mod tests {
         for value in ["", "0", "65536", "-1", "abc"] {
             assert!(parse_port(value).is_err());
         }
+    }
+
+    #[test]
+    fn callsign_filter_needs_verified_table_and_ft8_hybrid() {
+        let active = |p: &Preferences| p.build_state(&[]).unwrap().config.hybrid_callsign_filter;
+        let mut prefs = Preferences::load(None);
+        prefs.profile = DecodeProfile::Hybrid;
+        assert!(!prefs.hybrid_callsign_filter);
+        prefs.hybrid_callsign_filter = true;
+        assert!(!active(&prefs));
+        prefs.prefix_table.checked = Some(Instant::now());
+        assert!(prefs.refresh_callsign_filter(false));
+        assert!(!prefs.hybrid_callsign_filter);
+        prefs.prefix_table.ready = true;
+        assert!(!active(&prefs));
+        prefs.hybrid_callsign_filter = true;
+        assert!(active(&prefs));
+        prefs.profile = DecodeProfile::Jtdx;
+        assert!(!active(&prefs));
+        prefs.profile = DecodeProfile::Hybrid;
+        prefs.select_mode(ft8rs::DecodeMode::Ft4);
+        assert!(!active(&prefs));
     }
 }

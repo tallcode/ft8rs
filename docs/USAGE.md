@@ -14,7 +14,7 @@ window with eight pages:
 |---|---|
 | General | My Station (Callsign and Grid), Display (Language) |
 | Audio | Input device, channel, input level and capture discontinuity count |
-| Decode | Mode, profile, SWL, FT4 Hybrid experimental decoder and FT8 NN recovery |
+| Decode | Mode, profile, SWL, FT4 Hybrid experimental decoder, FT8 callsign check and NN recovery |
 | Frequency | Lower and upper audio-frequency bounds |
 | Compare | Listen to UDP, listener address and frequency matching tolerance |
 | Output | Outgoing UDP decode reports, host and port |
@@ -178,9 +178,26 @@ Use `--mode ft8 --profile hybrid` for traditional decoding. Add
 `--hybrid-nn-model PATH` to enable NN. The CLI rejects
 `--hybrid-experiment` outside FT4 Hybrid.
 
+### Optional callsign check for FT8 Hybrid
+
+Choose **Settings → Decode → FT8 → Hybrid** to see **Callsign check**.
+It defaults to off and works with or without NN. The checkbox requires a valid
+`cty.dat` beside the application executable. The release archive includes this
+file. If it is missing or damaged, decoding continues with the check off.
+Restore the file, then enable the check again.
+
+The check can suppress malformed callsigns and some false decodes. It may
+also hide unusual callsigns. It checks structure and prefixes without looking
+up individual operators or comparing grids. To keep receiving a station as
+its signal fades, the receiver remembers up to 1,000 callsigns from ordinary
+decodes in the current session. The list is never saved to disk. A wrong
+ordinary decode can also be remembered. A rejected first copy leaves room
+for a later ordinary decode of the same signal. Other profiles and FT4 ignore
+this setting.
+
 ### Repeated FT8 signals on different frequencies
 
-FT8 Hybrid displays the first copy of a message immediately. If the same
+FT8 Hybrid displays the first accepted copy of a message immediately. If the same
 complete tone sequence arrives within 0.3 seconds of that signal on another
 frequency in the same slot, the first frequency and source stay on screen.
 A stronger copy does not generate another log entry, UDP report or decode

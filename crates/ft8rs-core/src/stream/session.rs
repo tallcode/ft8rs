@@ -221,6 +221,11 @@ pub struct StreamDecodeConfig {
     /// None (the default) selects traditional FT8 Hybrid without inference.
     #[serde(default)]
     pub hybrid_nn_model: Option<std::path::PathBuf>,
+    /// Opt in to callsign checks before FT8 Hybrid delivery. Requires a valid
+    /// cty.dat beside the executable. Remembers up to 1,000 directly received
+    /// ordinary callsigns per session. All other profiles ignore this flag.
+    #[serde(default)]
+    pub hybrid_callsign_filter: bool,
     /// Real-time scheduling may use already-seen peer results. File mode uses
     /// a completed baseline barrier and deterministic seeds instead.
     pub cooperative_realtime: bool,
@@ -272,6 +277,7 @@ impl Default for StreamDecodeConfig {
             hybrid_sic: true,
             hybrid_experiment: false,
             hybrid_nn_model: None,
+            hybrid_callsign_filter: false,
             cooperative_realtime: false,
             mycall: None,
             mygrid: None,
@@ -1285,17 +1291,24 @@ mod tests {
     #[test]
     fn hybrid_nn_is_opt_in_across_session_serialization() {
         let mut config = StreamDecodeConfig::default();
+        assert!(!config.hybrid_callsign_filter);
+        config.hybrid_callsign_filter = true;
         assert!(config.hybrid_nn_model.is_none());
         config.profile = super::DecodeProfile::Hybrid;
         config.hybrid_nn_model = Some("models/ft8nn.onnx".into());
         let mut json = serde_json::to_value(&config).unwrap();
         let restored: StreamDecodeConfig = serde_json::from_value(json.clone()).unwrap();
         assert_eq!(restored.hybrid_nn_model, config.hybrid_nn_model);
+        assert!(restored.hybrid_callsign_filter);
         assert!(!restored.hybrid_experiment);
 
         json.as_object_mut().unwrap().remove("hybrid_nn_model");
+        json.as_object_mut()
+            .unwrap()
+            .remove("hybrid_callsign_filter");
         let legacy: StreamDecodeConfig = serde_json::from_value(json).unwrap();
         assert!(legacy.hybrid_nn_model.is_none());
+        assert!(!legacy.hybrid_callsign_filter);
     }
 
     #[test]

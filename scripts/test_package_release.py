@@ -93,7 +93,23 @@ class PackageReleaseTests(unittest.TestCase):
                 self.assertEqual(outputs["release_tag"], tag)
                 self.assertEqual(outputs["prerelease"], expected)
 
-    def test_archives_contain_only_the_platform_binaries_and_provenance(self):
+    def test_archive_requires_prefix_table_and_notice_together(self):
+        for missing in ("cty.dat", "cty.dat_copyright.txt"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                cli = root / "target/release/ft8rs-cli"
+                cli.parent.mkdir(parents=True)
+                cli.write_bytes(b"cli")
+                data_dir = root / "crates/ft8rs-core"
+                data_dir.mkdir(parents=True)
+                for name in ("ALLCALL7.TXT", "cty.dat", "cty.dat_copyright.txt"):
+                    if name != missing:
+                        (data_dir / name).write_bytes(b"fixture")
+                with self.assertRaises(FileNotFoundError):
+                    package(root, build_metadata(self.env(), "linux"), root / "dist")
+                self.assertEqual(list((root / "dist").iterdir()), [])
+
+    def test_archives_include_platform_binaries_runtime_data_and_provenance(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             binaries = root / "target/release"
@@ -103,6 +119,13 @@ class PackageReleaseTests(unittest.TestCase):
             database = root / "crates/ft8rs-core/ALLCALL7.TXT"
             database.parent.mkdir(parents=True)
             database.write_bytes(b"current runtime database for release packages")
+            data_files = {
+                database.name: database.read_bytes(),
+                "cty.dat": b"Example: 25: 45: AS: 30: -125: -8: B:\n    B;\n",
+                "cty.dat_copyright.txt": b"CTY copyright and permission notice",
+            }
+            for name, data in data_files.items():
+                database.with_name(name).write_bytes(data)
             database.with_name("unrelated.txt").write_bytes(b"unrelated file")
             for platform in ["linux", "windows"]:
                 info = build_metadata(self.env(), platform)
@@ -117,11 +140,16 @@ class PackageReleaseTests(unittest.TestCase):
                     with zipfile.ZipFile(archive) as contents:
                         files = {name: contents.read(name) for name in contents.namelist() if not name.endswith("/")}
                     expected = {"ft8rs.exe", "ft8rs-cli.exe"}
-                self.assertEqual(set(files), {prefix + name for name in expected | {"ALLCALL7.TXT", "BUILD-INFO.json", "README.txt"}})
+                expected.update(data_files)
+                expected.update({"BUILD-INFO.json", "README.txt"})
+                self.assertEqual(set(files), {prefix + name for name in expected})
                 self.assertEqual(json.loads(files[prefix + "BUILD-INFO.json"]), info)
-                self.assertEqual(files[prefix + "ALLCALL7.TXT"], database.read_bytes())
+                for name, data in data_files.items():
+                    self.assertEqual(files[prefix + name], data)
                 readme = files[prefix + "README.txt"].decode("utf-8")
                 self.assertTrue(readme.isascii())
+                for name in data_files:
+                    self.assertIn(name, readme)
                 self.assertTrue(readme.startswith(f"ft8.rs {info['version']} "))
                 self.assertIn(info["version"], readme)
                 self.assertIn(info["commit"], readme)

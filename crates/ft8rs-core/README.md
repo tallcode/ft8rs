@@ -96,7 +96,7 @@ configurations, including values from older serialized settings.
 The `Experiment` tag identifies receiver origin, including field results
 from the default plan.
 
-Live callbacks keep the first arrival. Across frequencies more than 5 Hz
+Live callbacks keep the first accepted arrival. Across frequencies more than 5 Hz
 apart, Hybrid groups only identical, valid 79-tone sequences within 0.3 s
 of each other in the same slot. The first row keeps its timing, frequency
 and provenance. Recovery and cancellation still use the original observations.
@@ -110,6 +110,26 @@ carrier. If the energy comparison is inconclusive, it uses SNR. This
 optional computation does not change callbacks or feed receiver history.
 If a matching complete word follows a history placeholder at the same
 position, offline annotation prefers the complete word.
+
+## Optional FT8 Hybrid callsign check
+
+Set `StreamDecodeConfig.hybrid_callsign_filter` to `true` to filter before
+delivery. It defaults to `false`, including when reading older configurations.
+Only FT8 Hybrid checks this option. Both traditional and NN reception support
+it. Call `ft8rs::stream::validation::validate_local_cty()` to check availability.
+The session loads `cty.dat` beside the executable at creation. Missing or
+invalid data leaves filtering off. Recreate the session to reload the file.
+
+The check screens ordinary decodes for malformed callsigns and checks
+other calls against a prefix table. It remembers up to 1,000 distinct
+callsigns seen directly in ordinary decodes for the lifetime of the session.
+An exact match satisfies the extended format and prefix checks for that
+field only. A hash expansion cannot teach a callsign. Start a new session
+when changing source or dial. Unusual calls can be lost. Rejected
+copies do not reserve a display position. A later valid decode can still
+produce the first callback. Explicit ordinary Plus results carry
+`StreamDecodeProvenance::Regular` in either setting. Missing provenance stays
+unknown. This does not change the evidence used for recovery.
 
 ## Optional FT8 Hybrid neural recovery
 

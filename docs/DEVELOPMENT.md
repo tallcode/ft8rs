@@ -121,13 +121,20 @@ Install FFTW and make its library paths discoverable, for example `brew install
 fftw pkg-config` on macOS or `libfftw3-dev pkg-config` on Debian/Ubuntu.
 The old 4096-point synchronization backend is not supported.
 
-## Runtime database and packaging
+## Runtime data and packaging
 
 `crates/ft8rs-core/ALLCALL7.TXT` is the runtime database. The core build script
 copies it into the Cargo profile's binary directory; release packages also keep
 it beside the executable. JTDX looks in the executable directory, working
 directory, then the core manifest directory. Hybrid and DX use JTDX too.
 Database changes can alter filtering, subtraction and decoded rows.
+
+Cargo builds and application packages place `cty.dat` and its original
+`cty.dat_copyright.txt` notice alongside `ALLCALL7.TXT`. The repository copies
+come from WSJT-X revision `967c85a61`. Update both files together in
+`crates/ft8rs-core/`. The prefix table has SHA-256
+`43e0a8700fca086ba5aba4abcfc341ea6471238e3b51c1434d186d7c7d7dc04c`.
+Bundling this file does not enable callsign filtering.
 
 On macOS:
 

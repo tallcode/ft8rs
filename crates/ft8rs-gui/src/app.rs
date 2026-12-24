@@ -264,7 +264,7 @@ impl Ft8rsApp {
             self.open_settings();
             return;
         }
-        self.preferences.refresh_enabled_nn();
+        self.preferences.refresh_hybrid_options();
         let state = match self.preferences.build_state(&self.devices) {
             Ok(state) => state,
             Err(err) => {
@@ -307,7 +307,7 @@ impl Ft8rsApp {
             state.config.mode != self.preferences.mode
                 || state.config.profile != self.preferences.profile
         }) {
-            self.preferences.refresh_enabled_nn();
+            self.preferences.refresh_hybrid_options();
         }
         let desired = match self.preferences.build_state(&self.devices) {
             Ok(state) => state,
@@ -550,6 +550,11 @@ impl eframe::App for Ft8rsApp {
         self.pump_events(ctx);
         self.pump_clock_sync();
         self.update_check.poll();
+        if self.preferences.hybrid_callsign_filter
+            && self.preferences.refresh_callsign_filter(false)
+        {
+            self.apply_if_changed();
+        }
         if let Some(path) = self.nn_download.poll() {
             self.preferences.nn_path = path;
             let active = self.preferences.hybrid_nn

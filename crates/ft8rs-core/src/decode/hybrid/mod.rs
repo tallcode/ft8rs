@@ -16,6 +16,7 @@ use crate::stream::session::{
 };
 use crate::stream::time::SlotTimestamp;
 
+pub(crate) mod callsign;
 mod context;
 pub(crate) mod delivery;
 mod evidence;
@@ -130,11 +131,12 @@ impl HybridStreamDecodeSession {
 
     fn from_plan(mut config: StreamDecodeConfig, plan: crate::plan::Plan) -> Self {
         config.nagcc = false;
+        let delivered = delivery::Delivery::new(callsign::Filter::configured(&config));
         Self {
             receiver: Box::new(crate::new_hybrid::Hybrid::configured(plan, &config)),
             config,
             early: Vec::new(),
-            delivered: delivery::Delivery::default(),
+            delivered,
             last_evidence_store: SharedEvidenceStore::new(),
             active_call_context: ActiveCallContext::new(4),
             diagnostics: HybridSlotDiagnostics::default(),
@@ -232,14 +234,13 @@ impl HybridStreamDecodeSession {
         let mut error = None;
         let carry = std::mem::take(&mut state.same_channel);
         let progress = self.receiver.early(timestamp, samples, carry, |row| {
-            let mut r = row.clone();
-            if r.provenance == StreamDecodeProvenance::Regular {
-                r.provenance = StreamDecodeProvenance::Unknown;
+            if let Some(first) = self.delivered.offer(row) {
+                if (first || state.supervised) && error.is_none() {
+                    error = on_decode(row).err();
+                }
             }
-            if (self.delivered.admit(&r) || state.supervised) && error.is_none() {
-                error = on_decode(&r).err();
-            }
-            self.early.push(r);
+            // Retain all observations for the existing evidence path.
+            self.early.push(row.clone());
         });
         state.progress = Some(Box::new(progress));
         if let Some(err) = error {
@@ -323,8 +324,14 @@ impl HybridStreamDecodeSession {
         let mut diagnostics = HybridSlotDiagnostics::default();
         let mut failure = None;
         let mut evidence = SharedEvidenceStore::new();
-        admit_tagged_rows(&mut evidence, DecoderId::WSJTX, &self.early);
-        let mut rows: Vec<_> = self.early.drain(..).map(|x| x.decode).collect();
+        for row in self.early.drain(..) {
+            evidence.admit(shared_decode_candidate(
+                DecoderId::WSJTX,
+                native_evidence(DecoderId::WSJTX, row.provenance),
+                &row.decode,
+            ));
+        }
+        let mut rows = self.delivered.early_messages();
         let supervised = state.supervised && recovery.jtdx_checkpoint.is_some();
         let stats = self.receiver.finish(
             timestamp,
@@ -342,7 +349,7 @@ impl HybridStreamDecodeSession {
                     return;
                 }
                 let provenance = if native {
-                    provenance_from_stream(source)
+                    native_evidence(family, source)
                 } else if source == StreamDecodeProvenance::CooperativeRecovery {
                     Provenance::CrossCancellation
                 } else {
@@ -350,10 +357,9 @@ impl HybridStreamDecodeSession {
                 };
                 evidence.admit(shared_decode_candidate(family, provenance, &row.decode));
                 // Delivery veto only. Native history and signal exchange stay private.
-                if self.delivered.conflicting_ack(&row) {
+                let Some(first) = self.delivered.offer(&row) else {
                     return;
-                }
-                let first = self.delivered.admit(&row);
+                };
                 if (first || supervised) && failure.is_none() {
                     failure = on_decode(&row).err();
                 }
@@ -420,13 +426,7 @@ fn origin(event: &crate::Event) -> (DecoderId, StreamDecodeProvenance) {
     use StreamDecodeProvenance as P;
     let (lane, method) = event.via.split_once('/').unwrap_or((&event.via, ""));
     match lane {
-        "n50" | "n41" => (
-            DecoderId::WSJTX,
-            match event.native_source {
-                Some(P::Regular) | None => P::Unknown,
-                Some(p) => p,
-            },
-        ),
+        "n50" | "n41" => (DecoderId::WSJTX, event.native_source.unwrap_or(P::Unknown)),
         "jtdx" | "agc" => (
             DecoderId::JTDX,
             match method {
@@ -548,6 +548,16 @@ fn admit_tagged_rows(
             provenance_from_stream(row.provenance),
             &row.decode,
         ));
+    }
+}
+
+// Preserve the existing confidence rules. Exposing the native Plus label
+// for display admission does not make a candidate eligible for import.
+fn native_evidence(family: DecoderId, source: StreamDecodeProvenance) -> Provenance {
+    if family == DecoderId::WSJTX && source == StreamDecodeProvenance::Regular {
+        Provenance::Unknown
+    } else {
+        provenance_from_stream(source)
     }
 }
 

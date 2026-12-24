@@ -98,6 +98,7 @@ pub enum ConfigField {
     HybridSic,
     HybridExperiment,
     HybridNnModel,
+    HybridCallsignFilter,
 }
 
 /// Diff the GUI-exposed decode-config fields.
@@ -152,14 +153,20 @@ pub fn config_diff(old: &StreamDecodeConfig, new: &StreamDecodeConfig) -> BTreeS
             && old.hybrid_experiment != new.hybrid_experiment,
         ConfigField::HybridExperiment,
     );
-    // A stored FT8 model path is inert in FT4 and in other profiles.
+    // FT8-only Hybrid settings are inert in FT4 and in other profiles.
     // Changing it there must not discard the active receiver's history.
-    let uses_nn = |config: &StreamDecodeConfig| {
+    let uses_ft8_hybrid = |config: &StreamDecodeConfig| {
         config.mode == ft8rs::DecodeMode::Ft8 && config.profile == DecodeProfile::Hybrid
     };
     note(
-        (uses_nn(old) || uses_nn(new)) && old.hybrid_nn_model != new.hybrid_nn_model,
+        (uses_ft8_hybrid(old) || uses_ft8_hybrid(new))
+            && old.hybrid_nn_model != new.hybrid_nn_model,
         ConfigField::HybridNnModel,
+    );
+    note(
+        (uses_ft8_hybrid(old) || uses_ft8_hybrid(new))
+            && old.hybrid_callsign_filter != new.hybrid_callsign_filter,
+        ConfigField::HybridCallsignFilter,
     );
     changed
 }
@@ -400,9 +407,28 @@ mod tests {
             old.config.profile = profile;
             let mut new = old.clone();
             new.config.hybrid_nn_model = Some("saved.onnx".into());
+            new.config.hybrid_callsign_filter = true;
             assert!(config_diff(&old.config, &new.config).is_empty());
             assert!(!plan_reconfig(&old, &new).rebuild_session);
             assert!(!plan_reconfig(&new, &old).rebuild_session);
+        }
+    }
+
+    #[test]
+    fn callsign_filter_rebuilds_ft8_hybrid_without_restarting_capture() {
+        let mut old = base();
+        old.config.profile = DecodeProfile::Hybrid;
+        for enabled in [true, false] {
+            let mut new = old.clone();
+            new.config.hybrid_callsign_filter = enabled;
+            assert_eq!(
+                config_diff(&old.config, &new.config),
+                [ConfigField::HybridCallsignFilter].into_iter().collect()
+            );
+            let plan = plan_reconfig(&old, &new);
+            assert!(plan.rebuild_session);
+            assert!(!plan.restart_capture && !plan.rebuild_output);
+            old = new;
         }
     }
 
