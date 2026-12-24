@@ -141,7 +141,10 @@ unsigned. The `Build packages` workflow in `.github/workflows/release.yml` build
 Windows CLI + GUI in one Cargo invocation; Linux always builds and packages only
 the CLI. Both use the existing release optimization settings.
 
-### Development packages and cache warming
+### Development packages
+
+Pushing to `main` runs the **Tests** workflow only. Start **Build packages**
+manually to create development packages for Windows and Linux.
 
 In GitHub Actions, select **Build packages → Run workflow**, then choose `main`
 or a branch in **Use workflow from**. The same operation is available from the
@@ -177,13 +180,11 @@ Download the packages from the run's **Artifacts** section. Packages and build
 timing reports are retained for **one day**. This artifact lifetime does not
 shorten the Cargo build-cache lifetime, which follows GitHub's cache policy.
 
-Pushes to `main` run the same builds automatically to warm Linux and Windows
-release caches, and also provide one-day development artifacts. Cache keys
-include OS/architecture, the installed Rust compiler, Cargo manifests/lockfile,
-Cargo configuration and source commit. Compatible restore prefixes allow tag
-and branch builds to reuse default-branch caches and retain unaffected build
-data across dependency updates. Branch caches remain branch-scoped; they do not
-populate `main` or other sibling branches/tags.
+A manual build on `main` can warm the Linux and Windows release caches for
+later tag and branch builds. Cache keys include OS/architecture, the installed
+Rust compiler, Cargo manifests/lockfile, Cargo configuration and source commit.
+Compatible restore prefixes let builds reuse unaffected data across dependency
+updates. Caches created on other branches stay scoped to those branches.
 
 ### Linux system dependency cache
 

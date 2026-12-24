@@ -4,8 +4,6 @@ run-name: Packages · ${{ github.ref_name }} · ${{ github.event_name }}
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
     tags:
       - "v*.*.*"
 
@@ -125,8 +123,7 @@ jobs:
           overwrite: true
 
   release:
-    # Manual/main builds only upload short-lived artifacts. A manual dispatch
-    # against a tag must never publish a release either.
+    # Manual runs only create development artifacts, even when targeting a tag.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     name: Publish GitHub release
     needs: build
