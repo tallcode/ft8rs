@@ -167,7 +167,7 @@ class BuildSiteTests(unittest.TestCase):
                     self.assertIsNotNone(table)
                     self.assertEqual(re.findall(r'<th scope="col">([^<]+)</th>', table[1]), expected)
                     rows = re.findall(r'<tr><th scope="row">([^<]+)</th>(.*?)</tr>', table[1])
-                    modes = ["WSJT-X", "WSJT-X+", "JTDX", "Hybrid", "Hybrid + exp", "Hybrid + NN + exp"]
+                    modes = ["WSJT-X", "WSJT-X+", "JTDX", "Hybrid", "Hybrid + NN"]
                     self.assertEqual([name for name, _ in rows], modes)
                     totals = []
                     for _, row in rows:
@@ -179,9 +179,11 @@ class BuildSiteTests(unittest.TestCase):
                         svg = ElementTree.parse(output / f"{chart}.svg")
                         labels = svg.findall(".//{*}text[@class='label']")
                         values = svg.findall(".//{*}text[@class='value']")
-                        expected_modes = modes[:-1] if chart.startswith("ft4-") else modes
+                        expected_modes = modes[:-1] + ["Hybrid + exp"] if chart.startswith("ft4-") else modes
                         self.assertEqual([label.text for label in labels], expected_modes)
                         self.assertEqual(len(values), len(labels))
+                        if chart == "synthetic":
+                            self.assertEqual([int(v.text) for v in values], [50, 66, 30, 118, 124])
                         if chart == "recording":
                             self.assertEqual([int(v.text) for v in values], totals)
 

@@ -180,7 +180,7 @@ impl Preferences {
             hiscall: norm(&self.hiscall),
             hisgrid: norm(&self.hisgrid),
             swl: self.swl,
-            hybrid_experiment: self.hybrid_experiment,
+            hybrid_experiment: self.mode == ft8rs::DecodeMode::Ft4 && self.hybrid_experiment,
             hybrid_nn_model: (self.mode == ft8rs::DecodeMode::Ft8
                 && self.profile == DecodeProfile::Hybrid
                 && self.hybrid_nn
@@ -322,6 +322,11 @@ mod tests {
         assert_eq!(saved.config.mode, DecodeMode::Ft4);
         assert_eq!(saved.config.profile, DecodeProfile::Hybrid);
         assert!(saved.config.hybrid_experiment);
+        let mut restored = restored;
+        restored.select_mode(DecodeMode::Ft8);
+        assert!(!restored.build_state(&[]).unwrap().config.hybrid_experiment);
+        restored.select_mode(DecodeMode::Ft4);
+        assert!(restored.build_state(&[]).unwrap().config.hybrid_experiment);
         storage.0.insert("profile".into(), "dx".into());
         assert_eq!(
             Preferences::load(Some(&storage)).profile,

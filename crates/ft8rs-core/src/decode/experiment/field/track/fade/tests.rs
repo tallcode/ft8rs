@@ -17,8 +17,8 @@ fn viterbi_limit_keeps_eligible_public_masks() {
     for hint in &h {
         for step in 0..42 {
             let mut bits = [0u8; 174];
-            for i in 0..174 {
-                bits[i] = if hint.mask[i] != 0 {
+            for (i, bit) in bits.iter_mut().enumerate() {
+                *bit = if hint.mask[i] != 0 {
                     hint.bits[i]
                 } else {
                     u8::from(rand() > 0.5)

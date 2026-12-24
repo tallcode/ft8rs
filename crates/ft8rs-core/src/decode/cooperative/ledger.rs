@@ -81,6 +81,8 @@ impl OutputLedger {
             forward_duplicates: false,
         }
     }
+    #[cfg(feature = "receiver-lab")]
+    #[expect(dead_code, reason = "adapter for archived receiver comparisons")]
     pub fn forward_duplicates(&mut self, enabled: bool) {
         self.forward_duplicates = enabled;
     }

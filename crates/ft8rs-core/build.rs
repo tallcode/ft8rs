@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    bind_jtdx();
     link_fftw_when_enabled();
     copy_allcall7_to_binary_dir();
 
@@ -84,4 +85,39 @@ fn emit_pkg_config_link_search(package: &str) {
             }
         }
     }
+}
+
+// Rust privacy requires the FT8 Hybrid adapter to be a descendant of
+// ft8b::state. Stage the module tree verbatim in OUT_DIR. The state module
+// includes its original source exactly once, then mounts private adapters.
+// No native source or algorithm is patched, even in the build directory.
+fn bind_jtdx() {
+    use std::path::Path;
+    fn stage(src: &Path, dst: &Path, root: &Path) {
+        fs::create_dir_all(dst).unwrap();
+        for item in fs::read_dir(src).unwrap() {
+            let path = item.unwrap().path();
+            let target = dst.join(path.file_name().unwrap());
+            if path.is_dir() {
+                if path.file_name().unwrap() != "ft4" {
+                    stage(&path, &target, root);
+                }
+            } else if path.ends_with("ft8b/state.rs") {
+                let graph = root.join("experiment/engine/receiver/graph/native_bridge.rs");
+                let host = root.join("experiment/engine/native/host.rs");
+                fs::write(
+                    &target,
+                    format!("include!({path:?});\ninclude!({graph:?});\ninclude!({host:?});\n"),
+                )
+                .unwrap();
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                fs::copy(path, target).unwrap();
+            }
+        }
+    }
+    let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("src/decode");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    println!("cargo:rerun-if-changed=src/decode/lib_jtdx");
+    stage(&root.join("lib_jtdx"), &out.join("lib_jtdx"), &root);
+    fs::write(out.join("jtdx.rs"), "pub mod lib_jtdx;\n").unwrap();
 }

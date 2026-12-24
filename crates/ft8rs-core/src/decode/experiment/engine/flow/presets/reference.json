@@ -1,0 +1,9 @@
+{
+  "search": ["reference"],
+  "align": "reference",
+  "soft": "reference",
+  "fec": "reference",
+  "passes": 4,
+  "cancel": "reference",
+  "post": ["cochannel", "refine", "chase", "repeat", "rescan", "publish", "retry"]
+}

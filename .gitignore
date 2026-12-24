@@ -2,6 +2,7 @@
 /dist
 wsjtx
 jtdx
+!/crates/ft8rs-core/src/decode/experiment/engine/native/jtdx/
 .DS_Store
 # Logo design source / root export (the build uses crates/ft8rs-gui/assets/ft8rs.png)
 /ft8rs.afdesign
@@ -9,6 +10,7 @@ jtdx
 
 /experiments/
 /tests/
+/archive/
 
 # Local agent instructions and working notes.
 AGENTS.md

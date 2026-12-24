@@ -1,8 +1,8 @@
 # Hybrid supplementary receiver
 
 The ft8rs library exposes these receivers through `DecodeProfile::Hybrid`.
-The exp receiver uses `StreamDecodeConfig.hybrid_experiment`. The FT8 neural
-receiver uses `hybrid_nn_model` independently. Both default to off.
+The FT8 scheduler includes common DSP by default. Set `hybrid_nn_model`
+to add v5 inference. Only FT4 uses `StreamDecodeConfig.hybrid_experiment`.
 The module has no standalone profile or public decoder entry point.
 
 ## Receive flow
@@ -14,33 +14,12 @@ The two modes use different receivers and retain separate state.
 
 ## FT8
 
-[Hybrid](../hybrid/mod.rs) can start the single-slot worker while the three
-primary sessions decode. The two supplemental paths use private audio and
-can share read-only intermediate results.
-
-- The [field receiver](field/mod.rs) starts with a blind search of the
-  current slot without callsign memory, prior bits or baseline messages.
-  It combines [phase decoding](field/phase.rs), [channel tracking](field/track.rs),
-  [two-path fitting](field/echo.rs) and [frame checks](field_floor.rs).
-  Only direct blind hits can seed same-slot suppression.
-- [Terminal AP](field_ap.rs) can retry failed direct candidates when
-  `lft8apon` is enabled. It leaves the channel fit frozen and checks the
-  symbols untouched by the hint. [Hybrid](../hybrid/field.rs) selects
-  eligible historical senders from matching Plus and non-AGC JTDX
-  observations exactly 30 seconds earlier. A configured remote call takes
-  precedence. `lapcqonly` excludes callsign hints from this field search.
-- The [waveform receiver](receiver.rs) fits original tones from baseline
-  hits on private audio. Its [waveform checks](waveform.rs) require support
-  from data symbols as well as the whole frame. [Pulse](impulse.rs),
-  [drift](drift.rs) and [Gaussian-channel](polar.rs) recovery share its
-  remaining work budget. [Hybrid](../hybrid/tail.rs) orders these passes
-  and publishes accepted rows.
-
-The field worker and the waveform receiver have separate FEC limits.
-They use the supplied slot deadline or a ten-second fallback from slot
-processing start. A deadline stops new work at checkpoints. An active FFT
-or FEC call may finish later. Keep callback latency separate from elapsed
-time through the return of the slot call.
+See the [component and ownership map](engine/README.md) for the common
+pipeline. All derived branches share immutable observations or private copies.
+The blind [field receiver](field/mod.rs) runs in both configurations. The
+[waveform receiver](waveform.rs) and its terminal recovery jobs remain
+available to isolated unit tests. Neither FT8 configuration schedules them.
+Field rows carry `Experiment` provenance in either configuration.
 
 ### Fading signals
 
@@ -69,38 +48,11 @@ must sum over these tones on the outgoing transition as well.
 
 ### Neural receiver
 
-[RTen](neural/mod.rs) validates the pinned v5 models before
-[lowering their attention operators](neural/model.rs). One session owns the
-prepacked graphs and a four-thread Rayon DSP pool. Keep blocking queues and
-inference outside this pool. Each search uses its own RTen run options,
-audio residuals, synchronization hypotheses and history.
-
-- The [weak signal receiver](neural/gate/mod.rs) starts with a blind
-  [sync search](neural/gate/signal.rs). It tries alternative time offsets
-  and up to four passes of [private cancellation](neural/gate/cancel.rs).
-  [Peak selection](neural/gate/peak.rs) suppresses competing hypotheses
-  after a verified hit. [Targeted recovery](neural/gate/targeted.rs)
-  revisits weak candidates without feeding the native sessions.
-- The [full-slot receiver](neural/reference/mod.rs) requires the screener
-  and at least 172,800 samples at N50. The NN worker zero-pads short sound
-  card blocks or takes the first 180,000 samples of a longer buffer.
-  The receiver normalizes its own input, keeps a private
-  spectrum per residual and tries [adaptive correction](neural/reference/fec.rs).
-  [Post-processing](neural/reference/post.rs) combines weak observations
-  and tests repeated payloads. A [local retry](neural/reference/retry.rs)
-  revisits nearby alternate candidates after the history snapshot.
-- The receivers share [synchronization primitives](neural/shared.rs),
-  [channel routines](neural/channel.rs) and validated weights. A change
-  in residual audio invalidates derived spectra. Do not substitute nearby
-  candidates for identical model inputs. Keep [gate history](neural/gate/memory.rs)
-  and reference history separate. Full AP may use prior same-parity slots
-  up to 180 seconds back. Never export observations to native AP or exp.
-- Merge matching payloads at matching coordinates first. Hold only a
-  resolved hash from the reference path for up to 700 ms to prefer the
-  established spelling. Stop waiting at the earlier of the slot deadline
-  and 4.25 seconds into the neural search. Other callbacks continue.
-  Mark additional results with `StreamDecodeProvenance::Neural` and
-  keep the display-only `NN` suffix outside protocol text.
+[Resources](engine/neural/kit/resources.rs) validates local v5 weights before
+loading them with RTEN. Gate and Reference own independent state. A missing
+main model leaves traditional DSP active and reports a diagnostic. The
+screener is optional and can be repaired while the stream is active. Keep
+`Neural` provenance separate from FT8 text, UDP contents and history.
 
 ## FT4
 

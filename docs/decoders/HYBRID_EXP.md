@@ -1,16 +1,9 @@
-# Hybrid + exp 专项接收
+# FT4 Hybrid + exp 专项接收
 
-在 ft8.rs 选择 Hybrid 后启用实验解码器，或将 `--hybrid-experiment` 与 `--profile hybrid` 一起使用。
-ft8rs 库对应的选项为 `StreamDecodeConfig.hybrid_experiment`。它默认关闭，只有 Hybrid 调用该分支。
+在 ft8.rs 选择 **FT4 → Hybrid** 后，可在「设置 → 解码」开启「实验解码器」。
+命令行使用 `--mode ft4 --profile hybrid --hybrid-experiment`。库选项 `StreamDecodeConfig.hybrid_experiment` 默认关闭，仅对 FT4 Hybrid 生效。
 
-## FT8
-
-单时隙接收器可以与基础路径并行搜索。满足条件时，末端先验辅助（AP）只重试直接搜索失败的候选，
-并用未被提示的符号核对。另一条路径利用基础结果拟合波形，处理脉冲、漂移和衰落。
-
-末端 AP 阶段结束后，单时隙接收器可在剩余时间内回到原始音频，为仍未解出的候选估计载频偏差、
-线性频漂和随时间变化的增益。载频近似稳定时，还可同时拟合快慢两种衰落，逐采样加权后重试。
-这两步只允许使用 CQ 等协议公共字段作为提示，不使用目标呼号或历史呼号。关闭 AP 后仍可无提示重试。
+[FT8 Hybrid](HYBRID.md#ft8) 可选择传统接收或额外启用 NN。两种配置都包含单槽接收算法，日志中的 `exp` 仅标明来源。
 
 ## FT4
 

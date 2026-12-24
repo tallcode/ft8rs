@@ -351,11 +351,13 @@ Keep mutable native sessions, hash books and audio residuals isolated. Source
 alignment corrections belong to their native profile and need independent
 reference evidence, separate from an orchestration feature.
 
-The [Hybrid + exp branch](decoders/HYBRID_EXP.md) implements independent
-signal processing in a [private module](../crates/ft8rs-core/src/decode/experiment/README.md).
-It may reuse unchanged protocol and FEC functions. Expose it only through
-Hybrid, via `--profile hybrid --hybrid-experiment`, the library configuration or
-the GUI's **Exp. decoder** setting. Keep recovery audio and mutable state
+Keep [specialist DSP](../crates/ft8rs-core/src/decode/experiment/README.md)
+private to Hybrid. FT8 runs the common field receiver with either the
+traditional or the NN configuration. Keep waveform recovery and its terminal
+jobs isolated in component tests. [FT4 Hybrid + exp](decoders/HYBRID_EXP.md)
+uses `--mode ft4 --profile hybrid --hybrid-experiment`, the FT4 library
+setting or the GUI's **Exp. decoder** checkbox. Unchanged protocol and FEC
+functions may be reused. Keep recovery audio and mutable state
 separate. Recovery cannot supply independent confirmation or update native
 AP or callsign memory. Keep `exp` in display provenance, outside the message
 body and UDP message field.

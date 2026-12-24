@@ -14,7 +14,7 @@ window with eight pages:
 |---|---|
 | General | My Station (Callsign and Grid), Display (Language) |
 | Audio | Input device, channel, input level and capture discontinuity count |
-| Decode | Mode, profile, SWL, Hybrid experimental decoder and FT8 NN recovery |
+| Decode | Mode, profile, SWL, FT4 Hybrid experimental decoder and FT8 NN recovery |
 | Frequency | Lower and upper audio-frequency bounds |
 | Compare | Listen to UDP, listener address and frequency matching tolerance |
 | Output | Outgoing UDP decode reports, host and port |
@@ -161,12 +161,22 @@ base decode. **Candidate retry** checks nearby alignments first, then spends a s
 on promising time and frequency offsets for weak or overlapping signals. Both run
 automatically in the GUI and when using `--profile wsjtx-plus` on the CLI.
 
-Hybrid runs three paths: WSJT-X+ with compatibility recovery and candidate
-retry, JTDX/noAGC and JTDX/AGC. The WSJT-X+ leg runs both recovery steps with
-the experimental decoder either off or on.
-**Cross cancellation** runs automatically. SWL controls both JTDX paths together.
-The two JTDX variants are one algorithm family for evidence accounting. Enable
-the experimental decoder to use the **Hybrid + exp** mode from the benchmarks.
+FT8 offers two Hybrid configurations in **Settings → Decode**.
+
+| Configuration | Selection | What runs |
+|---|---|---|
+| **Hybrid** | Leave **Neural network (NN)** off | WSJT-X+ stages, JTDX with and without AGC, and a shared candidate pool. No model files are needed. |
+| **Hybrid + NN** | Enable **Neural network (NN)** with a verified local v5 model | The traditional pipeline plus two neural paths. |
+
+**SWL** applies to both JTDX paths. They count as one family when comparing
+evidence. Both configurations include the field receiver, whose results can
+carry the `exp` suffix. The **Exp. decoder** setting is available only in FT4.
+Switching to FT8 leaves its saved FT4 value intact.
+
+For FT8 CLI commands, remove `--hybrid-experiment` from older scripts.
+Use `--mode ft8 --profile hybrid` for traditional decoding. Add
+`--hybrid-nn-model PATH` to enable NN. The CLI rejects
+`--hybrid-experiment` outside FT4 Hybrid.
 
 ### Repeated FT8 signals on different frequencies
 
@@ -174,7 +184,7 @@ FT8 Hybrid displays the first copy of a message immediately. If the same
 complete tone sequence arrives within 0.3 seconds of that signal on another
 frequency in the same slot, the first frequency and source stay on screen.
 A stronger copy does not generate another log entry, UDP report or decode
-count. This also applies with NN and the experimental decoder switched off.
+count. Both FT8 configurations follow this rule.
 The displayed frequency can differ from the strongest signal in the recording.
 
 ### Optional NN recovery for FT8 Hybrid
@@ -182,8 +192,7 @@ The displayed frequency can differ from the strongest signal in the recording.
 Under **Settings → Decode**, select **FT8** and **Hybrid**. The GUI checks for
 [ft8-nn v5](https://github.com/jasiek/ft8-nn/tree/de15e4b282a570567ef390f794e3dc02dda01c24/models/v5)
 automatically. If needed, click **Download models** or **Repair models**.
-After verification, turn on **Neural network (NN)**. It is off by default
-and works independently of **Exp. decoder**.
+After verification, turn on **Neural network (NN)**. It is off by default.
 
 The application ships without weights. Only a click on a model download or
 repair button starts a transfer from the author's GitHub repository (up to
@@ -204,12 +213,12 @@ is still available.
 
 The neural search starts with the final FT8 stage. It runs alongside the
 other receivers, which keep delivering their results. The neural search has
-a soft budget of five seconds for live reception and ten seconds for file
-replay. Work in progress can finish after the budget expires. Earlier paths
-have priority during duplicate removal.
+a soft budget of five seconds for both live reception and file replay. Work in
+progress can finish after the budget expires.
 
-Only additional messages carry the display suffix `NN`. Existing signals keep
-their original source. The suffix stays out of the FT8 message and UDP reports.
+A message first delivered by a neural path carries the display suffix `NN`.
+Later copies leave the original source unchanged. The suffix stays out of
+the FT8 message and UDP reports.
 A missing or incompatible model leaves the other Hybrid paths available.
 For the CLI, pass the model path explicitly. Invalid paths produce a startup error.
 
@@ -234,7 +243,8 @@ rows supply weak hints rather than independent confirmation.
 
 Plus compatibility and candidate retry results carry `Pc` and `Pr` in the
 GUI and CLI. The GUI also uses `sic` for isolated cancellation recovery,
-`ctx` for DX context recovery and `exp` for the opt-in Hybrid experimental receiver.
+`ctx` for DX context recovery and `exp` for Hybrid specialist results, including
+FT8 field detections in the traditional configuration.
 Both the GUI and CLI use `NN` for additional FT8 Hybrid neural results.
 WSJT-X+ and the primary path in both Hybrid modes also use `Pr` for standard
 CQ messages recovered by the same weak-CQ search. This search can use audio
@@ -333,7 +343,7 @@ The file command writes console results; UDP output options are monitor-only.
 | `--jtdx-threads` | | Both | FT8 only. Use 1–24 logical partitions (default 1) or 0 for automatic selection. |
 | `--nagain` | | Both | FT8 only. Explicit RX-focused decoding for WSJT-X, WSJT-X+, JTDX and Hybrid. DX chooses its own focused passes. |
 | `--hybrid-nn-model PATH` | | Both | Use a verified local v5 model for FT8 Hybrid only |
-| `--hybrid-experiment` | | Both | Enable additional weak-signal and interference recovery with `--profile hybrid` |
+| `--hybrid-experiment` | | Both | Enable specialist recovery with `--mode ft4 --profile hybrid` only |
 | `--udp` | `-u` | Monitor | Enable outgoing decode reports; default off |
 | `--udp-host` / `--udp-port` | `-o` / `-p` | Monitor | Destination, default `127.0.0.1:2238` |
 
@@ -392,22 +402,16 @@ Display comparison is not an independent truth label.
 
 For the scope of geographic filtering, see the [JTDX notes](decoders/JTDX.md).
 
-For Hybrid, **Settings → Decode → Exp. decoder** enables the
+For **FT4 Hybrid**, **Settings → Decode → Exp. decoder** enables the
 [optional receiver](decoders/HYBRID_EXP.md). It defaults to off and the GUI
-remembers the selection. The `exp` suffix describes a result. An enabled
-search can finish without adding any rows. Compare mode preserves the local
-suffix even if the matching UDP row arrived first. The suffix stays out of
-the message body and UDP message field.
+remembers the selection. It can recover additional messages or refine the
+frequency of an existing decode using linear or quadratic drift tracking.
+In the latter case the reported frequency and source change while the
+message, SNR and DT stay the same.
 
-- **FT8** can run a single-slot search alongside the base paths and retry
-  selected weak candidates with limited callsign hints when AP is enabled.
-  The experimental search has its own soft budget of about ten seconds when
-  no earlier deadline applies. The GUI log reports branch activity, input
-  length, FEC and acceptance counts and budget exhaustion for completed slots.
-- **FT4** can recover additional messages or refine the frequency of an
-  existing decode using linear or quadratic drift tracking. In the latter
-  case the reported frequency and source change while the message, SNR and
-  DT stay the same.
+In either mode the `exp` suffix identifies the source of a result. Compare
+mode preserves the local suffix even if the matching UDP row arrived
+first. The suffix stays out of the message body and UDP message field.
 
 Windows uses only the DX12 wgpu backend by default. An explicit `WGPU_BACKEND`
 still overrides it; other platforms keep their existing backend defaults.

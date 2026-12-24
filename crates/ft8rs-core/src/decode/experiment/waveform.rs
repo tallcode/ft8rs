@@ -23,14 +23,14 @@ impl WaveformFit {
 
 /// Interpolate the 12 kHz reference once per timing hypothesis. All frequency
 /// trials at this delay see the same unrotated template and observation span.
-struct FitTemplate {
-    start: f64,
-    first: usize,
-    values: Vec<C>,
+pub(super) struct FitTemplate {
+    pub(super) start: f64,
+    pub(super) first: usize,
+    pub(super) values: Vec<C>,
 }
 
 impl FitTemplate {
-    fn new(re: &[f64], im: &[f64], observed_end: usize, dt: f64) -> Self {
+    pub(super) fn new(re: &[f64], im: &[f64], observed_end: usize, dt: f64) -> Self {
         let start = (dt + 0.5) * 200.0;
         let first = start.ceil().max(0.0) as usize;
         let last = (start + re.len() as f64 / 60.0)
@@ -57,7 +57,7 @@ impl FitTemplate {
         }
     }
 
-    fn score(&self, band: &Band, f: f64) -> f64 {
+    pub(super) fn score(&self, band: &Band, f: f64) -> f64 {
         let rotation = C::from_polar(1.0, TAU * (f - band.center) / 200.0);
         let mut phase = C::from_polar(
             1.0,

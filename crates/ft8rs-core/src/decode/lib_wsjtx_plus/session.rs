@@ -325,6 +325,8 @@ impl StreamDecodeSession {
             .collect()
     }
 
+    #[cfg(feature = "receiver-lab")]
+    #[expect(dead_code, reason = "adapter for archived receiver comparisons")]
     pub(crate) fn with_search_deadline(mut self, deadline: Option<Instant>) -> Self {
         self.search_deadline = deadline;
         self
@@ -416,6 +418,8 @@ impl StreamDecodeSession {
     }
 
     /// Signals the end of baseline and compatibility callbacks with `None`.
+    #[cfg(feature = "receiver-lab")]
+    #[expect(dead_code, reason = "adapter for archived receiver comparisons")]
     pub(crate) fn decode_hybrid_slot_tagged(
         &mut self,
         timestamp: &SlotTimestamp,
@@ -1546,3 +1550,18 @@ mod tests {
         }
     }
 }
+
+#[cfg(feature = "receiver-lab")]
+#[expect(dead_code, reason = "adapter for archived receiver comparisons")]
+pub(crate) fn lab_pcm(samples: &[f32], full: bool) -> Vec<f64> {
+    let mut dd = vec![0.; NMAX];
+    fill_dd0_from_samples(samples, &mut dd);
+    if full {
+        return dd;
+    }
+    let mut result = vec![0.; NMAX];
+    dd0_partial_nzhsym_into(&dd, 50, &mut result);
+    result
+}
+#[path = "../experiment/engine/hybrid/stages.rs"]
+pub(crate) mod stages;

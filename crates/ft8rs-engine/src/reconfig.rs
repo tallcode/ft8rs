@@ -112,7 +112,8 @@ pub fn config_diff(old: &StreamDecodeConfig, new: &StreamDecodeConfig) -> BTreeS
     note(old.profile != new.profile, ConfigField::Profile);
     let uses_plus_compatibility = |config: &StreamDecodeConfig| {
         config.profile == DecodeProfile::WsjtxPlus
-            || (config.profile == DecodeProfile::Hybrid && config.hybrid_experiment)
+            || (config.profile == DecodeProfile::Hybrid
+                && (config.mode == ft8rs::DecodeMode::Ft8 || config.hybrid_experiment))
     };
     let uses_candidate_retry = |config: &StreamDecodeConfig| {
         matches!(
@@ -143,8 +144,12 @@ pub fn config_diff(old: &StreamDecodeConfig, new: &StreamDecodeConfig) -> BTreeS
     note(old.hide_dupes != new.hide_dupes, ConfigField::HideDupes);
     note(old.hide_hash != new.hide_hash, ConfigField::HideHash);
     note(old.hybrid_sic != new.hybrid_sic, ConfigField::HybridSic);
+    let uses_experiment = |config: &StreamDecodeConfig| {
+        config.mode == ft8rs::DecodeMode::Ft4 && config.profile == DecodeProfile::Hybrid
+    };
     note(
-        old.hybrid_experiment != new.hybrid_experiment,
+        (uses_experiment(old) || uses_experiment(new))
+            && old.hybrid_experiment != new.hybrid_experiment,
         ConfigField::HybridExperiment,
     );
     // A stored FT8 model path is inert in FT4 and in other profiles.
@@ -265,6 +270,9 @@ mod tests {
         let plan = plan_reconfig(&old, &new);
         assert!(plan.rebuild_session);
         assert!(!plan.restart_capture);
+        old.config.profile = DecodeProfile::Hybrid;
+        new.config.profile = DecodeProfile::Hybrid;
+        assert!(plan_reconfig(&old, &new).rebuild_session);
         old.config.profile = DecodeProfile::Wsjtx;
         new.config.profile = DecodeProfile::Wsjtx;
         assert!(plan_reconfig(&old, &new).is_noop());
@@ -423,6 +431,9 @@ mod tests {
         old.config.profile = DecodeProfile::Hybrid;
         let mut new = old.clone();
         new.config.hybrid_experiment = true;
+        assert!(plan_reconfig(&old, &new).is_noop());
+        old.config.mode = ft8rs::DecodeMode::Ft4;
+        new.config.mode = ft8rs::DecodeMode::Ft4;
         assert_eq!(
             config_diff(&old.config, &new.config),
             [ConfigField::HybridExperiment].into_iter().collect()

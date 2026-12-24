@@ -169,7 +169,9 @@ impl Ft8rsApp {
             let ready = prefs.nn_status.is_some_and(nn_models::Status::usable);
             let changed = ui
                 .add_enabled(ready, egui::Checkbox::without_text(&mut prefs.hybrid_nn))
-                .on_hover_text(tr("Additional FT8 decodes are marked NN."))
+                .on_hover_text(tr(
+                    "FT8 messages first decoded by the neural network are marked NN.",
+                ))
                 .changed();
             if changed && prefs.hybrid_nn {
                 download.error = None;
@@ -430,19 +432,17 @@ impl Ft8rsApp {
                         });
                     }
                     if self.preferences.profile == DecodeProfile::Hybrid {
-                        commit |= setting_row(ui, tr("Exp. decoder"), |ui| {
-                            let hint = match self.preferences.mode {
-                                ft8rs::DecodeMode::Ft4 => tr("Recover weak, overlapping and fading FT4 signals and compensate for linear and curved frequency drift."),
-                                ft8rs::DecodeMode::Ft8 => tr("Adds weak stable-signal and interference recovery. Results carry exp; processing may take about 10 seconds."),
-                            };
-                            ui.add(egui::Checkbox::without_text(
-                                &mut self.preferences.hybrid_experiment,
-                            ))
-                            .on_hover_text(hint)
-                            .changed()
-                        });
-                        if self.preferences.mode == ft8rs::DecodeMode::Ft8 {
-                            commit |= self.nn_settings(ui, commit);
+                        match self.preferences.mode {
+                            ft8rs::DecodeMode::Ft8 => commit |= self.nn_settings(ui, commit),
+                            ft8rs::DecodeMode::Ft4 => {
+                                commit |= setting_row(ui, tr("Exp. decoder"), |ui| {
+                                    ui.add(egui::Checkbox::without_text(
+                                        &mut self.preferences.hybrid_experiment,
+                                    ))
+                                    .on_hover_text(tr("Recover weak, overlapping and fading FT4 signals and compensate for linear and curved frequency drift."))
+                                    .changed()
+                                });
+                            }
                         }
                     }
                 });

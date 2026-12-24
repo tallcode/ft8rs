@@ -40,7 +40,7 @@
         <ul>
           <li><strong>WSJT-X and JTDX</strong> are Rust ports of the original FT8 and FT4 receive decoders, preserving each decoder's search and decoding behavior.</li>
           <li><strong>WSJT-X+</strong> extends the WSJT-X decoder with a broader candidate search and retries to recover more weak-signal messages.</li>
-          <li><strong>Hybrid</strong> combines one WSJT-X+ path with two JTDX paths to find more messages. This uses substantially more CPU than a single decoder path.</li>
+          <li><strong>Hybrid</strong> combines WSJT-X+, JTDX and algorithms developed for ft8.rs. In FT8 mode, these algorithms share a pool of candidate signals. Neural decoding is optional. Hybrid uses more CPU than a single decoder path.</li>
         </ul>
 
         <h3 id="ft8">About FT8</h3>
@@ -49,20 +49,20 @@
 
       <section aria-labelledby="sensitivity">
         <h2 id="sensitivity">Sensitivity comparison</h2>
-        <p>Both FT8 tests use the same six configurations with AP on and SWL off. WSJT-X+ and all three Hybrid configurations use compatibility recovery (Pc) and candidate retry (Pr). Hybrid also uses cross cancellation. The labels exp and NN indicate the experimental decoder and neural recovery with a local ft8-nn v5 model, respectively.</p>
+        <p>Both FT8 tests compare five configurations with AP on and SWL off.</p>
         <h3 id="synthetic">FT8 synthetic data test</h3>
         <p>Each configuration replayed the same 144 FT8 recordings. They cover stable weak signals and selected interference conditions, with known target messages, frequencies and timing.</p>
         <figure class="sensitivity-chart">
-          <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="400" alt="Of 144 test cases, WSJT-X recovered 50 targets, WSJT-X+ recovered 66 targets, JTDX recovered 30 targets, Hybrid recovered 66 targets, Hybrid + exp recovered 119 targets, Hybrid + NN + exp recovered 125 targets.">
-          <figcaption>Each 15-second input starts a fresh session. Hybrid + exp recovered 119 of 144 targets. With NN enabled, it recovered 125 (86.8%).</figcaption>
+          <img src="${asset_prefix}synthetic.svg?v=$synthetic_version" width="680" height="348" alt="Targets recovered out of 144. WSJT-X 50, WSJT-X+ 66, JTDX 30, Hybrid 118, Hybrid + NN 124.">
+          <figcaption>Each 15-second input starts a fresh session. Hybrid recovered 118 targets (81.9%) and Hybrid + NN recovered 124 (86.1%).</figcaption>
         </figure>
-        <p>Each recording combines a generated FT8 waveform (produced by an implementation based on WSJT-X's <code>gen_ft8wave.f90</code>) with synthetic noise, a continuous tone, or overlapping signals. The generator chooses target callsigns and grids independently. The original message, frequency and timing provide the reference for scoring. Another 48 recordings without target messages check for false decodes. The chart counts the 144 known targets. No incorrect messages were observed from any mode across these 192 recordings.</p>
+        <p>Each recording combines a generated FT8 waveform (produced by an implementation based on WSJT-X's <code>gen_ft8wave.f90</code>) with synthetic noise, a continuous tone, or overlapping signals. The generator chooses target callsigns and grids independently. The original message, frequency and timing provide the reference for scoring. Another 48 recordings without target messages check for false decodes. The chart counts the 144 known targets. No false decodes were observed in any of the five configurations across these 192 recordings.</p>
         <p>These conditions were deliberately chosen for the experiment. In everyday reception, weak signals often face changing fading, drift and interference; they are rarely this stable or controlled. The increase shown here cannot be used to predict real-world decode rates, and it does not mean every receive slot will yield more messages.</p>
 
         <h3 id="recording">FT8 real recording test</h3>
-        <p>All six configurations replayed the same 19 consecutive slots. The shared reference set includes 39 additional messages confirmed by manual review and 45 accepted based on contact history. Totals include reference matches and known errors and exclude unverified messages.</p>
+        <p>All five configurations replay the same 19 consecutive slots. The reference set includes manually confirmed messages and messages supported by contact history. Totals include reference matches and known errors. Unverified rows are excluded.</p>
         <figure class="sensitivity-chart">
-          <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="400" alt="Reviewed output rows from the long recording replay: WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502, Hybrid + NN + exp 580.">
+          <img src="${asset_prefix}recording.svg?v=$recording_version" width="680" height="348" alt="Reviewed FT8 messages across 19 slots. WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 505, Hybrid + NN 579.">
         </figure>
         <div class="comparison-table-scroll">
           <table class="comparison-table">
@@ -71,13 +71,12 @@
               <tr><th scope="row">WSJT-X</th><td>434</td><td>434</td><td>0</td></tr>
               <tr><th scope="row">WSJT-X+</th><td>468</td><td>468</td><td>0</td></tr>
               <tr><th scope="row">JTDX</th><td>455</td><td>453</td><td>2</td></tr>
-              <tr><th scope="row">Hybrid</th><td>486</td><td>484</td><td>2</td></tr>
-              <tr><th scope="row">Hybrid + exp</th><td>502</td><td>500</td><td>2</td></tr>
-              <tr><th scope="row">Hybrid + NN + exp</th><td>580</td><td>578</td><td>2</td></tr>
+              <tr><th scope="row">Hybrid</th><td>505</td><td>505</td><td>0</td></tr>
+              <tr><th scope="row">Hybrid + NN</th><td>579</td><td>579</td><td>0</td></tr>
             </tbody>
           </table>
         </div>
-        <p class="comparison-note">JTDX and all three Hybrid configurations produced the same two known errors from the JTDX path. The replay used one JTDX partition and counted messages per slot.</p>
+        <p class="comparison-note">Neither Hybrid configuration produced a known error. Hybrid + NN matched 74 more reference messages than Hybrid. The replay used one JTDX partition and counted messages per slot.</p>
 
         <h3 id="ft4-synthetic">FT4 synthetic data test</h3>
         <p>The 237 known signals include weak stations down to −21 dB, overlapping signals, fading and nonlinear frequency drift. We require exact text, timing error below 40 ms and frequency error below 3 Hz.</p>
@@ -149,11 +148,12 @@
           </dd>
           <dt id="hybrid">Hybrid</dt>
           <dd>
-            Runs one WSJT-X+ path and two JTDX paths, then merges their results and removes duplicates. The primary WSJT-X+ path automatically uses compatibility recovery (Pc) and candidate retry (Pr), including the weak CQ search. The JTDX paths use the original audio and audio with automatic gain adjustment. Running these paths together uses more computing resources. Hybrid automatically runs <strong>cross cancellation (SIC)</strong>: it cancels an already decoded signal from a copy of the audio, then searches for messages that signal may have masked.
+            FT8 Hybrid combines WSJT-X+, two JTDX audio views with and without automatic gain control, and a shared candidate pool. <strong>Cross cancellation (SIC)</strong> subtracts decoded signals from a copy of the audio to search for weaker signals they may have masked.
             <ul>
-              <li><strong>Experimental decoder (exp)</strong> is off by default. Enable <strong>Exp. decoder</strong> in <strong>Settings → Decode</strong> to recover weak signals affected by interference, fading or multipath. Baseline results appear first. Additional results may appear several seconds later. The live processing budget per slot is 10 seconds for FT8 and 5 seconds for FT4.</li>
-              <li><strong>Neural network (NN)</strong> is off by default. You can enable NN independently after loading the ft8-nn v5 model.</li>
+              <li><strong>Hybrid</strong> uses traditional decoding by default and requires no model files. Messages first decoded by the algorithms developed for ft8.rs carry the <code>exp</code> suffix, even when neural decoding is enabled.</li>
+              <li><strong>Hybrid + NN</strong> is available under <strong>Settings → Neural network (NN)</strong>. The option is off by default. Messages first decoded by the neural network carry the <code>NN</code> suffix.</li>
             </ul>
+            FT4 Hybrid retains its separate <strong>Exp. decoder</strong> setting for weak-signal recovery and drift compensation.
           </dd>
           <dt>DX</dt>
           <dd><strong>Use DX for a deeper search near a target station's RX audio frequency.</strong> Enter the target in the main window's <strong>Callsign</strong> field and set <strong>RX</strong> if you know its audio frequency. You can also double-click a decoded message to fill both fields. Enter your own callsign in the <strong>My Station</strong> section of <strong>Settings → General</strong> to enable the focused search. With only the target callsign, DX can still listen for related messages and learn the target's frequency.</dd>

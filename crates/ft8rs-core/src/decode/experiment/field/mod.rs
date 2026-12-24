@@ -14,7 +14,9 @@ mod track;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Stage {
     Baseline,
+    #[cfg(test)]
     Serial,
+    #[cfg(test)]
     Shared,
     Cross,
     Terminal,

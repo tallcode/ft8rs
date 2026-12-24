@@ -113,7 +113,7 @@ struct DecodeArgs {
     #[arg(long, help_heading = "Decode")]
     nagain: bool,
 
-    /// Enable Hybrid weak-signal experiments, including FT4 drift compensation.
+    /// Enable weak-signal recovery and drift compensation in FT4 Hybrid only.
     #[arg(long, help_heading = "Decode")]
     hybrid_experiment: bool,
 
@@ -242,8 +242,10 @@ fn stream_decode_config(args: &DecodeArgs) -> Result<StreamDecodeConfig, String>
         config.jtdx_threads = usize::from(partitions);
     }
     config.nagain = args.nagain;
-    if args.hybrid_experiment && config.profile != DecodeProfile::Hybrid {
-        return Err("--hybrid-experiment requires --profile hybrid".to_string());
+    if args.hybrid_experiment
+        && (config.profile != DecodeProfile::Hybrid || config.mode != ft8rs::DecodeMode::Ft4)
+    {
+        return Err("--hybrid-experiment requires --mode ft4 --profile hybrid".to_string());
     }
     config.hybrid_experiment = args.hybrid_experiment;
     if let Some(path) = &args.hybrid_nn_model {
@@ -439,7 +441,7 @@ mod tests {
     }
 
     #[test]
-    fn experiment_is_opt_in_and_hybrid_only() {
+    fn ft8_rejects_the_ft4_experiment_option() {
         for profile in ["wsjtx", "jtdx", "hybrid", "dx"] {
             let mut argv = vec!["ft8rs-cli", "file", "recording.wav", "--profile", profile];
             if profile == "dx" {
@@ -459,12 +461,9 @@ mod tests {
             let Command::File(args) = cli.command else {
                 unreachable!()
             };
-            let config = stream_decode_config(&args.decode);
-            if profile == "hybrid" {
-                assert!(config.unwrap().hybrid_experiment);
-            } else {
-                assert!(config.is_err());
-            }
+            assert!(stream_decode_config(&args.decode)
+                .unwrap_err()
+                .contains("--mode ft4 --profile hybrid"));
         }
     }
 
@@ -508,6 +507,13 @@ mod tests {
                 }
                 if experiment {
                     argv.push("--hybrid-experiment");
+                    let invalid = match Cli::try_parse_from(&argv).unwrap().command {
+                        Command::File(args) => stream_decode_config(&args.decode),
+                        Command::Monitor(args) => stream_decode_config(&args.decode),
+                        _ => unreachable!(),
+                    };
+                    assert!(invalid.unwrap_err().contains("--mode ft4 --profile hybrid"));
+                    argv.extend(["--mode", "ft4"]);
                 }
                 let config = match Cli::try_parse_from(&argv).unwrap().command {
                     Command::File(args) => stream_decode_config(&args.decode),

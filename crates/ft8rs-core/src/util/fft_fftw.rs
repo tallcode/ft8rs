@@ -1,7 +1,7 @@
-/// FFT engine wrapping libfftw3 for four2a-compatible transforms.
-///
-/// The 3840-point sync FFT gives df=3.125 Hz, so 6.25 Hz tone spacing is
-/// exactly 2 bins.
+//! FFT engine wrapping libfftw3 for four2a-compatible transforms.
+//!
+//! The 3840-point sync FFT gives df=3.125 Hz, so 6.25 Hz tone spacing is
+//! exactly 2 bins.
 
 const FFTW_MEASURE: u32 = 0;
 const FFTW_EXHAUSTIVE: u32 = 1 << 3;

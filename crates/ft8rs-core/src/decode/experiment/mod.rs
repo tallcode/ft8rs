@@ -1,14 +1,15 @@
 //! Independent receiver scheduled exclusively as a supplemental Hybrid branch.
 //! No standalone profile, public decoder API or persistent native state.
 pub(crate) mod ft4;
+#[path = "engine/neural/mod.rs"]
 pub(crate) mod neural;
-mod receiver;
+pub(crate) mod receiver;
 pub(crate) mod strength;
 
 use crate::stream::session::StreamDecodedMessage;
 use std::time::Instant;
 
-pub(crate) use receiver::{field, prepare, valid_tones, ResidualWindows};
+pub(crate) use receiver::{field, valid_tones};
 pub use receiver::{field::FieldDiagnostics, ExperimentDiagnostics};
 pub(crate) use receiver::{recover_drift, recover_impulses, recover_polar, PolarApContext};
 
@@ -33,3 +34,5 @@ pub(crate) fn decode(
     input.samples = &input.samples[..input.samples.len().min(180_000)];
     receiver::run(input, emit)
 }
+
+pub(crate) mod engine;

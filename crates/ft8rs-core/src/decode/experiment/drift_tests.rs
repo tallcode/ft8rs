@@ -213,8 +213,7 @@ fn decode_fixture(
     Vec<crate::stream::session::StreamDecodedWithProvenance>,
     ExperimentDiagnostics,
 ) {
-    let mut session = HybridStreamDecodeSession::new(StreamDecodeConfig {
-        hybrid_experiment: true,
+    let mut session = HybridStreamDecodeSession::waveform_fixture(StreamDecodeConfig {
         cooperative_realtime: staged,
         ..Default::default()
     });

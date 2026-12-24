@@ -953,3 +953,13 @@ mod tests {
         }
     }
 }
+
+#[path = "../experiment/engine/native/plus/mod.rs"]
+pub(crate) mod b24;
+#[path = "../experiment/engine/receiver/plus/align.rs"]
+pub(crate) mod lab;
+#[cfg(any(test, feature = "receiver-lab"))]
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/decode/experiment/engine/hybrid/state/cq.rs"
+));

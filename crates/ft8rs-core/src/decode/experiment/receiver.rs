@@ -121,6 +121,9 @@ fn basis() -> &'static [[C; 32]; 8] {
 }
 impl Band {
     fn new(audio: &[f64], center: f64) -> Self {
+        if let Some(b) = route_b::graph::cached_band(audio, center) {
+            return b;
+        }
         let mut planner = FftPlanner::<f64>::new();
         let mut fft: Vec<C> = audio.iter().map(|&x| C::new(x, 0.0)).collect();
         fft.resize(180000, C::new(0.0, 0.0));
@@ -1373,7 +1376,8 @@ fn cancel_models(audio: &[f64], models: &[ExplainedSignal]) -> Vec<f64> {
 /// A residual candidate may move at most 1.625 Hz and 45 ms in refine,
 /// 1 Hz and 40 ms in coherent refinement, and 1.0175 Hz and 22.5 ms
 /// in each of two fits. Include the 5 Hz / 300 ms duplicate window.
-pub(crate) struct ResidualWindows(Vec<(f64, f64)>);
+pub(crate) struct ResidualWindows(#[cfg(test)] Vec<(f64, f64)>);
+#[cfg(test)]
 impl ResidualWindows {
     pub(crate) fn overlaps(&self, row: &StreamDecodedMessage) -> bool {
         self.0
@@ -1403,7 +1407,18 @@ struct Trial {
     budget: Budget,
 }
 
+#[cfg(test)]
 pub(crate) fn prepare(
+    samples: &[f32],
+    snapshot: Vec<StreamDecodedMessage>,
+    low: f64,
+    high: f64,
+    deadline: Instant,
+) -> Option<Prepared> {
+    prepare_shared(None, samples, snapshot, low, high, deadline)
+}
+pub(crate) fn prepare_shared(
+    front: Option<&route_b::graph::CleanBank>,
     samples: &[f32],
     snapshot: Vec<StreamDecodedMessage>,
     low: f64,
@@ -1428,18 +1443,37 @@ pub(crate) fn prepare(
         diagnostics: ExperimentDiagnostics::default(),
     };
     let t = Instant::now();
-    let audio = clean_lines(&samples.iter().copied().map(f64::from).collect::<Vec<_>>());
-    budget.diagnostics.conditioning = t.elapsed();
-    let t = Instant::now();
-    // Leave cores for the two JTDX workers, retries, SIC and blind search.
-    let candidates = search_with_workers(
-        &audio,
-        budget.low,
-        budget.high,
-        MAX_CANDIDATES,
-        &mut budget,
-        2,
-    );
+    let (audio, candidates, t) =
+        if let Some(bank) = front.filter(|_| (budget.low, budget.high) == (200., 3000.)) {
+            let audio = bank.audio.clone();
+            budget.diagnostics.conditioning = t.elapsed();
+            let t = Instant::now();
+            let candidates = if budget.exhausted() {
+                Vec::new()
+            } else {
+                search_candidates(
+                    &bank.bands,
+                    &bank.peaks[..bank.peaks.len().min(MAX_CANDIDATES)],
+                    &mut budget,
+                    2,
+                )
+            };
+            (audio, candidates, t)
+        } else {
+            let audio = clean_lines(&samples.iter().copied().map(f64::from).collect::<Vec<_>>());
+            budget.diagnostics.conditioning = t.elapsed();
+            let t = Instant::now();
+            // Leave cores for the two JTDX workers, retries, SIC and blind search.
+            let candidates = search_with_workers(
+                &audio,
+                budget.low,
+                budget.high,
+                MAX_CANDIDATES,
+                &mut budget,
+                2,
+            );
+            (audio, candidates, t)
+        };
     budget.diagnostics.initial_search = t.elapsed();
     let mut fits = budget.clone();
     let t = Instant::now();
@@ -1512,6 +1546,7 @@ impl Prepared {
                 let t = Instant::now();
                 budget.diagnostics.residual_searches = 1;
                 reserved(ResidualWindows(
+                    #[cfg(test)]
                     residual.candidates.iter().map(|c| (c.f, c.dt)).collect(),
                 ));
                 let candidates = search_candidates(
@@ -1714,3 +1749,6 @@ mod drift_tests;
 #[cfg(test)]
 #[path = "polar_tests.rs"]
 mod polar_tests;
+
+#[path = "engine/receiver/mod.rs"]
+pub(crate) mod route_b;

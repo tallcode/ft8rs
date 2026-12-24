@@ -184,15 +184,15 @@ fn best_word(code: &Code, d: &[[f32; 4]; 87]) -> Option<(Bits, f32, f32)> {
                 pairs.push(x);
             }
         }
-        record!(value(&word, &table), &word);
+        record!(value(&word, table), &word);
         for (i, a) in rows.iter().enumerate() {
             flip(&mut word, a);
-            record!(value(&word, &table), &word);
+            record!(value(&word, table), &word);
             for (j, b) in rows[..i].iter().enumerate() {
                 flip(&mut word, b);
-                record!(value(&word, &table), &word);
-                let mut chunks = pairs[..end[j]].chunks_exact(8);
-                for group in &mut chunks {
+                record!(value(&word, table), &word);
+                let (chunks, remainder) = pairs[..end[j]].as_chunks::<8>();
+                for group in chunks {
                     let mut sums = [0.; 8];
                     for col in 0..22 {
                         for j in 0..8 {
@@ -205,10 +205,10 @@ fn best_word(code: &Code, d: &[[f32; 4]; 87]) -> Option<(Bits, f32, f32)> {
                         record!(sums[j], &w);
                     }
                 }
-                for e in chunks.remainder() {
+                for e in remainder {
                     let mut w = word;
                     flip(&mut w, e);
-                    record!(value(&w, &table), &w);
+                    record!(value(&w, table), &w);
                 }
                 flip(&mut word, b);
             }

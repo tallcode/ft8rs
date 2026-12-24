@@ -179,3 +179,9 @@ fn search(
     }
     best
 }
+
+#[cfg(any(test, feature = "receiver-lab"))]
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/decode/experiment/engine/hybrid/state/repeat.rs"
+));

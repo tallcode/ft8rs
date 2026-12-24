@@ -342,7 +342,8 @@ fn search(
         }
     }
     let mut banks: Vec<(f32, Vec<[C; 4]>)> = vec![];
-    let mut cache: Vec<(i32, f32, Points, Vec<f32>, Option<Points>)> = Vec::new();
+    type FitCacheEntry = (i32, f32, Points, Vec<f32>, Option<Points>);
+    let mut cache: Vec<FitCacheEntry> = Vec::new();
     for &(_, i) in times.iter().take(if deep { 4 } else { 2 }) {
         let mut peaks = super::subcode::Stability::default();
         for (dtick, df, fade) in if deep {
@@ -523,6 +524,10 @@ fn search(
     None
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keep the calibrated DSP inputs explicit"
+)]
 pub(crate) fn recover(
     cfg: &StreamDecodeConfig,
     book: &HashCallBook,
@@ -627,6 +632,10 @@ pub(crate) fn recover(
     ordered_search(&work, audio, cfg, book, deadline, linear, true, &mut accept)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keep the calibrated DSP inputs explicit"
+)]
 fn ordered_search(
     work: &[Carrier],
     audio: &[f32],

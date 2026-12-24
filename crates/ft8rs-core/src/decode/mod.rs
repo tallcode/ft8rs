@@ -10,7 +10,7 @@ pub(crate) mod experiment;
 /// ft8rs-specific GF(2) row kernel (not mirrored), shared by both OSD mirrors.
 pub mod gf2;
 pub mod hybrid;
-pub mod lib_jtdx;
+include!(concat!(env!("OUT_DIR"), "/jtdx.rs"));
 
 pub(crate) mod lib_wsjtx_plus;
 

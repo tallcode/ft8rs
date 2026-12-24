@@ -22,3 +22,5 @@ pub use stream::{DecodeMode, SlotTimestamp};
 pub use util::engine_name as fft_engine_name;
 pub use util::set_fft_patience;
 pub use util::set_fft_threads;
+
+pub(crate) use decode::experiment::engine::*;

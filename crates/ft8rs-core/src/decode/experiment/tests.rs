@@ -319,11 +319,15 @@ fn hybrid_cw_experiment_adds_truth_without_replacing_baseline() {
         (true, true, false, 0),
         (true, true, true, 256),
     ] {
-        let mut session = HybridStreamDecodeSession::new(StreamDecodeConfig {
-            hybrid_experiment: enabled,
+        let config = StreamDecodeConfig {
             cooperative_realtime: realtime,
             ..Default::default()
-        });
+        };
+        let mut session = if enabled {
+            HybridStreamDecodeSession::waveform_fixture(config)
+        } else {
+            HybridStreamDecodeSession::new(config)
+        };
         let mut callbacks = Vec::new();
         let mut input = samples.clone();
         input.extend(std::iter::repeat_n(0.0, extra_samples));
@@ -362,11 +366,19 @@ fn hybrid_cw_experiment_adds_truth_without_replacing_baseline() {
             .iter()
             .any(|other| crate::decode::cooperative::same_signal(row, other)));
     }
-    assert!(!results[0].iter().any(|r| r.msg == "CQ K1ABC FN42"));
+    // The integrated traditional search also recovers this known waveform.
+    for rows in &results {
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].msg, "CQ K1ABC FN42");
+        assert_eq!(rows[0].itone, results[1][0].itone);
+    }
     assert!(results[1].iter().any(|r| r.msg == "CQ K1ABC FN42"));
     assert!(results[1].iter().all(|r| r.msg == "CQ K1ABC FN42"));
     for rows in &results[2..] {
-        assert_eq!(format!("{rows:?}"), format!("{:?}", results[1]));
+        assert!(crate::decode::cooperative::same_signal(
+            &rows[0],
+            &results[1][0]
+        ));
     }
 }
 
@@ -421,8 +433,7 @@ fn hybrid_impulse_search_recovers_known_payload() {
 
     let timestamp = SlotTimestamp::parse("261109_120000").unwrap();
     for realtime in [false, true] {
-        let mut session = HybridStreamDecodeSession::new(StreamDecodeConfig {
-            hybrid_experiment: true,
+        let mut session = HybridStreamDecodeSession::waveform_fixture(StreamDecodeConfig {
             cooperative_realtime: realtime,
             ..Default::default()
         });

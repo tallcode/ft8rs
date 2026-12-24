@@ -24,6 +24,35 @@ pub(super) struct Delivery {
 }
 
 impl Delivery {
+    /// A late deep hypothesis can complete an exchange that is still sending
+    /// a signal report. Only veto that terminal reply at the same RF position.
+    /// Never defer the earlier callback or merge concurrent stations.
+    pub(super) fn conflicting_ack(&self, row: &StreamDecodedWithProvenance) -> bool {
+        use crate::stream::session::StreamDecodeProvenance::JtdxDeep;
+        if row.provenance != JtdxDeep {
+            return false;
+        }
+        let ack = &row.decode;
+        let Some((pair, "RRR" | "RR73" | "73")) = ack.msg.rsplit_once(' ') else {
+            return false;
+        };
+        if pair.contains('<') || pair.split_ascii_whitespace().count() != 2 {
+            return false;
+        }
+        self.first.iter().any(|prev| {
+            let report = &prev.decode;
+            let Some((old, payload)) = report.msg.rsplit_once(' ') else {
+                return false;
+            };
+            let value = payload.strip_prefix('R').unwrap_or(payload);
+            old == pair
+                && matches!(value.as_bytes(), [b'+' | b'-', b'0'..=b'9', b'0'..=b'9'])
+                && report.snr >= ack.snr
+                && (report.freq - ack.freq).abs() <= 1.
+                && (report.dt - ack.dt).abs() <= 0.04
+        })
+    }
+
     pub(super) fn clear(&mut self) {
         self.first.clear();
         self.copies.clear();
@@ -36,7 +65,14 @@ impl Delivery {
     pub(super) fn admit(&mut self, row: &StreamDecodedWithProvenance) -> bool {
         for (i, old) in self.first.iter().enumerate() {
             if same_hybrid_delivery(&old.decode, &row.decode) {
-                if (old.decode.freq - row.decode.freq).abs() > 5. {
+                // Same-frequency history may win the callback race. Retain
+                // a later, genuinely decoded codeword for offline inspection.
+                if (old.decode.freq - row.decode.freq).abs() > 5.
+                    || (old.decode.itone == [0; 79]
+                        && old.decode.msg == row.decode.msg
+                        && (old.decode.dt - row.decode.dt).abs() <= 0.30
+                        && valid_tones(&row.decode.itone))
+                {
                     self.copies.push((i, row.clone()));
                 }
                 return false;
@@ -46,6 +82,7 @@ impl Delivery {
         true
     }
 
+    #[cfg(test)]
     pub(super) fn is_first(&self, row: &StreamDecodedMessage) -> bool {
         self.first.iter().any(|r| same_signal(row, &r.decode))
     }
@@ -56,6 +93,10 @@ impl Delivery {
         for (i, candidate) in &self.copies {
             let a = &result[*i].decode;
             let b = &candidate.decode;
+            if a.itone == [0; 79] && valid_tones(&b.itone) {
+                result[*i] = candidate;
+                continue;
+            }
             let stronger = match (tone_power(samples, a), tone_power(samples, b)) {
                 (Some(x), Some(y)) if x != y => y > x,
                 _ => b.snr.is_finite() && (!a.snr.is_finite() || b.snr > a.snr),
@@ -90,6 +131,55 @@ mod tests {
             },
             provenance: StreamDecodeProvenance::Unknown,
         }
+    }
+
+    #[test]
+    fn only_veto_conflicting_deep_completion_at_same_station() {
+        use StreamDecodeProvenance::*;
+        let mut delivered = Delivery::default();
+        let mut report = row(1600., -21.);
+        report.decode.msg = "G1ABC K4XYZ R-12".into();
+        report.provenance = A7Memory;
+        assert!(delivered.admit(&report));
+        let mut ack = row(1600.25, -24.);
+        ack.provenance = JtdxDeep;
+        for ending in ["RRR", "73", "RR73"] {
+            ack.decode.msg = format!("G1ABC K4XYZ {ending}");
+            assert!(delivered.conflicting_ack(&ack));
+        }
+        for message in ["K4XYZ G1ABC RR73", "G1ABC K4XY RR73", "G1ABC K4XYZ -12"] {
+            ack.decode.msg = message.into();
+            assert!(!delivered.conflicting_ack(&ack));
+        }
+        ack.decode.msg = "G1ABC K4XYZ RR73".into();
+        ack.provenance = Regular;
+        assert!(!delivered.conflicting_ack(&ack));
+        ack.provenance = JtdxDeep;
+        ack.decode.freq += 6.;
+        assert!(!delivered.conflicting_ack(&ack));
+        ack.decode.freq -= 6.;
+        ack.decode.dt += 0.3;
+        assert!(!delivered.conflicting_ack(&ack));
+        ack.decode.dt -= 0.3;
+        ack.decode.snr = -18.;
+        assert!(!delivered.conflicting_ack(&ack));
+        delivered.clear();
+        ack.decode.snr = -24.;
+        assert!(!delivered.conflicting_ack(&ack));
+    }
+
+    #[test]
+    fn late_codeword_completes_only_the_offline_record() {
+        let decoded = row(1000., -15.);
+        let mut history = decoded.clone();
+        history.decode.itone = [0; 79];
+        history.provenance = StreamDecodeProvenance::A7Memory;
+        let mut view = Delivery::default();
+        assert!(view.admit(&history));
+        assert!(!view.admit(&decoded));
+        assert_eq!(view.len(), 1);
+        assert_eq!(view.first[0].provenance, StreamDecodeProvenance::A7Memory);
+        assert_eq!(view.primaries(&[])[0].decode.itone, decoded.decode.itone);
     }
 
     #[test]

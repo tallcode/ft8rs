@@ -186,7 +186,7 @@ fn slipped(audio: &[f32], t: i32, hz: f32, sigma: f32, lim: Option<Instant>) -> 
         })
         .collect();
     let mut all = vec![];
-    for (i, seg) in audio[lo..].chunks_exact(576).enumerate() {
+    for (i, seg) in audio[lo..].as_chunks::<576>().0.iter().enumerate() {
         let mut z = [C::default(); 6];
         for (w, x) in tap.iter().zip(seg) {
             for j in 0..6 {

@@ -16,6 +16,6 @@
 
 FT8 独立 Plus 和 [Hybrid](HYBRID.md) 的调度和历史可用性有差异。评估 Plus 自身改进时先比较
 独立 Plus，再检查组合路径的原有输出和回调时间。需要独立信道建模或频率跟踪时参见
-[Hybrid + exp](HYBRID_EXP.md)。
+[Hybrid 的单槽接收与信道跟踪](../../crates/ft8rs-core/src/decode/experiment/README.md#fading-signals)。
 
 [源码维护规范与恢复开关](../../crates/ft8rs-core/src/decode/lib_wsjtx_plus/README.md) · [方案总览](README.md)

@@ -1,0 +1,470 @@
+{
+  "branches": {
+    "plus": true,
+    "jtdx": true,
+    "agc": true,
+    "exp": false,
+    "field": true,
+    "sic": true,
+    "graph": true,
+    "residual": true
+  },
+  "passes": [
+    "native",
+    "recovery",
+    "search"
+  ],
+  "observer": false,
+  "neural": "v5",
+  "runtime": {
+    "rten_threads": 3,
+    "early_delivery": true,
+    "protect_tail": false,
+    "native_a7": true,
+    "reuse": false,
+    "hints": false,
+    "cross_fec": false,
+    "pool": true,
+    "v5": true,
+    "reuse_v5": true,
+    "reduce": true,
+    "pool_limit": 160,
+    "pool_decoder": "Plus",
+    "lineage": false,
+    "routing": "on_demand",
+    "shared_fec": true,
+    "shared_fit": true,
+    "stream_ms": 120,
+    "stack": {
+      "lanes": "both",
+      "gate": {
+        "inference": "direct",
+        "alignment": "parallel",
+        "flow": {
+          "search": [
+            "gate"
+          ],
+          "align": "gate",
+          "soft": "gate",
+          "fec": "gate",
+          "passes": 4,
+          "cancel": "gate",
+          "post": [
+            "cochannel",
+            "refine",
+            "revisit",
+            "freeze",
+            "supplement",
+            "repeat",
+            "focus"
+          ]
+        }
+      },
+      "reference": {
+        "inference": "direct",
+        "alignment": "parallel",
+        "flow": {
+          "search": [
+            "reference"
+          ],
+          "align": "reference",
+          "soft": "reference",
+          "fec": "reference",
+          "passes": 4,
+          "cancel": "reference",
+          "post": [
+            "cochannel",
+            "refine",
+            "chase",
+            "repeat",
+            "rescan",
+            "publish",
+            "retry"
+          ]
+        }
+      },
+      "disabled": []
+    },
+    "tail": {
+      "impulse": false,
+      "drift": false,
+      "polar": false
+    },
+    "sic_target": "jtdx",
+    "a7_delivery": "grid",
+    "routes": [
+      {
+        "source": "agc",
+        "align": "plus",
+        "down": "plus",
+        "soft": "plus",
+        "fec": [
+          "plus",
+          "jtdx"
+        ],
+        "limit": 40,
+        "publish": true,
+        "residual": {
+          "cancel": "plus",
+          "scan": "jtdx"
+        }
+      },
+      {
+        "source": "agc",
+        "align": "plus",
+        "down": "plus",
+        "soft": "jtdx",
+        "fec": [
+          "jtdx",
+          "plus"
+        ],
+        "limit": 40,
+        "publish": true,
+        "on_miss_of": 0
+      },
+      {
+        "source": "agc",
+        "align": "plus",
+        "down": "plus",
+        "soft": "gate",
+        "fec": [
+          "bp",
+          "osd"
+        ],
+        "limit": 40,
+        "publish": true
+      },
+      {
+        "source": "agc",
+        "align": "plus",
+        "down": "plus",
+        "soft": "gate",
+        "fec": [
+          "bp",
+          "jtdx"
+        ],
+        "limit": 40,
+        "publish": true
+      },
+      {
+        "source": "plus",
+        "align": "reference",
+        "down": "jtdx",
+        "soft": "gate",
+        "fec": [
+          "reference",
+          "jtdx"
+        ],
+        "limit": 40,
+        "publish": true
+      },
+      {
+        "source": "jtdx",
+        "align": "gate",
+        "down": "own",
+        "soft": "reference",
+        "fec": [
+          "gate",
+          "plus"
+        ],
+        "limit": 40,
+        "publish": true
+      },
+      {
+        "source": "own",
+        "align": "own",
+        "down": "gate",
+        "soft": "own",
+        "fec": [
+          "plus"
+        ],
+        "limit": 40,
+        "publish": true
+      },
+      {
+        "source": "exp",
+        "align": "jtdx",
+        "down": "reference",
+        "soft": "jtdx",
+        "fec": [
+          "plus"
+        ],
+        "limit": 40,
+        "publish": true
+      },
+      {
+        "source": "gate",
+        "align": "plus",
+        "down": "jtdx",
+        "soft": "gate",
+        "fec": [
+          "plus"
+        ],
+        "limit": 40,
+        "publish": true
+      },
+      {
+        "source": "reference",
+        "align": "reference",
+        "down": "reference",
+        "soft": "reference",
+        "fec": [
+          "jtdx"
+        ],
+        "limit": 40,
+        "publish": true
+      },
+      {
+        "source": "native_plus",
+        "scan": 0,
+        "align": "plus",
+        "down": "jtdx",
+        "soft": "jtdx",
+        "fec": [
+          "plus"
+        ],
+        "limit": 24,
+        "publish": false
+      },
+      {
+        "source": "native_jtdx",
+        "scan": 0,
+        "align": "plus",
+        "down": "plus",
+        "soft": "gate",
+        "fec": [
+          "plus"
+        ],
+        "limit": 24,
+        "publish": false
+      },
+      {
+        "source": "native_agc",
+        "scan": 0,
+        "align": "plus",
+        "down": "plus",
+        "soft": "plus",
+        "fec": [
+          "jtdx"
+        ],
+        "limit": 24,
+        "publish": false
+      }
+    ],
+    "native": {
+      "plus": {
+        "history": "continuous",
+        "ap": true,
+        "compatibility": true,
+        "cancel": true,
+        "early": true,
+        "passes": 3,
+        "a7": true,
+        "a8": true,
+        "post": [
+          "local_retry",
+          "adaptive_retry",
+          "cq_retry",
+          "older",
+          "repeat"
+        ]
+      },
+      "jtdx": {
+        "view": "raw",
+        "ap": true,
+        "history": "continuous",
+        "cycles": 3,
+        "cancel": true,
+        "deep": true,
+        "signal_memory": true
+      },
+      "agc": {
+        "view": "agc",
+        "ap": true,
+        "history": "continuous",
+        "cycles": 3,
+        "cancel": true,
+        "deep": true,
+        "signal_memory": true
+      }
+    }
+  },
+  "record_calls": false,
+  "cache": true,
+  "deadline_ms": 8000,
+  "sync": [
+    "b",
+    "plus",
+    "jtdx",
+    "agc",
+    "exp"
+  ],
+  "residual_sync": [
+    "b",
+    "plus",
+    "jtdx"
+  ],
+  "early": {
+    "enabled": true,
+    "skip_displayed": true,
+    "peaks": 48,
+    "depth": 2,
+    "second": "double"
+  },
+  "schedule": {
+    "main": {
+      "groups": 100,
+      "calls": 1180
+    },
+    "residual": {
+      "groups": 40,
+      "calls": 460
+    },
+    "lead": {
+      "b": [
+        "Plus",
+        "Plus",
+        "PlusA",
+        false
+      ],
+      "agc": [
+        "Plus",
+        "Plus",
+        "PlusA",
+        false
+      ],
+      "plus": [
+        "Plus",
+        "Jtdx",
+        "MaxLog",
+        false
+      ],
+      "exp": [
+        "Plus",
+        "Local",
+        "Block",
+        false
+      ],
+      "jtdx": [
+        "Plus",
+        "Local",
+        "Amp",
+        false
+      ]
+    },
+    "retry": [
+      [
+        "Local",
+        "Local",
+        "Amp",
+        false
+      ],
+      [
+        "Plus",
+        "Jtdx",
+        "MaxLog",
+        false
+      ],
+      [
+        "Plus",
+        "Local",
+        "Block",
+        true
+      ],
+      [
+        "Plus",
+        "Plus",
+        "PlusB",
+        false
+      ],
+      [
+        "Plus",
+        "Plus",
+        "PlusC",
+        false
+      ],
+      [
+        "Local",
+        "Local",
+        "Phase",
+        false
+      ],
+      [
+        "Plus",
+        "Plus",
+        "PlusD",
+        false
+      ],
+      [
+        "Plus",
+        "Plus",
+        "PlusE",
+        false
+      ],
+      [
+        "Local",
+        "Jtdx",
+        "MaxLog",
+        true
+      ]
+    ],
+    "alternate": [
+      "Local",
+      "Local",
+      "Block",
+      false
+    ]
+  },
+  "recovery": {
+    "native": true,
+    "refit": true,
+    "refine": "Field",
+    "front": "Local",
+    "mappers": [
+      "track",
+      "multi",
+      "blend"
+    ],
+    "adaptive": true,
+    "alternate": "multi",
+    "reacquire": [
+      "amp",
+      "double",
+      "triple"
+    ],
+    "retry": [
+      "track",
+      "multi",
+      "blend"
+    ]
+  },
+  "search": {
+    "enabled": true,
+    "positions": true,
+    "adaptive_offsets": true,
+    "follow": [
+      "multi",
+      "track"
+    ],
+    "multi_limit": 96,
+    "track_limit": 56,
+    "blend_limit": 64
+  },
+  "fec": {
+    "adapter": "direct",
+    "prior": "none",
+    "primary": [
+      "Plus",
+      "Jtdx"
+    ],
+    "residual": "primary",
+    "recovery": "primary",
+    "refit": "recovery",
+    "early": [
+      "Plus"
+    ],
+    "search": "early",
+    "locate": "search",
+    "offset": "search"
+  }
+}

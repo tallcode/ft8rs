@@ -79,7 +79,7 @@ fn make_frames(
             continue;
         }
         let mut rows = vec![[C::default(); 16]; 104];
-        for (r, chunk) in rows.iter_mut().zip(data[offset..].chunks_exact(L)) {
+        for (r, chunk) in rows.iter_mut().zip(data[offset..].as_chunks::<L>().0) {
             for (&a, z) in chunk.iter().zip(taps) {
                 for i in 0..16 {
                     r[i] += z[i] * a
@@ -318,6 +318,10 @@ impl Competition {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keep the calibrated DSP inputs explicit"
+)]
 fn contest(
     fs: &[Vec<Row>],
     f: &Fit,
@@ -416,125 +420,6 @@ fn contest(
         Competition::CloseReport
     } else {
         Competition::Clear
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ft4_transition_metrics_follow_the_scrambled_word() {
-        let w = std::array::from_fn(|i| ((i / 2 + i / 3) % 2) as u8);
-        let symbols = tones(&w);
-        let rows: Vec<Row> = (0..=N)
-            .map(|i| {
-                let left = if i == 0 { 0 } else { symbols[i - 1] };
-                let right = symbols.get(i).copied().unwrap_or(0);
-                let mut row = [C::default(); 16];
-                row[4 * left + right] = C::new(4., 0.);
-                row
-            })
-            .collect();
-        let fit = fit(std::slice::from_ref(&rows), &w);
-        let (d, info) = soft(&rows, &fit, &w);
-        assert!(info > 170.);
-        for (i, v) in d.iter().enumerate() {
-            let k = (w[2 * i] * 2 + w[2 * i + 1]) as usize;
-            assert_eq!(
-                v[k ^ (k >> 1)],
-                v.iter().copied().fold(f32::NEG_INFINITY, f32::max)
-            );
-        }
-    }
-
-    #[test]
-    fn close_reports_only_block_weak_retries() {
-        assert!(!Competition::Clear.rejects(true));
-        assert!(!Competition::CloseReport.rejects(false));
-        assert!(Competition::CloseReport.rejects(true));
-        assert!(Competition::Reject.rejects(false));
-        assert!(Retry::Ambiguous.message().is_none());
-    }
-
-    #[test]
-    fn second_fade_requires_residual_modulation() {
-        let slow = Fit {
-            score: 0.,
-            idx: 2,
-            bin: 3,
-            phase: 0.,
-            gain: std::array::from_fn(|i| 1. + 0.45 * (TAU * 0.048 * 0.55 * i as f32).cos()),
-        };
-        assert!(second(&[0.; N], &slow).is_none());
-        let observed = std::array::from_fn(|i| {
-            slow.gain[i] * (1. + 0.55 * (TAU * 0.048 * 2. * i as f32).sin())
-        });
-        let (combined, _) = second(&observed, &slow).unwrap();
-        let error = |f: &Fit| {
-            f.gain
-                .iter()
-                .zip(observed)
-                .map(|(a, b)| (a - b).powi(2))
-                .sum::<f32>()
-        };
-        assert!(error(&combined) < error(&slow));
-        assert!(combined.gain.iter().all(|x| x.is_finite() && *x > 0.));
-    }
-
-    #[test]
-    fn weak_retry_respects_slot_edges_and_deadline() {
-        let c = Carrier {
-            freq: 1000.,
-            score: 12.,
-            primary: true,
-            phase: 0.,
-            offset: 0.,
-            sigma: 1.,
-        };
-        let audio = vec![0.; 90000];
-        for (t, limit) in [
-            (335, None),
-            (90000 - 104 * L as i32 + 1, None),
-            (6000, Some(Instant::now())),
-        ] {
-            assert!(attempt(&audio, t, &c, 4., false, limit).is_none());
-        }
-        assert!(!crowded_cq(
-            &[],
-            &[[0.; 4]; 87],
-            &[0; 174],
-            0.,
-            Some(Instant::now())
-        ));
-    }
-
-    #[test]
-    fn ft4_incomplete_verification_never_vetoes_a_word() {
-        let short = vec![0.; 103 * 576];
-        let w = [0; 174];
-        let observation = super::super::Observation {
-            audio: &short,
-            t: 6000,
-            hz: 1250.,
-            sigma: 1.,
-            deadline: None,
-        };
-        assert!(!reject(&observation, &w, 32403, false));
-        assert!(!unresolved(&short, 6000, 1250., 1., &w, None));
-        let slot = vec![0.; 90000];
-        let expired = super::super::Observation {
-            audio: &slot,
-            deadline: Some(Instant::now()),
-            ..observation
-        };
-        assert!(!reject(&expired, &w, 32403, true));
-        let invalid = super::super::Observation {
-            audio: &slot,
-            sigma: 0.,
-            ..observation
-        };
-        assert!(!reject(&invalid, &w, 32403, false));
     }
 }
 
@@ -681,6 +566,10 @@ impl Retry {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keep the calibrated DSP inputs explicit"
+)]
 fn evaluate(
     audio: &[f32],
     t: i32,
@@ -925,6 +814,10 @@ fn optimize(fs: &[Vec<Row>], f: &Fit) -> (Fit, f32) {
     (best, e)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keep the calibrated DSP inputs explicit"
+)]
 fn polish(
     audio: &[f32],
     t: i32,
@@ -1024,4 +917,123 @@ fn polish(
         return None;
     }
     Some((msg.clone(), raw))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ft4_transition_metrics_follow_the_scrambled_word() {
+        let w = std::array::from_fn(|i| ((i / 2 + i / 3) % 2) as u8);
+        let symbols = tones(&w);
+        let rows: Vec<Row> = (0..=N)
+            .map(|i| {
+                let left = if i == 0 { 0 } else { symbols[i - 1] };
+                let right = symbols.get(i).copied().unwrap_or(0);
+                let mut row = [C::default(); 16];
+                row[4 * left + right] = C::new(4., 0.);
+                row
+            })
+            .collect();
+        let fit = fit(std::slice::from_ref(&rows), &w);
+        let (d, info) = soft(&rows, &fit, &w);
+        assert!(info > 170.);
+        for (i, v) in d.iter().enumerate() {
+            let k = (w[2 * i] * 2 + w[2 * i + 1]) as usize;
+            assert_eq!(
+                v[k ^ (k >> 1)],
+                v.iter().copied().fold(f32::NEG_INFINITY, f32::max)
+            );
+        }
+    }
+
+    #[test]
+    fn close_reports_only_block_weak_retries() {
+        assert!(!Competition::Clear.rejects(true));
+        assert!(!Competition::CloseReport.rejects(false));
+        assert!(Competition::CloseReport.rejects(true));
+        assert!(Competition::Reject.rejects(false));
+        assert!(Retry::Ambiguous.message().is_none());
+    }
+
+    #[test]
+    fn second_fade_requires_residual_modulation() {
+        let slow = Fit {
+            score: 0.,
+            idx: 2,
+            bin: 3,
+            phase: 0.,
+            gain: std::array::from_fn(|i| 1. + 0.45 * (TAU * 0.048 * 0.55 * i as f32).cos()),
+        };
+        assert!(second(&[0.; N], &slow).is_none());
+        let observed = std::array::from_fn(|i| {
+            slow.gain[i] * (1. + 0.55 * (TAU * 0.048 * 2. * i as f32).sin())
+        });
+        let (combined, _) = second(&observed, &slow).unwrap();
+        let error = |f: &Fit| {
+            f.gain
+                .iter()
+                .zip(observed)
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f32>()
+        };
+        assert!(error(&combined) < error(&slow));
+        assert!(combined.gain.iter().all(|x| x.is_finite() && *x > 0.));
+    }
+
+    #[test]
+    fn weak_retry_respects_slot_edges_and_deadline() {
+        let c = Carrier {
+            freq: 1000.,
+            score: 12.,
+            primary: true,
+            phase: 0.,
+            offset: 0.,
+            sigma: 1.,
+        };
+        let audio = vec![0.; 90000];
+        for (t, limit) in [
+            (335, None),
+            (90000 - 104 * L as i32 + 1, None),
+            (6000, Some(Instant::now())),
+        ] {
+            assert!(attempt(&audio, t, &c, 4., false, limit).is_none());
+        }
+        assert!(!crowded_cq(
+            &[],
+            &[[0.; 4]; 87],
+            &[0; 174],
+            0.,
+            Some(Instant::now())
+        ));
+    }
+
+    #[test]
+    fn ft4_incomplete_verification_never_vetoes_a_word() {
+        let short = vec![0.; 103 * 576];
+        let w = [0; 174];
+        let observation = super::super::Observation {
+            audio: &short,
+            t: 6000,
+            hz: 1250.,
+            sigma: 1.,
+            deadline: None,
+        };
+        assert!(!reject(&observation, &w, 32403, false));
+        assert!(!unresolved(&short, 6000, 1250., 1., &w, None));
+        let slot = vec![0.; 90000];
+        let expired = super::super::Observation {
+            audio: &slot,
+            deadline: Some(Instant::now()),
+            ..observation
+        };
+        assert!(!reject(&expired, &w, 32403, true));
+        let invalid = super::super::Observation {
+            audio: &slot,
+            sigma: 0.,
+            ..observation
+        };
+        assert!(!reject(&invalid, &w, 32403, false));
+    }
 }

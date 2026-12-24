@@ -25,5 +25,5 @@ are in Chinese.
 | [JTDX](decoders/JTDX.md) | Mode-specific settings, runtime CallDB and geographic filtering |
 | [WSJT-X+](decoders/WSJTX_PLUS.md) | Compatibility recovery, candidate and window retries |
 | [Hybrid](decoders/HYBRID.md) | Session isolation, cancellation and duplicate handling |
-| [Hybrid + exp](decoders/HYBRID_EXP.md) | Optional searches, frequency correction and source markers |
+| [FT4 Hybrid + exp](decoders/HYBRID_EXP.md) | Optional searches, frequency correction and source markers |
 | [DX](decoders/DX.md) | FT8 target context and mode restrictions |

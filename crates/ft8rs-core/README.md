@@ -48,7 +48,7 @@ native library search paths (normally discovered through `pkg-config`).
 
 Use one `ProfileStreamDecodeSession` per stream. Supply 90,000 mono samples
 at 12 kHz per 7.5-second UTC slot. FT4 supports WSJT-X, WSJT-X+, JTDX and Hybrid.
-The optional `hybrid_experiment` field enables coherent weak-signal recovery,
+The FT4-only `hybrid_experiment` field enables coherent weak-signal recovery,
 searches for stations masked by stronger signals and compensation for linear
 and quadratic frequency drift in Hybrid. Weak retries can account for slow
 and fast fading together. The branch checks ambiguous CQ messages and
@@ -88,6 +88,14 @@ does not impose the application's live process deadline on offline calls.
 
 ## FT8 Hybrid delivery
 
+The traditional configuration uses a shared candidate pool, the field
+receiver and JTDX OSD without loading any model files. A local v5 model
+enables two neural paths. Both configurations use the same early, subtraction
+and final stages for file and live input. FT8 ignores `hybrid_experiment` in both
+configurations, including values from older serialized settings.
+The `Experiment` tag identifies receiver origin, including field results
+from the default plan.
+
 Live callbacks keep the first arrival. Across frequencies more than 5 Hz
 apart, Hybrid groups only identical, valid 79-tone sequences within 0.3 s
 of each other in the same slot. The first row keeps its timing, frequency
@@ -100,12 +108,14 @@ Supply the original 12 kHz input for that slot. The method returns one row
 per group, in callback order, using median data-tone energy to select a
 carrier. If the energy comparison is inconclusive, it uses SNR. This
 optional computation does not change callbacks or feed receiver history.
+If a matching complete word follows a history placeholder at the same
+position, offline annotation prefers the complete word.
 
 ## Optional FT8 Hybrid neural recovery
 
 Set `StreamDecodeConfig.hybrid_nn_model` to `Some(path.into())` for a local
 ft8-nn v5 `ft8nn.onnx` file. The default is `None`. Only FT8 Hybrid uses the
-field, independently of `hybrid_experiment`. The crate contains the Rust RTen
+field. The crate contains the Rust RTen
 receiver and no weights. Call `ft8rs::stream::validation::validate_hybrid_nn_model`
 with a path before enabling the option. A failed load leaves other paths active
 and sets `HybridSlotDiagnostics.nn_error`. A session reuses its loaded model.
@@ -117,8 +127,8 @@ their own audio residuals and history. Check `HybridSlotDiagnostics.nn_screener`
 for availability.
 A missing or invalid screener falls back to the main model alone. The session
 checks again on subsequent slots until it loads a valid screener. The neural
-search uses a soft budget of five seconds for live reception and ten seconds
-for file replay. A search in progress can overrun this budget.
+search uses a five-second soft budget for both live reception and file
+replay. The live supervisor may shorten it. A search in progress can overrun this budget.
 
 The tagged callback reports additional rows as `StreamDecodeProvenance::Neural`.
 The SNR estimate uses a 2,500 Hz reference bandwidth. NN sync is a search score
@@ -128,9 +138,13 @@ handle the new variant. Explicit `StreamDecodeConfig` literals can use
 default to disabled. The separate `wsjtx::Config` facade has no NN option.
 
 Use the same session for consecutive slots to retain private FT8 observations.
-With `cooperative_realtime` enabled the neural search has a soft limit of
-5 seconds. File processing allows up to 10 seconds. An outer deadline may
-shorten either search. Existing paths publish first and retain their provenance.
+For live reception, use `start_slot()`. FT8 Hybrid resets history on a gap.
+For staged replay of the same source and dial, use `start_contiguous_slot()`
+before N41 when the next recording is explicitly linked to its predecessor.
+This permits a 30-second same-parity step once, in addition to the normal
+15-second interval. Start a new session for an independent recording or retune.
+Other profiles keep their usual slot behavior.
+The first accepted arrival determines the displayed provenance.
 `nn_finish` measures worker completion, so measure callback times separately.
 
 ## FT8 facade execution model

@@ -27,6 +27,10 @@ pub struct SlotRecovery<'a> {
 }
 
 /// Per-slot state for profiles using this wrapper's progressive monitor stages.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "preserve the public slot API without a per-slot allocation"
+)]
 pub enum ProfileSlotState {
     WsjtxPlus(WsjtxPlusSlotState),
     Hybrid(HybridSlotDecodeState),
@@ -205,6 +209,17 @@ impl ProfileStreamDecodeSession {
             Self::Hybrid(session) => ProfileSlotState::Hybrid(session.start_slot()),
             _ => ProfileSlotState::Stateless,
         }
+    }
+
+    /// Begin a staged replay slot explicitly continuing the same source and dial.
+    /// FT8 Hybrid accepts a 15 or 30 second interval for this slot only. Start a
+    /// new session on source/dial changes. Live streams should use `start_slot`.
+    pub fn start_contiguous_slot(&mut self) -> ProfileSlotState {
+        let mut slot = self.start_slot();
+        if let ProfileSlotState::Hybrid(state) = &mut slot {
+            state.declare_continuation();
+        }
+        slot
     }
 
     /// `nzhsym=41` streams early rows for progressive profiles.

@@ -10,6 +10,8 @@ pub(super) enum Pass {
     Polar,
 }
 impl Pass {
+    #[cfg(feature = "receiver-lab")]
+    #[expect(dead_code, reason = "adapter for archived receiver comparisons")]
     pub(super) fn duplicate(self, old: &StreamDecodedMessage, row: &StreamDecodedMessage) -> bool {
         same_signal(old, row)
             || (matches!(self, Self::Polar)

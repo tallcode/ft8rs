@@ -990,3 +990,8 @@ mod tests {
 pub(super) mod cq_retry;
 #[path = "cross_retry.rs"]
 pub(super) mod cross_retry;
+
+#[path = "../../experiment/engine/native/plus/candidate.rs"]
+pub(super) mod b24;
+#[path = "../../experiment/engine/receiver/plus/demap.rs"]
+pub(super) mod lab;

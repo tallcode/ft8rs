@@ -4,12 +4,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::decode::cooperative::observation::jtdx_branch_configs;
-use crate::decode::cooperative::recovery::{self, CancellationStats};
-use crate::decode::cooperative::{same_signal, OutputLedger, SignalSource};
+use crate::decode::cooperative::recovery;
+use crate::decode::cooperative::{same_signal, SignalSource};
 use crate::decode::lib_jtdx::JtdxStreamDecodeSession;
-use crate::decode::lib_wsjtx_plus::session::{
-    StreamDecodeSession as WsjtxPlusSession, StreamSlotDecodeState as WsjtxPlusSlotState,
-};
+
 use crate::decode::lib_wsjtx_plus::subtractft8::subtract_ft8;
 use crate::stream::profile::{A7Snapshot, JtdxBranch, JtdxCheckpoint, JtdxRestore, SlotRecovery};
 use crate::stream::session::{
@@ -25,7 +23,7 @@ mod field;
 pub(crate) mod ft4;
 mod tail;
 use crate::decode::experiment::field::{Cache, Stage};
-use crate::decode::experiment::neural;
+
 mod report;
 mod shared;
 pub use crate::decode::experiment::ExperimentDiagnostics;
@@ -74,113 +72,6 @@ pub struct HybridSlotDiagnostics {
     pub nn_screener: bool,
 }
 
-enum WorkerEvent {
-    Row(SignalSource, StreamDecodedMessage, StreamDecodeProvenance),
-    WsjtxCompatibility(StreamDecodedMessage),
-    Supplemental(StreamDecodedMessage, StreamDecodeProvenance),
-    A7Checkpoint(A7Snapshot),
-    JtdxCheckpoint(JtdxBranch, JtdxCheckpoint),
-    RetryDone(Result<(), String>),
-    Experiment(ExperimentEvent),
-    FieldReady,
-    Residual(crate::decode::experiment::ResidualWindows),
-    Done(
-        SignalSource,
-        Result<Vec<StreamDecodedWithProvenance>, String>,
-    ),
-    AgcRow(StreamDecodedMessage),
-    AgcDone(Result<Vec<StreamDecodedWithProvenance>, String>),
-    Recovered(SignalSource, StreamDecodedMessage),
-    RecoveryDone(Result<CancellationStats, String>),
-}
-
-// A separate FIFO cannot add DSP traffic to the native callback event queue.
-// Results remain buffered until the coordinator opens the publication gate.
-enum ExperimentEvent {
-    Row(StreamDecodedMessage),
-    Done(Result<ExperimentDiagnostics, String>, Duration, Duration),
-}
-
-fn record_experiment(
-    diagnostics: &mut HybridSlotDiagnostics,
-    result: Result<ExperimentDiagnostics, String>,
-    start: Duration,
-    finish: Duration,
-) {
-    diagnostics.experiment_start.get_or_insert(start);
-    diagnostics.experiment_finish = Some(finish);
-    match result {
-        Ok(report) => diagnostics.experiment = report,
-        Err(failure) => diagnostics.experiment.error = Some(failure),
-    }
-}
-
-fn spawn_experiment<'scope, 'env>(
-    scope: &'scope thread::Scope<'scope, 'env>,
-    clock: Instant,
-    live: Option<mpsc::Sender<WorkerEvent>>,
-    work: impl FnOnce(&mut dyn FnMut(&StreamDecodedMessage)) -> Result<ExperimentDiagnostics, String>
-        + Send
-        + 'scope,
-) -> mpsc::Receiver<ExperimentEvent> {
-    let (tx, rx) = mpsc::channel();
-    scope.spawn(move || {
-        let send = |event| match &live {
-            Some(live) => {
-                let _ = live.send(WorkerEvent::Experiment(event));
-            }
-            None => {
-                let _ = tx.send(event);
-            }
-        };
-        let start = clock.elapsed();
-        let result = guard_worker(|| work(&mut |row| send(ExperimentEvent::Row(row.clone()))));
-        send(ExperimentEvent::Done(result, start, clock.elapsed()));
-    });
-    rx
-}
-
-fn publish_experiment<F>(
-    rx: mpsc::Receiver<ExperimentEvent>,
-    clock: Instant,
-    diagnostics: &mut HybridSlotDiagnostics,
-    ledger: &mut OutputLedger,
-    error: &mut Option<String>,
-    emit: &mut F,
-) -> Vec<StreamDecodedMessage>
-where
-    F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
-{
-    // Native/SIC errors retain the old policy of suppressing the experiment.
-    // A callback error during exp still retains its collected passive rows.
-    let admit = error.is_none();
-    diagnostics.experiment_publish_start = Some(clock.elapsed());
-    let mut rows = Vec::new();
-    for event in rx {
-        match event {
-            ExperimentEvent::Row(row) => {
-                if admit {
-                    publish(
-                        ledger,
-                        SignalSource::Recovery,
-                        &row,
-                        StreamDecodeProvenance::Experiment,
-                        error,
-                        emit,
-                    );
-                    rows.push(row);
-                }
-            }
-            ExperimentEvent::Done(result, start, finish) => {
-                record_experiment(diagnostics, result, start, finish);
-                return rows;
-            }
-        }
-    }
-    diagnostics.experiment.error = Some("experiment worker closed without completion".into());
-    rows
-}
-
 fn baseline_snapshot(
     wsjtx: &[StreamDecodedMessage],
     jtdx: &[StreamDecodedMessage],
@@ -192,11 +83,18 @@ fn baseline_snapshot(
 
 /// In-progress state for the WSJT-X leg of a Hybrid slot.
 pub struct HybridSlotDecodeState {
-    wsjtx: WsjtxPlusSlotState,
+    progress: Option<Box<crate::new_hybrid::Progress>>,
     supervised: bool,
+    same_channel: bool,
 }
 
 impl HybridSlotDecodeState {
+    /// This staged replay slot follows a recording from the same source and dial.
+    /// Also allow a 30 s transition, consumed once at N41. Never infer it from a live gap.
+    pub fn declare_continuation(&mut self) {
+        self.same_channel = true;
+    }
+
     /// Route every early observation to the supervisor that owns the display
     /// across N41, checkpoints and N50. Normal clients should leave this off.
     pub fn forward_to_supervisor(&mut self) {
@@ -204,48 +102,41 @@ impl HybridSlotDecodeState {
     }
 }
 
-fn wsjtx_session(config: &StreamDecodeConfig, primary: bool) -> WsjtxPlusSession {
-    let mut config = config.clone_for_profile_wsjt_x();
-    // The primary leg can retry candidates with or without the DSP experiment.
-    if primary && config.wsjtx_plus_candidate_retry {
-        config.profile = DecodeProfile::WsjtxPlus;
-    }
-    config.wsjtx_plus_compatibility =
-        primary && (!config.hybrid_experiment || config.wsjtx_plus_compatibility);
-    WsjtxPlusSession::new(config)
-}
-
+/// FT8 only. FT4 keeps its separate receiver and never acquires v5 weights.
 pub struct HybridStreamDecodeSession {
-    wsjtx: WsjtxPlusSession,
-    jtdx: JtdxStreamDecodeSession,
-    jtdx_agc: JtdxStreamDecodeSession,
+    receiver: Box<crate::new_hybrid::Hybrid>,
     config: StreamDecodeConfig,
     early: Vec<StreamDecodedWithProvenance>,
     delivered: delivery::Delivery,
     last_evidence_store: SharedEvidenceStore,
     active_call_context: ActiveCallContext,
-    field_history: field::History,
-    neural: Option<Box<neural::Receiver>>,
     diagnostics: HybridSlotDiagnostics,
 }
-
 impl HybridStreamDecodeSession {
     pub fn new(mut config: StreamDecodeConfig) -> Self {
-        // Hybrid always retains an unmodified no-AGC baseline. The second JTDX
-        // session differs only in AGC; SWL and explicit partitions reach both.
+        // The persisted experiment preference belongs exclusively to FT4.
+        config.hybrid_experiment = false;
+        let plan = crate::new_hybrid::Hybrid::product_plan(&config);
+        Self::from_plan(config, plan)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waveform_fixture(config: StreamDecodeConfig) -> Self {
+        let mut plan = crate::new_hybrid::Hybrid::product_plan(&config);
+        plan.branches.exp = true;
+        plan.runtime.tail = Default::default();
+        Self::from_plan(config, plan)
+    }
+
+    fn from_plan(mut config: StreamDecodeConfig, plan: crate::plan::Plan) -> Self {
         config.nagcc = false;
-        let [no_agc, agc] = jtdx_branch_configs(&config);
         Self {
-            wsjtx: wsjtx_session(&config, true),
-            jtdx: crate::stream::session::seeded_jtdx_session(no_agc),
-            jtdx_agc: crate::stream::session::seeded_jtdx_session(agc),
+            receiver: Box::new(crate::new_hybrid::Hybrid::configured(plan, &config)),
             config,
             early: Vec::new(),
             delivered: delivery::Delivery::default(),
             last_evidence_store: SharedEvidenceStore::new(),
             active_call_context: ActiveCallContext::new(4),
-            field_history: field::History::default(),
-            neural: None,
             diagnostics: HybridSlotDiagnostics::default(),
         }
     }
@@ -269,7 +160,7 @@ impl HybridStreamDecodeSession {
     }
 
     pub(crate) fn restore_a7(&mut self, timestamp: &SlotTimestamp, snapshot: A7Snapshot) {
-        self.wsjtx.restore_a7(timestamp, snapshot);
+        self.receiver.restore_a7(timestamp, snapshot);
     }
 
     pub(crate) fn restore_jtdx(
@@ -277,12 +168,7 @@ impl HybridStreamDecodeSession {
         primary: Option<JtdxRestore>,
         complement: Option<JtdxRestore>,
     ) {
-        if let Some(primary) = primary {
-            self.jtdx.restore_history(primary);
-        }
-        if let Some(complement) = complement {
-            self.jtdx_agc.restore_history(complement);
-        }
+        self.receiver.restore_jtdx(primary, complement);
     }
 
     pub fn decode_slot_streaming_at<F>(
@@ -314,8 +200,9 @@ impl HybridStreamDecodeSession {
         self.early.clear();
         self.delivered.clear();
         HybridSlotDecodeState {
-            wsjtx: self.wsjtx.start_slot_decode(),
+            progress: None,
             supervised: false,
+            same_channel: false,
         }
     }
     pub fn decode_slot_nzhsym41<F>(
@@ -342,23 +229,28 @@ impl HybridStreamDecodeSession {
     {
         self.early.clear();
         self.delivered.clear();
-        self.wsjtx
-            .decode_slot_nzhsym41_tagged(timestamp, &mut state.wsjtx, samples, |row| {
-                let mut tagged = row.clone();
-                if tagged.provenance == StreamDecodeProvenance::Regular {
-                    tagged.provenance = StreamDecodeProvenance::Unknown;
-                }
-                let first = self.delivered.admit(&tagged);
-                if first || state.supervised {
-                    on_decode(&tagged)?;
-                }
-                self.early.push(tagged);
-                Ok(())
-            })?;
+        let mut error = None;
+        let carry = std::mem::take(&mut state.same_channel);
+        let progress = self.receiver.early(timestamp, samples, carry, |row| {
+            let mut r = row.clone();
+            if r.provenance == StreamDecodeProvenance::Regular {
+                r.provenance = StreamDecodeProvenance::Unknown;
+            }
+            if (self.delivered.admit(&r) || state.supervised) && error.is_none() {
+                error = on_decode(&r).err();
+            }
+            self.early.push(r);
+        });
+        state.progress = Some(Box::new(progress));
+        if let Some(err) = error {
+            return Err(err);
+        }
         Ok(self.delivered.len())
     }
     pub fn subtract_slot_nzhsym47(&mut self, state: &mut HybridSlotDecodeState, samples: &[f32]) {
-        self.wsjtx.subtract_slot_nzhsym47(&mut state.wsjtx, samples);
+        if let Some(p) = state.progress.as_mut() {
+            self.receiver.subtract(p, samples);
+        }
     }
     pub fn decode_slot_nzhsym50<F>(
         &mut self,
@@ -417,868 +309,142 @@ impl HybridStreamDecodeSession {
         timestamp: &SlotTimestamp,
         samples: &[f32],
         state: Option<HybridSlotDecodeState>,
-        mut recovery: SlotRecovery<'_>,
+        recovery: SlotRecovery<'_>,
         mut on_decode: F,
     ) -> Result<Vec<StreamDecodedMessage>, String>
     where
         F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
     {
+        let mut state = state.unwrap_or_else(|| self.start_slot());
+        if state.progress.is_none() {
+            self.decode_slot_nzhsym41_tagged(timestamp, &mut state, samples, &mut on_decode)?;
+        }
         let clock = Instant::now();
-        let mut ledger = OutputLedger::default();
-        // Supervised live output is deduplicated by the parent. Keep the local
-        // ledger unique for file output and diagnostics.
-        let supervised = self.config.cooperative_realtime && recovery.jtdx_checkpoint.is_some();
-        ledger.forward_duplicates(supervised);
-        let delivered = &mut self.delivered;
-        let mut on_decode = |row: &StreamDecodedWithProvenance| {
-            // Only the supervisor sees concurrent checkpoint notifications.
-            // It must be able to compare these against every raw observation.
-            if supervised || delivered.admit(row) {
-                on_decode(row)?;
-            }
-            Ok(())
-        };
-        for row in &self.early {
-            ledger.admit(SignalSource::Wsjtx, &row.decode, row.provenance);
-        }
-        let mut w_seen: Vec<_> = self.early.iter().map(|r| r.decode.clone()).collect();
-        let mut j_seen = Vec::new();
-        let mut w_rows: Option<Vec<StreamDecodedWithProvenance>> = None;
-        let mut j_rows: Option<Vec<StreamDecodedWithProvenance>> = None;
-        let mut agc_rows = Vec::new();
-        let mut compatibility_rows = Vec::new();
-        let mut agc_error = None;
-        let mut agc_done = false;
-        let mut pending_j = Vec::new();
-        let mut recovery_rows: [Vec<StreamDecodedMessage>; 2] = [Vec::new(), Vec::new()];
-        let mut scheduled = [false; 2];
         let mut diagnostics = HybridSlotDiagnostics::default();
-        let config = self.config.clone();
-        let realtime = config.cooperative_realtime;
-        let deadline = recovery.deadline;
-        let within_budget = || deadline.is_none_or(|deadline| Instant::now() < deadline);
-        let checkpoint_enabled = recovery.checkpoint.is_some();
-        let jtdx_checkpoint_enabled = recovery.jtdx_checkpoint.is_some();
-        let mut first_error = None;
-        let mut output_error = None;
-        let wsjtx = &mut self.wsjtx;
-        let jtdx = &mut self.jtdx;
-        let jtdx_agc = &mut self.jtdx_agc;
-        let mut baseline: Option<Vec<StreamDecodedMessage>> = None;
-        let mut experiment_rows = Vec::new();
-        let mut wsjtx_rows = Some(self.early.clone());
-        let stage = if config.hybrid_experiment {
-            Stage::current()
-        } else {
-            Stage::Baseline
-        };
-        let field_deadline = deadline.unwrap_or(clock + Duration::from_secs(10));
-        let neural_deadline =
-            field_deadline.min(clock + Duration::from_secs(if realtime { 5 } else { 10 }));
-        let history = self.field_history.earlier(timestamp);
-        let cache = Cache::default();
-        let parallel_exp = realtime
-            && config.hybrid_experiment
-            && thread::available_parallelism().is_ok_and(|n| n.get() >= 6);
-        thread::scope(|scope| {
-            let mut experiment_rx = None;
-            let mut prepared = None;
-            let mut tail_worker = None;
-            let mut pending = Vec::<StreamDecodedMessage>::new();
-            let mut windows = None;
-            let (tx, rx) = mpsc::channel();
-            let (retry_tx, retry_rx) = mpsc::channel();
-            let w_tx = tx.clone();
-            scope.spawn(move || {
-                let staged = state.is_some();
-                let mut checkpoint = |snapshot| {
-                    let _ = w_tx.send(WorkerEvent::A7Checkpoint(snapshot));
+        let mut failure = None;
+        let mut evidence = SharedEvidenceStore::new();
+        admit_tagged_rows(&mut evidence, DecoderId::WSJTX, &self.early);
+        let mut rows: Vec<_> = self.early.drain(..).map(|x| x.decode).collect();
+        let supervised = state.supervised && recovery.jtdx_checkpoint.is_some();
+        let stats = self.receiver.finish(
+            timestamp,
+            *state.progress.take().unwrap(),
+            samples,
+            recovery,
+            |event| {
+                let (family, source) = origin(&event);
+                let row = StreamDecodedWithProvenance {
+                    decode: event.m,
+                    provenance: source,
                 };
-                let result = guard_worker(|| {
-                    wsjtx.decode_hybrid_slot_tagged(
-                        timestamp,
-                        state.map(|state| state.wsjtx),
-                        samples,
-                        SlotRecovery {
-                            deadline,
-                            checkpoint: checkpoint_enabled.then_some(&mut checkpoint),
-                            jtdx_checkpoint: None,
-                        },
-                        |row| {
-                            let event = match row {
-                                None => WorkerEvent::Done(
-                                    SignalSource::Wsjtx,
-                                    Ok(wsjtx_rows.take().expect("WSJT-X baseline completed twice")),
-                                ),
-                                Some(row)
-                                    if realtime
-                                        && matches!(
-                                            row.provenance,
-                                            StreamDecodeProvenance::CandidateRetry
-                                                | StreamDecodeProvenance::PlusCompatibility
-                                        ) =>
-                                {
-                                    WorkerEvent::Supplemental(row.decode.clone(), row.provenance)
-                                }
-                                Some(row)
-                                    if row.provenance == StreamDecodeProvenance::CandidateRetry =>
-                                {
-                                    return retry_tx
-                                        .send(Ok(row.decode.clone()))
-                                        .map_err(|_| "hybrid retry receiver closed".to_string());
-                                }
-                                Some(row)
-                                    if row.provenance
-                                        == StreamDecodeProvenance::PlusCompatibility =>
-                                {
-                                    WorkerEvent::WsjtxCompatibility(row.decode.clone())
-                                }
-                                Some(row) => {
-                                    let mut tagged = row.clone();
-                                    if tagged.provenance == StreamDecodeProvenance::Regular {
-                                        tagged.provenance = StreamDecodeProvenance::Unknown;
-                                    }
-                                    let event = WorkerEvent::Row(
-                                        SignalSource::Wsjtx,
-                                        tagged.decode.clone(),
-                                        tagged.provenance,
-                                    );
-                                    // Preserve the live evidence policy independently of the
-                                    // annotation forwarded to the display.
-                                    if staged && tagged.provenance == StreamDecodeProvenance::A8List
-                                    {
-                                        tagged.provenance = StreamDecodeProvenance::Unknown;
-                                    }
-                                    wsjtx_rows
-                                        .as_mut()
-                                        .expect("WSJT-X baseline already completed")
-                                        .push(tagged);
-                                    event
-                                }
-                            };
-                            w_tx.send(event)
-                                .map_err(|_| "hybrid event receiver closed".to_string())
-                        },
-                    )
-                });
-                let result = match result {
-                    Err(error) if wsjtx_rows.is_some() => {
-                        let _ = w_tx.send(WorkerEvent::Done(SignalSource::Wsjtx, Err(error)));
-                        Ok(())
-                    }
-                    result => result,
-                };
-                if realtime {
-                    let _ = w_tx.send(WorkerEvent::RetryDone(result));
-                } else if let Err(error) = result {
-                    let _ = retry_tx.send(Err(error));
+                let native = matches!(family, DecoderId::JTDX | DecoderId::WSJTX);
+                if !native && !(self.config.nfa..=self.config.nfb).contains(&row.decode.freq) {
+                    return;
                 }
-            });
-            let j_tx = tx.clone();
-            scope.spawn(move || {
-                let result = guard_worker(|| {
-                    let mut checkpoint = |update| {
-                        let _ = j_tx.send(WorkerEvent::JtdxCheckpoint(JtdxBranch::Primary, update));
-                    };
-                    jtdx.decode_slot_tagged(
-                        timestamp,
-                        samples,
-                        jtdx_checkpoint_enabled.then_some(&mut checkpoint),
-                        |tagged| {
-                            let row = &tagged.decode;
-                            j_tx.send(WorkerEvent::Row(
-                                SignalSource::Jtdx,
-                                row.clone(),
-                                StreamDecodeProvenance::Unknown,
-                            ))
-                            .map_err(|_| "hybrid event receiver closed".to_string())
-                        },
-                    )
-                });
-                let _ = j_tx.send(WorkerEvent::Done(SignalSource::Jtdx, result));
-            });
-            let agc_tx = tx.clone();
-            scope.spawn(move || {
-                let result = guard_worker(|| {
-                    let mut checkpoint = |update| {
-                        let _ = agc_tx
-                            .send(WorkerEvent::JtdxCheckpoint(JtdxBranch::Complement, update));
-                    };
-                    jtdx_agc.decode_slot_tagged(
-                        timestamp,
-                        samples,
-                        jtdx_checkpoint_enabled.then_some(&mut checkpoint),
-                        |tagged| {
-                            let row = &tagged.decode;
-                            agc_tx
-                                .send(WorkerEvent::AgcRow(row.clone()))
-                                .map_err(|_| "hybrid event receiver closed".to_string())
-                        },
-                    )
-                });
-                let _ = agc_tx.send(WorkerEvent::AgcDone(result));
-            });
-            // NN runs in isolation. Queue its hits until earlier paths have
-            // established the representatives for this slot.
-            let nn_worker = config
-                .hybrid_nn_model
-                .as_deref()
-                .filter(|_| {
-                    config.profile == DecodeProfile::Hybrid
-                        && config.mode == crate::DecodeMode::Ft8
-                        && within_budget()
-                })
-                .map(|path| {
-                    let (send, rows) = mpsc::channel();
-                    let receiver = &mut self.neural;
-                    let config = &config;
-                    let done = scope.spawn(move || {
-                        let result = guard_worker(|| {
-                            let model = match receiver {
-                                Some(model) => model,
-                                None => receiver.insert(Box::new(neural::Receiver::load(path)?)),
-                            };
-                            model.receive(samples, config, timestamp, neural_deadline, |row| {
-                                let _ = send.send(row);
-                            })
-                        });
-                        (result, clock.elapsed())
-                    });
-                    (rows, done)
-                });
-            // Blind reception has no dependency on a native snapshot.
-            let field_worker = (stage >= Stage::Shared && within_budget()).then(|| {
-                field::launch(
-                    scope,
-                    stage,
-                    realtime.then(|| tx.clone()),
-                    samples,
-                    &config,
-                    history,
-                    field_deadline,
-                    &cache,
-                )
-            });
-            let (mut active, mut finished) = (3 + usize::from(realtime), 0);
-            while finished < active {
-                let event = rx.recv().expect("coordinator retains an event sender");
-                match event {
-                    WorkerEvent::FieldReady => {}
-                    WorkerEvent::Residual(bounds) => windows = Some(bounds),
-                    WorkerEvent::WsjtxCompatibility(row) => compatibility_rows.push(row),
-                    WorkerEvent::A7Checkpoint(snapshot) => {
-                        if let Some(checkpoint) = recovery.checkpoint.as_mut() {
-                            checkpoint(snapshot);
-                        }
-                    }
-                    WorkerEvent::JtdxCheckpoint(branch, update) => {
-                        if let Some(checkpoint) = recovery.jtdx_checkpoint.as_mut() {
-                            checkpoint(branch, update, realtime);
-                        }
-                    }
-                    WorkerEvent::Supplemental(row, provenance) => publish(
-                        &mut ledger,
-                        SignalSource::Recovery,
-                        &row,
-                        provenance,
-                        &mut output_error,
-                        &mut on_decode,
-                    ),
-                    WorkerEvent::RetryDone(result) => {
-                        finished += 1;
-                        if let Err(error) = result {
-                            first_error.get_or_insert(error);
-                        }
-                    }
-                    WorkerEvent::Experiment(ExperimentEvent::Row(row)) => {
-                        diagnostics
-                            .experiment_publish_start
-                            .get_or_insert(clock.elapsed());
-                        publish(
-                            &mut ledger,
-                            SignalSource::Recovery,
-                            &row,
-                            StreamDecodeProvenance::Experiment,
-                            &mut output_error,
-                            &mut on_decode,
-                        );
-                        experiment_rows.push(row);
-                    }
-                    WorkerEvent::Experiment(ExperimentEvent::Done(result, start, finish)) => {
-                        finished += 1;
-                        record_experiment(&mut diagnostics, result, start, finish);
-                        // The main search fixed its FEC usage. SIC and retries
-                        // can still own the ledger, but do not feed these passes.
-                        if finished < active
-                            && first_error.is_none()
-                            && agc_error.is_none()
-                            && output_error.is_none()
-                            && diagnostics.experiment.error.is_none()
-                            && within_budget()
-                            && parallel_exp
-                        {
-                            if let Some(rows) = &baseline {
-                                let job = tail::Job {
-                                    samples,
-                                    baseline: rows.clone(),
-                                    config: &config,
-                                    deadline: field_deadline,
-                                    cache: &cache,
-                                    previous: diagnostics.experiment.clone(),
-                                };
-                                let (send, recv) = mpsc::channel();
-                                if let Ok(task) =
-                                    thread::Builder::new().spawn_scoped(scope, move || {
-                                        job.run(|pass, row| send.send((pass, row.clone())).is_ok())
-                                    })
-                                {
-                                    tail_worker = Some((task, recv));
-                                }
-                            }
-                        }
-                    }
-                    WorkerEvent::Row(source, row, provenance) => {
-                        if source == SignalSource::Wsjtx {
-                            w_seen.push(row.clone());
-                        } else {
-                            j_seen.push(row.clone());
-                        }
-                        if !realtime && source == SignalSource::Jtdx && w_rows.is_none() {
-                            pending_j.push(row);
-                        } else {
-                            publish(
-                                &mut ledger,
-                                source,
-                                &row,
-                                provenance,
-                                &mut output_error,
-                                &mut on_decode,
-                            );
-                        }
-                    }
-                    WorkerEvent::Done(source, result) => {
-                        finished += 1;
-                        diagnostics.baseline_finish[usize::from(source == SignalSource::Jtdx)] =
-                            Some(clock.elapsed());
-                        let tagged = match result {
-                            Ok(rows) => rows,
-                            Err(error) => {
-                                first_error.get_or_insert(error);
-                                Vec::new()
-                            }
-                        };
-                        if source == SignalSource::Wsjtx {
-                            w_rows = Some(tagged);
-                            for row in pending_j.drain(..) {
-                                publish(
-                                    &mut ledger,
-                                    SignalSource::Jtdx,
-                                    &row,
-                                    StreamDecodeProvenance::Unknown,
-                                    &mut output_error,
-                                    &mut on_decode,
-                                );
-                            }
-                        } else {
-                            j_rows = Some(tagged);
-                        }
-                    }
-                    WorkerEvent::AgcRow(row) => {
-                        // This branch contributes output, not peer observations
-                        // or seeds for the existing two-way cancellation round.
-                        if realtime {
-                            publish(
-                                &mut ledger,
-                                SignalSource::Jtdx,
-                                &row,
-                                StreamDecodeProvenance::Unknown,
-                                &mut output_error,
-                                &mut on_decode,
-                            );
-                        }
-                    }
-                    WorkerEvent::AgcDone(result) => {
-                        agc_done = true;
-                        finished += 1;
-                        diagnostics.baseline_finish[2] = Some(clock.elapsed());
-                        match result {
-                            Ok(rows) => agc_rows = rows,
-                            Err(error) => agc_error = Some(error),
-                        }
-                    }
-                    WorkerEvent::Recovered(direction, row) => {
-                        let index = usize::from(direction == SignalSource::Jtdx);
-                        recovery_rows[index].push(row.clone());
-                        if realtime {
-                            publish(
-                                &mut ledger,
-                                SignalSource::Recovery,
-                                &row,
-                                StreamDecodeProvenance::CooperativeRecovery,
-                                &mut output_error,
-                                &mut on_decode,
-                            );
-                        }
-                    }
-                    WorkerEvent::RecoveryDone(result) => {
-                        finished += 1;
-                        match result {
-                            Ok(stats) => {
-                                diagnostics.accepted_seeds += stats.accepted;
-                                diagnostics.rejected_seeds += stats.rejected_support;
-                            }
-                            Err(error) => {
-                                first_error.get_or_insert(error);
-                            }
-                        }
-                    }
-                }
-                for (index, direction) in [SignalSource::Wsjtx, SignalSource::Jtdx]
-                    .into_iter()
-                    .enumerate()
-                {
-                    if scheduled[index] || !config.hybrid_sic || first_error.is_some() {
-                        continue;
-                    }
-                    let ready = if realtime {
-                        if direction == SignalSource::Wsjtx {
-                            w_rows.is_some()
-                        } else {
-                            j_rows.is_some()
-                        }
-                    } else {
-                        w_rows.is_some() && j_rows.is_some()
-                    };
-                    if !ready {
-                        continue;
-                    }
-                    scheduled[index] = true;
-                    if !within_budget() || realtime && clock.elapsed() >= Duration::from_secs(3) {
-                        diagnostics.recovery_budget_skips += 1;
-                        continue;
-                    }
-                    let peer = if direction == SignalSource::Wsjtx {
-                        &j_seen
-                    } else {
-                        &w_seen
-                    };
-                    let source = if direction == SignalSource::Wsjtx {
-                        w_rows.as_ref().unwrap()
-                    } else {
-                        j_rows.as_ref().unwrap()
-                    };
-                    let seeds = cancellation_seeds(source, peer, direction, &config);
-                    if seeds.is_empty() {
-                        continue;
-                    }
-                    active += 1;
-                    diagnostics.recovery_tasks += 1;
-                    let task_tx = tx.clone();
-                    let task_config = config.clone();
-                    scope.spawn(move || {
-                        let result = guard_worker(|| {
-                            let (input, stats) = recovery::prepare_with_subtractor(
-                                samples,
-                                &seeds,
-                                task_config.nfa,
-                                task_config.nfb,
-                                subtract_ft8,
-                                deadline,
-                            );
-                            if stats.accepted > 0 && within_budget() {
-                                let emit = |row: &StreamDecodedMessage| {
-                                    task_tx
-                                        .send(WorkerEvent::Recovered(direction, row.clone()))
-                                        .map_err(|_| "hybrid event receiver closed".to_string())
-                                };
-                                if direction == SignalSource::Wsjtx {
-                                    crate::stream::session::seeded_jtdx_session(
-                                        task_config.clone_for_profile_jtdx(),
-                                    )
-                                    .decode_slot_with_deadline(timestamp, &input, deadline, emit)?;
-                                } else {
-                                    wsjtx_session(&task_config, false)
-                                        .with_search_deadline(deadline)
-                                        .decode_slot_streaming_at(timestamp, &input, emit)?;
-                                }
-                            }
-                            Ok(stats)
-                        });
-                        let _ = task_tx.send(WorkerEvent::RecoveryDone(result));
-                    });
-                }
-                // Start audio-only work after the WSJT-X baseline. A preview
-                // fit uses only original rows; the worker checks all model
-                // inputs again after both JTDX branches finish.
-                if parallel_exp
-                    && prepared.is_none()
-                    && experiment_rx.is_none()
-                    && w_rows.is_some()
-                    && (j_rows.is_none() || !agc_done)
-                    && first_error.is_none()
-                    && within_budget()
-                {
-                    let audio = samples[..samples.len().min(180_000)].to_vec();
-                    let snapshot = baseline_snapshot(&w_seen, &j_seen, &agc_rows);
-                    let (low, high) = (config.nfa, config.nfb);
-                    let start = clock.elapsed();
-                    prepared = thread::Builder::new()
-                        .spawn_scoped(scope, move || {
-                            guard_worker(|| {
-                                Ok(crate::decode::experiment::prepare(
-                                    &audio,
-                                    snapshot,
-                                    low,
-                                    high,
-                                    field_deadline,
-                                ))
-                            })
-                            .ok()
-                            .flatten()
-                        })
-                        .ok();
-                    if prepared.is_some() {
-                        diagnostics.experiment_start = Some(start);
-                    }
-                }
-                // All native paths precede us. When no retry or SIC worker
-                // remains, release only rows outside every still possible
-                // residual fit; keep overlapping field rows in FIFO order.
-                let complete = diagnostics.experiment_finish.is_some();
-                if realtime
-                    && (complete || (windows.is_some() && active == finished + 1))
-                    && diagnostics.experiment.error.is_none()
-                    && first_error.is_none()
-                {
-                    if let Some(worker) = &field_worker {
-                        let mut held = Vec::new();
-                        for row in pending.drain(..).chain(worker.available()) {
-                            if !complete
-                                && (windows.as_ref().is_some_and(|w| w.overlaps(&row))
-                                    || held.iter().any(|old| field::duplicate(old, &row)))
-                            {
-                                held.push(row);
-                                continue;
-                            }
-                            field::publish_row(
-                                &mut ledger,
-                                &mut experiment_rows,
-                                row,
-                                clock,
-                                &mut diagnostics.experiment_publish_start,
-                                &mut output_error,
-                                &mut on_decode,
-                            );
-                        }
-                        pending = held;
-                    }
-                }
-                if config.hybrid_experiment
-                    && experiment_rx.is_none()
-                    && first_error.is_none()
-                    && w_rows.is_some()
-                    && j_rows.is_some()
-                    && agc_done
-                    && within_budget()
-                {
-                    // All three Done events follow their callbacks. Only owned
-                    // snapshots cross into exp; no native session or SIC rows do.
-                    baseline = Some(baseline_snapshot(&w_seen, &j_seen, &agc_rows));
-                    let models = baseline.as_ref().unwrap().clone();
-                    let (low, high) = (config.nfa, config.nfb);
-                    active += usize::from(realtime);
-                    let prepared = prepared.take();
-                    let bounds_tx = tx.clone();
-                    experiment_rx = Some(spawn_experiment(
-                        scope,
-                        clock,
-                        realtime.then(|| tx.clone()),
-                        move |emit| {
-                            if let Some(work) = prepared.and_then(|task| task.join().ok().flatten())
-                            {
-                                return Ok(work.finish(
-                                    &models,
-                                    |w| {
-                                        let _ = bounds_tx.send(WorkerEvent::Residual(w));
-                                    },
-                                    emit,
-                                ));
-                            }
-                            let input = samples.to_vec();
-                            Ok(crate::decode::experiment::decode(
-                                crate::decode::experiment::ExperimentInput {
-                                    samples: &input,
-                                    baseline: &models,
-                                    low,
-                                    high,
-                                    deadline: deadline.unwrap_or(clock + Duration::from_secs(10)),
-                                },
-                                emit,
-                            ))
-                        },
-                    ));
-                }
-            }
-            diagnostics.workers_finish = clock.elapsed();
-            // Deterministic file output: baseline first, fixed recovery direction.
-            if !realtime {
-                for group in &recovery_rows {
-                    for row in group {
-                        publish(
-                            &mut ledger,
-                            SignalSource::Recovery,
-                            row,
-                            StreamDecodeProvenance::CooperativeRecovery,
-                            &mut output_error,
-                            &mut on_decode,
-                        );
-                    }
-                }
-                // Preserve the prior baseline/recovery ordering in file mode. The
-                // supplemental branch cannot replace an existing representative.
-                for row in &agc_rows {
-                    publish(
-                        &mut ledger,
-                        SignalSource::Jtdx,
-                        &row.decode,
-                        row.provenance,
-                        &mut output_error,
-                        &mut on_decode,
-                    );
-                }
-            }
-            diagnostics.agc_rows = agc_rows.len();
-            let baseline =
-                baseline.get_or_insert_with(|| baseline_snapshot(&w_seen, &j_seen, &agc_rows));
-            diagnostics.baseline_rows = baseline.len();
-            // Compatibility output remains separate from baseline evidence and
-            // follows existing representatives, even when it finishes first.
-            for row in &compatibility_rows {
-                publish(
-                    &mut ledger,
-                    SignalSource::Recovery,
-                    row,
-                    StreamDecodeProvenance::PlusCompatibility,
-                    &mut output_error,
-                    &mut on_decode,
-                );
-            }
-            // Waiting for exp cannot delay baseline, SIC, or compatibility callbacks.
-            if let Some(rx) = experiment_rx.filter(|_| !realtime) {
-                experiment_rows = publish_experiment(
-                    rx,
-                    clock,
-                    &mut diagnostics,
-                    &mut ledger,
-                    &mut output_error,
-                    &mut on_decode,
-                );
-            }
-            // Retry output follows existing representatives and is never
-            // offered as native evidence, to SIC, or to the experiment.
-            for result in retry_rx {
-                match result {
-                    Ok(row) => publish(
-                        &mut ledger,
-                        SignalSource::Recovery,
-                        &row,
-                        StreamDecodeProvenance::CandidateRetry,
-                        &mut output_error,
-                        &mut on_decode,
-                    ),
-                    Err(error) => {
-                        first_error.get_or_insert(error);
-                    }
-                }
-            }
-            // Pulse recovery is last so it cannot claim a ledger representative
-            // or delay a callback from any of the existing searches.
-            if diagnostics.experiment_finish.is_some()
-                && diagnostics.experiment.error.is_none()
-                && first_error.is_none()
-                && agc_error.is_none()
-                && output_error.is_none()
-            {
-                let mut deliver = |pass: tail::Pass, row: &StreamDecodedMessage| {
-                    if !ledger
-                        .tagged()
-                        .iter()
-                        .any(|old| pass.duplicate(&old.decode, row))
-                    {
-                        diagnostics
-                            .experiment_publish_start
-                            .get_or_insert(clock.elapsed());
-                        publish(
-                            &mut ledger,
-                            SignalSource::Recovery,
-                            row,
-                            StreamDecodeProvenance::Experiment,
-                            &mut output_error,
-                            &mut on_decode,
-                        );
-                        experiment_rows.push(row.clone());
-                    }
-                    output_error.is_none()
-                };
-                let report = if let Some((task, recv)) = tail_worker {
-                    let mut failed = None;
-                    for (pass, row) in recv {
-                        if failed.is_some_and(|previous| previous != pass) {
-                            break;
-                        }
-                        if !deliver(pass, &row) {
-                            failed = Some(pass);
-                        }
-                    }
-                    task.join()
-                        .unwrap_or_else(|_| Err("experimental tail worker aborted".into()))
+                let provenance = if native {
+                    provenance_from_stream(source)
+                } else if source == StreamDecodeProvenance::CooperativeRecovery {
+                    Provenance::CrossCancellation
                 } else {
-                    tail::Job {
-                        samples,
-                        baseline: baseline.clone(),
-                        config: &config,
-                        deadline: field_deadline,
-                        cache: &cache,
-                        previous: diagnostics.experiment.clone(),
-                    }
-                    .run(deliver)
+                    Provenance::Experiment
                 };
-                match report {
-                    Ok(Some(report)) => {
-                        diagnostics.experiment_finish = Some(clock.elapsed());
-                        diagnostics.experiment = report;
-                    }
-                    Ok(None) => {}
-                    Err(error) => diagnostics.experiment.error = Some(error),
+                evidence.admit(shared_decode_candidate(family, provenance, &row.decode));
+                // Delivery veto only. Native history and signal exchange stay private.
+                if self.delivered.conflicting_ack(&row) {
+                    return;
                 }
-            }
-            // Files give every existing path publication priority. Drain even
-            // when a deadline was reached during a previous tail recovery.
-            if first_error.is_none()
-                && output_error.is_none()
-                && diagnostics.experiment.error.is_none()
-            {
-                let worker = field_worker.or_else(|| {
-                    (stage == Stage::Serial && within_budget()).then(|| {
-                        field::launch(
-                            scope,
-                            stage,
-                            None,
-                            samples,
-                            &config,
-                            history,
-                            field_deadline,
-                            &cache,
-                        )
-                    })
-                });
-                if let Some(worker) = worker {
-                    match worker.finish(|row| {
-                        field::publish_row(
-                            &mut ledger,
-                            &mut experiment_rows,
-                            row,
-                            clock,
-                            &mut diagnostics.experiment_publish_start,
-                            &mut output_error,
-                            &mut on_decode,
-                        )
-                    }) {
-                        Ok(report) => diagnostics.experiment.field = report,
-                        Err(e) => diagnostics.experiment.error = Some(e),
-                    }
+                let first = self.delivered.admit(&row);
+                if (first || supervised) && failure.is_none() {
+                    failure = on_decode(&row).err();
                 }
-            }
-            if let Some((rows, done)) = nn_worker {
-                // The supervised path normally forwards repeats. NN must only
-                // emit new signals, and never provide an A7 or SIC seed.
-                ledger.forward_duplicates(false);
-                for row in rows {
-                    if first_error.is_none() && output_error.is_none() && agc_error.is_none() {
-                        publish(
-                            &mut ledger,
-                            SignalSource::Recovery,
-                            &row,
-                            StreamDecodeProvenance::Neural,
-                            &mut output_error,
-                            &mut on_decode,
-                        );
+                if first {
+                    if !native {
+                        diagnostics.recovered_rows += 1;
                     }
-                }
-                match done.join() {
-                    Ok((result, at)) => {
-                        diagnostics.nn_finish = Some(at);
-                        diagnostics.nn_error = result.err();
+                    if source == StreamDecodeProvenance::Experiment {
+                        diagnostics
+                            .experiment_publish_start
+                            .get_or_insert(clock.elapsed());
                     }
-                    Err(_) => diagnostics.nn_error = Some("NN worker failed".into()),
+                    rows.push(row.decode);
                 }
-            }
-        });
-        diagnostics.nn_screener = self.neural.as_ref().is_some_and(|m| m.has_screener());
-        let baseline = baseline.unwrap_or_default();
-        let w_rows = w_rows.unwrap_or_default();
-        let j_rows = j_rows.unwrap_or_default();
-        if stage >= Stage::Terminal
-            && config.lft8apon
-            && !config.lapcqonly
-            && first_error.is_none()
-            && output_error.is_none()
-        {
-            self.field_history.observe(timestamp, &w_rows, &j_rows);
-        }
-        diagnostics.recovered_rows = ledger
-            .tagged()
-            .iter()
-            .filter(|r| !baseline.iter().any(|b| same_signal(b, &r.decode)))
-            .count();
-        // Both AGC variants remain one decoder family in passive evidence; a
-        // repeated JTDX result cannot manufacture independent confirmation.
-        self.last_evidence_store = build_passive_evidence_store_from_tagged(&w_rows, &j_rows);
-        admit_tagged_rows(
-            &mut self.last_evidence_store,
-            DecoderId::JTDX_AGC,
-            &agc_rows,
+            },
         );
-        for (index, group) in recovery_rows.iter().enumerate() {
-            for row in group {
-                self.last_evidence_store.admit(shared_decode_candidate(
-                    DecoderId(if index == 0 { "sic-jtdx" } else { "sic-wsjtx" }),
-                    Provenance::CrossCancellation,
-                    row,
-                ));
-            }
+        let counts = &stats["partners"]["native"];
+        let count = |i: usize| counts[i].as_u64().unwrap_or(0) as usize;
+        diagnostics.agc_rows = count(2);
+        diagnostics.baseline_rows = count(0) + count(1) + count(2);
+        let duration =
+            |v: &serde_json::Value| v.as_f64().map(|ms| Duration::from_secs_f64(ms / 1000.));
+        diagnostics.baseline_finish = [
+            duration(&stats["timings"]["base"]),
+            duration(&stats["partners"]["j_ms"]),
+            duration(&stats["partners"]["agc_ms"]),
+        ];
+        if self.config.hybrid_nn_model.is_some() {
+            diagnostics.nn_finish = duration(&stats["supplement"]["finish_ms"]);
+            diagnostics.nn_screener = stats["nn_screener"].as_bool().unwrap_or(false);
+            diagnostics.nn_error = stats["supplement"]["error"].as_str().map(str::to_owned);
         }
-        for row in &experiment_rows {
-            self.last_evidence_store.admit(shared_decode_candidate(
-                DecoderId("hybrid-experiment"),
-                Provenance::Experiment,
-                row,
-            ));
+        diagnostics.experiment = self.receiver.diagnostics().clone();
+        if !stats["partners"]["exp"].is_null() {
+            diagnostics.experiment_start = duration(&stats["timings"]["base"]);
+            diagnostics.experiment_finish = diagnostics
+                .experiment_start
+                .zip(duration(&stats["partners"]["exp"]["ms"]))
+                .map(|(a, b)| a + b);
         }
+        if let Some(sic) = stats["partners"].get("to-jtdx") {
+            diagnostics.recovery_tasks = usize::from(sic["ran"] == true);
+            diagnostics.recovery_budget_skips = usize::from(sic["late"] == true);
+            diagnostics.accepted_seeds = sic["accepted"].as_u64().unwrap_or(0) as usize;
+            diagnostics.rejected_seeds = (sic["seeds"].as_u64().unwrap_or(0) as usize)
+                .saturating_sub(diagnostics.accepted_seeds);
+        }
+        diagnostics.workers_finish = clock.elapsed();
+        diagnostics.elapsed = clock.elapsed();
+        self.last_evidence_store = evidence;
         self.active_call_context
             .update_from_evidence(&self.last_evidence_store);
-        // Use the native snapshot even when an earlier recovery callback
-        // became the displayed representative of a signal.
-        self.wsjtx.add_a7_rows(timestamp, baseline.iter());
-        self.early.clear();
-        if supervised {
-            // Preserve the same final view without delaying IPC callbacks.
-            self.delivered.clear();
-            for row in ledger.tagged() {
-                self.delivered.admit(row);
-            }
-        }
-        diagnostics.elapsed = clock.elapsed();
         self.diagnostics = diagnostics;
-        if let Some(error) = output_error.or(first_error).or(agc_error) {
-            Err(error)
-        } else {
-            let mut rows = ledger.into_sorted();
-            if rows.len() != self.delivered.len() {
-                rows.retain(|row| self.delivered.is_first(row));
-            }
-            Ok(rows)
+        if let Some(err) = failure {
+            return Err(err);
         }
+        rows.sort_by(|a, b| a.freq.total_cmp(&b.freq));
+        Ok(rows)
+    }
+}
+
+// Provenance is never encoded in text, including for duplicate observations.
+fn origin(event: &crate::Event) -> (DecoderId, StreamDecodeProvenance) {
+    use StreamDecodeProvenance as P;
+    let (lane, method) = event.via.split_once('/').unwrap_or((&event.via, ""));
+    match lane {
+        "n50" | "n41" => (
+            DecoderId::WSJTX,
+            match event.native_source {
+                Some(P::Regular) | None => P::Unknown,
+                Some(p) => p,
+            },
+        ),
+        "jtdx" | "agc" => (
+            DecoderId::JTDX,
+            match method {
+                "Regular" => P::Regular,
+                "A7Memory" => P::A7Memory,
+                "A8List" => P::A8List,
+                "JtdxDeep" => P::JtdxDeep,
+                "ApMask" => P::ApMask,
+                _ => P::Unknown,
+            },
+        ),
+        "retry" | "older" | "repeat" | "compat" => (
+            DecoderId("plus-recovery"),
+            event.native_source.unwrap_or(P::CandidateRetry),
+        ),
+        "sic" => (DecoderId("sic"), P::CooperativeRecovery),
+        "supplement" | "v5" => (DecoderId("neural"), P::Neural),
+        _ => (DecoderId("hybrid-experiment"), P::Experiment),
     }
 }
 
@@ -1308,26 +474,6 @@ fn guard_worker<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
         .map_err(|_| "cooperative worker panicked".to_string())?
 }
-fn publish<F>(
-    ledger: &mut OutputLedger,
-    source: SignalSource,
-    row: &StreamDecodedMessage,
-    provenance: StreamDecodeProvenance,
-    error: &mut Option<String>,
-    emit: &mut F,
-) where
-    F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
-{
-    if ledger.admit(source, row, provenance) && error.is_none() {
-        if let Err(failure) = emit(&StreamDecodedWithProvenance {
-            decode: row.clone(),
-            provenance,
-        }) {
-            *error = Some(failure);
-        }
-    }
-}
-
 pub fn merge_decodes(
     wsjtx: &[StreamDecodedMessage],
     jtdx: &[StreamDecodedMessage],
@@ -1514,139 +660,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn buffered_exp_keeps_native_and_sic_priority_without_blocking_callbacks() {
-        use std::cell::RefCell;
-        let native = decoded(1000.0, 0.5, "CQ K1ABC FN42");
-        let recovered = decoded(1500.0, 0.5, "CQ W9XYZ EN50");
-        let unique = decoded(2000.0, 0.5, "CQ G4ABC IO91");
-        let observed = RefCell::new(Vec::new());
-        let mut emit = |row: &StreamDecodedWithProvenance| {
-            observed.borrow_mut().push(row.clone());
-            Ok(())
-        };
-        thread::scope(|scope| {
-            let (ready_tx, ready_rx) = mpsc::channel();
-            let (release_tx, release_rx) = mpsc::channel();
-            let rows = [native.clone(), recovered.clone(), unique.clone()];
-            let clock = Instant::now();
-            let rx = spawn_experiment(scope, clock, None, move |emit| {
-                for row in &rows {
-                    emit(row);
-                }
-                ready_tx.send(()).unwrap();
-                release_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-                Ok(ExperimentDiagnostics::default())
-            });
-            ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            // Exp has produced all rows, but is still running. These callbacks
-            // must run before it can complete or acquire a ledger representative.
-            let mut ledger = OutputLedger::default();
-            let mut error = None;
-            publish(
-                &mut ledger,
-                SignalSource::Wsjtx,
-                &native,
-                StreamDecodeProvenance::Unknown,
-                &mut error,
-                &mut emit,
-            );
-            publish(
-                &mut ledger,
-                SignalSource::Recovery,
-                &recovered,
-                StreamDecodeProvenance::CooperativeRecovery,
-                &mut error,
-                &mut emit,
-            );
-            assert_eq!(observed.borrow().len(), 2);
-            release_tx.send(()).unwrap();
-            let mut diagnostics = HybridSlotDiagnostics::default();
-            let raw = publish_experiment(
-                rx,
-                clock,
-                &mut diagnostics,
-                &mut ledger,
-                &mut error,
-                &mut emit,
-            );
-            assert_eq!(raw.len(), 3);
-            assert!(error.is_none());
-            let rows = observed.borrow();
-            assert_eq!(
-                rows.iter()
-                    .map(|row| row.decode.msg.as_str())
-                    .collect::<Vec<_>>(),
-                [native.msg, recovered.msg, unique.msg]
-            );
-            assert_eq!(
-                rows.iter().map(|row| row.provenance).collect::<Vec<_>>(),
-                [
-                    StreamDecodeProvenance::Unknown,
-                    StreamDecodeProvenance::CooperativeRecovery,
-                    StreamDecodeProvenance::Experiment
-                ]
-            );
-        });
-    }
-
-    #[test]
-    fn prior_native_error_suppresses_already_computed_exp_rows() {
-        thread::scope(|scope| {
-            let clock = Instant::now();
-            let rx = spawn_experiment(scope, clock, None, |emit| {
-                emit(&decoded(2000.0, 0.5, "CQ G4ABC IO91"));
-                Ok(ExperimentDiagnostics::default())
-            });
-            let mut error = Some("native callback failed".to_string());
-            let mut ledger = OutputLedger::default();
-            let mut diagnostics = HybridSlotDiagnostics::default();
-            let rows = publish_experiment(
-                rx,
-                clock,
-                &mut diagnostics,
-                &mut ledger,
-                &mut error,
-                &mut |_| panic!("native error must suppress exp"),
-            );
-            assert!(rows.is_empty());
-            assert!(ledger.tagged().is_empty());
-            assert_eq!(error.as_deref(), Some("native callback failed"));
-            assert!(diagnostics.experiment_finish.is_some());
-        });
-    }
-
-    #[test]
-    fn exp_callback_failure_keeps_collected_passive_rows_and_original_error() {
-        thread::scope(|scope| {
-            let clock = Instant::now();
-            let rx = spawn_experiment(scope, clock, None, |emit| {
-                emit(&decoded(1000.0, 0.5, "CQ K1ABC FN42"));
-                emit(&decoded(2000.0, 0.5, "CQ G4ABC IO91"));
-                Ok(ExperimentDiagnostics::default())
-            });
-            let mut error = None;
-            let mut ledger = OutputLedger::default();
-            let mut diagnostics = HybridSlotDiagnostics::default();
-            let mut callbacks = 0;
-            let rows = publish_experiment(
-                rx,
-                clock,
-                &mut diagnostics,
-                &mut ledger,
-                &mut error,
-                &mut |_| {
-                    callbacks += 1;
-                    Err("exp callback failed".into())
-                },
-            );
-            assert_eq!(callbacks, 1);
-            assert_eq!(rows.len(), 2);
-            assert_eq!(ledger.tagged().len(), 2);
-            assert_eq!(error.as_deref(), Some("exp callback failed"));
-        });
-    }
-
-    #[test]
     fn agc_branches_share_swl_and_preserve_explicit_partitions() {
         for swl in [false, true] {
             for partitions in [0, 1, 4] {
@@ -1815,3 +828,6 @@ mod tests {
         assert!(!evidence.rows()[0].import_eligible);
     }
 }
+
+#[path = "../experiment/engine/hybrid/partners/mod.rs"]
+pub(crate) mod partners;

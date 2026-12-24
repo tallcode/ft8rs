@@ -1,47 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 400" role="img" aria-labelledby="title description">
-  <title id="title">Reviewed output rows from a real recording</title>
-  <desc id="description">WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 486, Hybrid + exp 502, Hybrid + NN + exp 580. Counts include reference matches and known errors. Pending rows are excluded.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 348" role="img" aria-labelledby="title description">
+  <title id="title">Reviewed FT8 messages across 19 consecutive slots</title>
+  <desc id="description">WSJT-X 434, WSJT-X+ 468, JTDX 455, Hybrid 505, Hybrid + NN 579. Totals include reference matches and known errors. Unverified rows are excluded.</desc>
   <style>
     text { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif; fill: #243342; }
     .label { text-anchor: end; font-size: 17px; font-weight: 600; }
     .value { text-anchor: end; font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 700; }
     .axis { font-size: 13px; fill: #667381; }
   </style>
-  <rect width="100%" height="100%" fill="#fff"/>
+  <rect width="100%" height="100%" fill="#fff" />
   <g aria-hidden="true">
-    <rect x="200" y="32" width="400" height="34" rx="6" fill="#f0f2f4"/>
-    <rect x="200" y="84" width="400" height="34" rx="6" fill="#f0f2f4"/>
-    <rect x="200" y="136" width="400" height="34" rx="6" fill="#f0f2f4"/>
-    <rect x="200" y="188" width="400" height="34" rx="6" fill="#f0f2f4"/>
-    <rect x="200" y="240" width="400" height="34" rx="6" fill="#f0f2f4"/>
-    <rect x="200" y="292" width="400" height="34" rx="6" fill="#f0f2f4"/>
-    <rect x="200" y="32" width="248" height="34" rx="6" fill="#60778e"/>
-    <rect x="200" y="84" width="267.4" height="34" rx="6" fill="#2563eb"/>
-    <rect x="200" y="136" width="260" height="34" rx="6" fill="#7e96a6"/>
-    <rect x="200" y="188" width="277.7" height="34" rx="6" fill="#247a86"/>
-    <rect x="200" y="240" width="286.9" height="34" rx="6" fill="#d45e34"/>
-    <rect x="200" y="292" width="331.4" height="34" rx="6" fill="#705997"/>
-    <text class="label" x="184" y="55">WSJT-X</text>
-    <text class="label" x="184" y="107">WSJT-X+</text>
-    <text class="label" x="184" y="159">JTDX</text>
-    <text class="label" x="184" y="211">Hybrid</text>
-    <text class="label" x="184" y="263">Hybrid + exp</text>
-    <text class="label" x="184" y="315">Hybrid + NN + exp</text>
+    <rect x="150" y="32" width="450" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="150" y="84" width="450" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="150" y="136" width="450" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="150" y="188" width="450" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="150" y="240" width="450" height="34" rx="6" fill="#f0f2f4" />
+    <rect x="150" y="32" width="279" height="34" rx="6" fill="#60778e" />
+    <rect x="150" y="84" width="300.9" height="34" rx="6" fill="#2563eb" />
+    <rect x="150" y="136" width="292.5" height="34" rx="6" fill="#7e96a6" />
+    <rect x="150" y="188" width="324.6" height="34" rx="6" fill="#247a86" />
+    <rect x="150" y="240" width="372.2" height="34" rx="6" fill="#d45e34" />
+    <text class="label" x="134" y="55">WSJT-X</text>
+    <text class="label" x="134" y="107">WSJT-X+</text>
+    <text class="label" x="134" y="159">JTDX</text>
+    <text class="label" x="134" y="211">Hybrid</text>
+    <text class="label" x="134" y="263">Hybrid + NN</text>
     <text class="value" x="664" y="55">434</text>
     <text class="value" x="664" y="107">468</text>
     <text class="value" x="664" y="159">455</text>
-    <text class="value" x="664" y="211">486</text>
-    <text class="value" x="664" y="263">502</text>
-    <text class="value" x="664" y="315">580</text>
-    <path d="M200 343H600" stroke="#d2d8dd"/>
-    <path d="M200 343v6M257.1 343v6M314.3 343v6M371.4 343v6M428.6 343v6M485.7 343v6M542.9 343v6M600 343v6" stroke="#d2d8dd"/>
-    <text class="axis" x="200" y="369" text-anchor="middle">0</text>
-    <text class="axis" x="257.1" y="369" text-anchor="middle">100</text>
-    <text class="axis" x="314.3" y="369" text-anchor="middle">200</text>
-    <text class="axis" x="371.4" y="369" text-anchor="middle">300</text>
-    <text class="axis" x="428.6" y="369" text-anchor="middle">400</text>
-    <text class="axis" x="485.7" y="369" text-anchor="middle">500</text>
-    <text class="axis" x="542.9" y="369" text-anchor="middle">600</text>
-    <text class="axis" x="600" y="369" text-anchor="middle">700</text>
+    <text class="value" x="664" y="211">505</text>
+    <text class="value" x="664" y="263">579</text>
+    <path d="M150 291H600" stroke="#d2d8dd" />
+    <path d="M150 291v6M214.3 291v6M278.6 291v6M342.9 291v6M407.1 291v6M471.4 291v6M535.7 291v6M600 291v6" stroke="#d2d8dd" />
+    <text class="axis" x="150" y="317" text-anchor="middle">0</text>
+    <text class="axis" x="214.3" y="317" text-anchor="middle">100</text>
+    <text class="axis" x="278.6" y="317" text-anchor="middle">200</text>
+    <text class="axis" x="342.9" y="317" text-anchor="middle">300</text>
+    <text class="axis" x="407.1" y="317" text-anchor="middle">400</text>
+    <text class="axis" x="471.4" y="317" text-anchor="middle">500</text>
+    <text class="axis" x="535.7" y="317" text-anchor="middle">600</text>
+    <text class="axis" x="600" y="317" text-anchor="middle">700</text>
   </g>
 </svg>

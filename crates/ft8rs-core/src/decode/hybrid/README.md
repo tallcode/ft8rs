@@ -3,8 +3,8 @@
 Select `DecodeProfile::Hybrid` through the [stream facade](../../stream/profile.rs).
 The mode selects the coordinator. [FT8](mod.rs) runs cooperating workers.
 [FT4](../../stream/ft4.rs) runs a sequence of passes over a single slot.
-Both support an optional [specialist receiver](../experiment/README.md)
-through `hybrid_experiment`, which defaults to `false`.
+FT4 supports an optional [specialist receiver](../experiment/README.md)
+through `hybrid_experiment`, which defaults to `false` and is ignored in FT8.
 
 ## Ownership and invariants
 
@@ -24,32 +24,23 @@ through `hybrid_experiment`, which defaults to `false`.
 
 ## FT8
 
-[HybridStreamDecodeSession](mod.rs) maintains a Plus primary session and
-two JTDX sessions with AGC off and on. Both JTDX sessions inherit the same
-SWL and logical partition settings. The staged monitor runs the Plus early
-pass at N41, subtracts at N47 and runs the final Plus pass alongside both
-JTDX sessions at N50.
+The [stream adapter](mod.rs) owns delivery, the evidence store and diagnostics.
+The [scheduler](../experiment/engine/README.md) owns the native sessions and the
+common candidate pool. The staged and whole-slot interfaces share one lifecycle.
 
-- The [output ledger](../cooperative/ledger.rs) keeps the first presentation
-  and tracks source agreement separately. Matching uses message identity,
-  frequency and time. A hash expansion requires matching complete native
-  payloads. The supervised live path can forward repeats for parent-side
-  deduplication. File processing uses a fixed publication order.
-- With `hybrid_sic`, the Plus primary and non-AGC JTDX path may each supply
-  one bounded set of seeds for a private re-decode by the other path.
-  [Waveform checks](../cooperative/recovery.rs) gate subtraction. Keep
-  compatibility and retry rows outside the baseline and cancellation inputs.
-- Only the baseline snapshot supplies peer hints for the next same-parity
-  A7 search. [Evidence](evidence.rs) and [context diagnostics](context.rs)
-  retain the distinction between observations and derived results.
-- When enabled, the [field worker](field.rs) can start its blind search
-  alongside the baseline. Terminal AP can use a corroborated sender from
-  exactly 30 seconds earlier. Subsequent retries for
-  [fading signals](../experiment/README.md#fading-signals) use only public
-  protocol hints and can run unassisted with AP off. Keep these results
-  out of the subtraction seeds. The waveform receiver finalizes its models
-  against all three baseline paths. Its [terminal passes](tail.rs) never
-  consume cancellation or retry results.
+1. N41 delivers Plus observations as they arrive. Save its pending state and
+   seed the peer channel once at N50 without publishing the same prefix twice.
+2. N47 prepares subtraction. The whole-slot adapter performs this step if
+   the caller omitted the intermediate block.
+3. N50 runs the native and supplemental paths. A supervisor may shorten
+   supplemental work. A JTDX checkpoint preserves its native state even
+   when a history candidate fails display admission. Only accepted events
+   may reach the live display. Collect final history after all producers exit.
+
+The default combines the traditional algorithms, JTDX OSD and the two
+first-pass candidate searches. A local v5 model enables the two neural paths.
+Both FT8 configurations keep waveform recovery and its terminal jobs off.
+The field receiver can produce `Experiment` rows in both.
 
 ### FT8 delivery and annotation
 
@@ -58,6 +49,16 @@ wins across N41 and N50, including when a later copy has higher SNR. Reuse
 `same_hybrid_delivery` in the live supervisor that also observes JTDX
 checkpoints. Do not run this check on cancellation, AP or evidence inputs.
 An independent slot resets the view even if its timestamp is reused.
+A late JTDX deep completion (RRR, RR73 or 73) conflicts with an already
+delivered numeric signal report if both resolved calls match in order,
+the report is at least as strong and the positions agree within 1 Hz and
+40 ms. Apply this check to display and final results only. Keep checkpoint
+rows private and never wait for a later candidate to reorder callbacks.
+
+The caller can declare a same-source, same-dial replay transition through
+`start_contiguous_slot()`. Consume the declaration once at N41. The timeline
+still resets on duplicate, reversed or excessive time steps. Live operation
+uses `start_slot()` and expects adjacent slots.
 
 A different frequency requires equal valid 79-tone sequences and a DT
 difference of at most 0.3 s. The existing location-aware comparison handles
@@ -67,23 +68,6 @@ to select labels. A supervised child cannot reconstruct the order in which
 the parent received concurrent checkpoints.
 [Data-tone power](../experiment/strength.rs) is measured only on request.
 No second publication follows a change in the offline representative.
-
-### Optional FT8 neural leg
-
-A configured `hybrid_nn_model` starts the [NN worker](../experiment/neural/mod.rs)
-at N50 or the corresponding file pass. It borrows the input and uses private residuals.
-Keep all existing callbacks streaming and reserve priority for every existing
-path. Drain the supplemental queue through the ledger with duplicate forwarding
-disabled, even for supervised live reception. Only additional rows receive
-`Neural` provenance. Keep them out of native and exp history, passive evidence and
-cancellation. Only the isolated NN receiver keeps private observations.
-The [receiver](../experiment/README.md#neural-receiver) owns its search
-and checks the earlier of the outer deadline and the NN budget
-(5 s live, 10 s file) at search checkpoints. A running stage can overrun
-this soft budget. Check
-`nn_finish` separately from publication and slot completion. Model errors
-are diagnostic and local to this worker. Rebuild the session when changing
-the active model. FT4 never starts this worker.
 
 ## FT4
 

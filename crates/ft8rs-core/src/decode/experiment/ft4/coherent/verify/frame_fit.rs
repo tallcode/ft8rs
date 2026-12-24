@@ -18,10 +18,11 @@ pub(super) fn basis() -> &'static Basis {
         let mut envelope = Vec::new();
         for k in 6..=48 {
             let mut v = [[0.; N]; 2];
-            for i in 0..N {
+            let [cosine, sine] = &mut v;
+            for (i, (a, b)) in cosine.iter_mut().zip(sine).enumerate() {
                 let (s, c) = (TAU * 0.048 * 0.025 * k as f32 * i as f32).sin_cos();
-                v[0][i] = c;
-                v[1][i] = s;
+                *a = c;
+                *b = s;
             }
             // Project out the constant component and orthogonalize
             // sine and cosine for a window of non-integral periods.
@@ -32,8 +33,9 @@ pub(super) fn basis() -> &'static Basis {
                 }
                 if j == 1 {
                     let dot = v[0].iter().zip(v[1]).map(|(a, b)| a * b).sum::<f32>();
-                    for i in 0..N {
-                        v[1][i] -= dot * v[0][i]
+                    let [cosine, sine] = &mut v;
+                    for (b, &a) in sine.iter_mut().zip(cosine.iter()) {
+                        *b -= dot * a
                     }
                 }
                 let norm = v[j].iter().map(|x| x * x).sum::<f32>().sqrt();

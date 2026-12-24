@@ -79,7 +79,6 @@ pub(super) struct Worker<'a> {
 pub(super) fn launch<'s, 'env>(
     scope: &'s thread::Scope<'s, 'env>,
     stage: Stage,
-    wake: Option<mpsc::Sender<WorkerEvent>>,
     samples: &[f32],
     config: &'s StreamDecodeConfig,
     history: &'s [(String, f64)],
@@ -118,9 +117,6 @@ pub(super) fn launch<'s, 'env>(
             };
             Ok(job.run(&mut |r| {
                 let _ = tx.send(r.clone());
-                if let Some(tx) = &wake {
-                    let _ = tx.send(WorkerEvent::FieldReady);
-                }
             }))
         })
     });
@@ -128,9 +124,6 @@ pub(super) fn launch<'s, 'env>(
 }
 
 impl Worker<'_> {
-    pub(super) fn available(&self) -> impl Iterator<Item = StreamDecodedMessage> + '_ {
-        self.rows.try_iter()
-    }
     pub(super) fn finish(
         self,
         mut emit: impl FnMut(StreamDecodedMessage),
@@ -144,43 +137,11 @@ impl Worker<'_> {
     }
 }
 
-pub(super) fn duplicate(old: &StreamDecodedMessage, row: &StreamDecodedMessage) -> bool {
-    same_signal(old, row)
-        || (old.itone == row.itone
-            && (old.dt - row.dt).abs() < 0.3
-            && (old.freq - row.freq).abs() < 5.)
-}
-
-pub(super) fn publish_row<F>(
-    ledger: &mut OutputLedger,
-    rows: &mut Vec<StreamDecodedMessage>,
-    row: StreamDecodedMessage,
-    clock: Instant,
-    first: &mut Option<Duration>,
-    error: &mut Option<String>,
-    emit: &mut F,
-) where
-    F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
-{
-    if error.is_some()
-        || ledger
-            .tagged()
-            .iter()
-            .any(|old| duplicate(&old.decode, &row))
-    {
-        return;
-    }
-    first.get_or_insert(clock.elapsed());
-    publish(
-        ledger,
-        SignalSource::Recovery,
-        &row,
-        StreamDecodeProvenance::Experiment,
-        error,
-        emit,
-    );
-    rows.push(row);
-}
+#[cfg(any(test, feature = "receiver-lab"))]
+include!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/decode/experiment/engine/hybrid/state/field.rs"
+));
 
 #[cfg(test)]
 mod tests {

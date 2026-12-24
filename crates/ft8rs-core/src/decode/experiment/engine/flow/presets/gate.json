@@ -1,0 +1,9 @@
+{
+  "search": ["gate"],
+  "align": "gate",
+  "soft": "gate",
+  "fec": "gate",
+  "passes": 4,
+  "cancel": "gate",
+  "post": ["cochannel", "refine", "revisit", "freeze", "supplement", "repeat", "focus"]
+}

@@ -1,0 +1,229 @@
+{
+  "branches": {
+    "plus": true,
+    "jtdx": true,
+    "agc": true,
+    "exp": true,
+    "field": true,
+    "sic": true,
+    "graph": true,
+    "residual": true
+  },
+  "passes": [
+    "native",
+    "recovery",
+    "search"
+  ],
+  "observer": false,
+  "neural": "v5",
+  "runtime": {
+    "rten_threads": 3,
+    "early_delivery": true,
+    "protect_tail": false,
+    "native_a7": true,
+    "reuse": false,
+    "hints": false,
+    "cross_fec": false,
+    "pool": true,
+    "v5": true,
+    "reuse_v5": true,
+    "reduce": true,
+    "pool_limit": 160,
+    "pool_decoder": "Plus",
+    "lineage": true,
+    "routing": "on_demand",
+    "shared_fec": true,
+    "shared_fit": true,
+    "stream_ms": 120,
+    "stack": {
+      "lanes": "both",
+      "gate": {
+        "inference": "direct",
+        "alignment": "parallel"
+      },
+      "reference": {
+        "inference": "direct",
+        "alignment": "parallel"
+      },
+      "disabled": []
+    }
+  },
+  "record_calls": false,
+  "cache": true,
+  "deadline_ms": 8000,
+  "sync": [
+    "b",
+    "plus",
+    "jtdx",
+    "agc",
+    "exp"
+  ],
+  "residual_sync": [
+    "b",
+    "plus",
+    "jtdx"
+  ],
+  "early": {
+    "enabled": true,
+    "skip_displayed": true,
+    "peaks": 48,
+    "depth": 2,
+    "second": "double"
+  },
+  "schedule": {
+    "main": {
+      "groups": 100,
+      "calls": 1180
+    },
+    "residual": {
+      "groups": 40,
+      "calls": 460
+    },
+    "lead": {
+      "b": [
+        "Plus",
+        "Plus",
+        "PlusA",
+        false
+      ],
+      "agc": [
+        "Plus",
+        "Plus",
+        "PlusA",
+        false
+      ],
+      "plus": [
+        "Plus",
+        "Jtdx",
+        "MaxLog",
+        false
+      ],
+      "exp": [
+        "Plus",
+        "Local",
+        "Block",
+        false
+      ],
+      "jtdx": [
+        "Plus",
+        "Local",
+        "Amp",
+        false
+      ]
+    },
+    "retry": [
+      [
+        "Local",
+        "Local",
+        "Amp",
+        false
+      ],
+      [
+        "Plus",
+        "Jtdx",
+        "MaxLog",
+        false
+      ],
+      [
+        "Plus",
+        "Local",
+        "Block",
+        true
+      ],
+      [
+        "Plus",
+        "Plus",
+        "PlusB",
+        false
+      ],
+      [
+        "Plus",
+        "Plus",
+        "PlusC",
+        false
+      ],
+      [
+        "Local",
+        "Local",
+        "Phase",
+        false
+      ],
+      [
+        "Plus",
+        "Plus",
+        "PlusD",
+        false
+      ],
+      [
+        "Plus",
+        "Plus",
+        "PlusE",
+        false
+      ],
+      [
+        "Local",
+        "Jtdx",
+        "MaxLog",
+        true
+      ]
+    ],
+    "alternate": [
+      "Local",
+      "Local",
+      "Block",
+      false
+    ]
+  },
+  "recovery": {
+    "native": true,
+    "refit": true,
+    "refine": "Field",
+    "front": "Local",
+    "mappers": [
+      "track",
+      "multi",
+      "blend"
+    ],
+    "adaptive": true,
+    "alternate": "multi",
+    "reacquire": [
+      "amp",
+      "double",
+      "triple"
+    ],
+    "retry": [
+      "track",
+      "multi",
+      "blend"
+    ]
+  },
+  "search": {
+    "enabled": true,
+    "positions": true,
+    "adaptive_offsets": true,
+    "follow": [
+      "multi",
+      "track"
+    ],
+    "multi_limit": 96,
+    "track_limit": 56,
+    "blend_limit": 64
+  },
+  "fec": {
+    "adapter": "direct",
+    "prior": "none",
+    "primary": [
+      "Plus",
+      "Jtdx"
+    ],
+    "residual": "primary",
+    "recovery": "primary",
+    "refit": "recovery",
+    "early": [
+      "Plus"
+    ],
+    "search": "early",
+    "locate": "search",
+    "offset": "search"
+  }
+}
