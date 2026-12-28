@@ -1,156 +1,311 @@
-//! Cross-cancel original FT4 codewords once. Neither retries nor experiments
-//! can become cancellation seeds, callbook entries or independent votes.
+//! FT4 slot owner. The native prefix runs even when the recovery budget is zero.
+//! All later work receives frozen observations and pre-slot private state only.
 use crate::decode::{
-    experiment::ft4::Trial,
-    ft4::{receive, subtract::subtract, Hit, Wsjtx},
+    cooperative::observation::jtdx_branch_configs,
+    experiment::ft4 as exp,
+    ft4::{Hit, Wsjtx},
     jtdx4::Jtdx,
 };
-use crate::stream::session::{StreamDecodeProvenance, StreamDecodedWithProvenance as Row};
-use crate::{HashCallBook, StreamDecodeConfig};
-use rustfft::FftPlanner;
-use std::time::Instant;
+use crate::stream::session::{
+    StreamDecodeProvenance as Source, StreamDecodedWithProvenance as Row,
+};
+use crate::StreamDecodeConfig;
+use std::{collections::HashSet, time::Instant};
 
-pub(crate) fn recover(
-    cfg: &StreamDecodeConfig,
-    book: &HashCallBook,
-    mut jtdx: Jtdx,
-    samples: &[f32],
-    native: &[Hit],
+mod native;
+mod recovery;
+use super::callsign::Filter;
+use exp::pool::{AudioView, Input};
+use native::{Engine, Observation};
+
+pub(crate) struct Receiver {
+    wsjtx: Wsjtx,
+    plain: Jtdx,
+    agc: Jtdx,
+    filter: Option<Filter>,
+}
+
+fn fork(state: &Jtdx) -> Jtdx {
+    Jtdx {
+        book: state.book.clone_book(),
+        avexdt: state.avexdt,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Slot<'a> {
+    cfg: &'a StreamDecodeConfig,
+    pcm: &'a [f32],
     deadline: Option<Instant>,
-    mut emit: impl FnMut(&Row) -> Result<(), String>,
-) -> Result<(), String> {
-    let expired = || deadline.is_some_and(|t| Instant::now() >= t);
-    let shifted = (cfg.wsjtx_plus_candidate_retry && samples.len() >= 73728).then(|| Jtdx {
-        book: jtdx.book.clone_book(),
-        avexdt: jtdx.avexdt,
-    });
-    let mut cancelled = None;
-    if cfg.hybrid_sic && !native.is_empty() && !expired() {
-        let mut residual = vec![0.; 73728];
-        for (d, &s) in residual.iter_mut().zip(samples) {
-            *d = s;
-        }
-        let mut fft = FftPlanner::new();
-        for (i, hit) in native.iter().enumerate() {
-            if expired() {
-                return Ok(());
-            }
-            if native[..i].iter().any(|h| h.code == hit.code) {
-                continue;
-            }
-            let d = &hit.row.decode;
-            subtract(
-                &mut residual,
-                &hit.code,
-                d.freq as f32,
-                d.dt as f32 + 0.5,
-                &mut fft,
-            );
-        }
-        let mut publish = |mut hit: Hit| {
-            hit.row.provenance = StreamDecodeProvenance::CooperativeRecovery;
-            emit(&hit.row)
-        };
-        receive(&mut Wsjtx(book.clone_book()), cfg, &residual, &mut publish)?;
-        if !expired() {
-            receive(&mut jtdx, cfg, &residual, publish)?;
-        }
-        cancelled = Some(residual);
+}
+
+impl Slot<'_> {
+    fn expired(self) -> bool {
+        self.deadline.is_some_and(|t| Instant::now() >= t)
     }
-    // Re-align the original search windows inside the nominal 500 ms
-    // lead-in. Restore the UTC time reference for each isolated trial.
-    for shift in [4200, 2100, 750] {
-        if !cfg.wsjtx_plus_candidate_retry || samples.len() < 72576 || expired() {
-            break;
+}
+
+// Tracking is a property of the first native display copy only. A terminal
+// callback has no way to present a codeword to the cancellation owner.
+enum VerifiedHit<'a> {
+    Native(&'a Hit, usize),
+    Trial(&'a Hit, usize),
+    Special(&'a Row, (u8, u8)),
+}
+
+impl VerifiedHit<'_> {
+    fn row(&self) -> &Row {
+        match self {
+            Self::Native(h, _) | Self::Trial(h, _) => &h.row,
+            Self::Special(row, _) => row,
         }
-        receive(
-            &mut Wsjtx(book.clone_book()),
-            cfg,
-            &samples[shift..],
-            |mut hit| {
-                hit.row.decode.dt += shift as f64 / 12000.;
-                if cfg.hybrid_experiment
-                    && !Trial::Shifted.supported(samples, &hit, native, deadline)
+    }
+    fn admitted(&self, filter: &mut Filter, cfg: &StreamDecodeConfig) -> bool {
+        let row = self.row();
+        let text = &row.decode.msg;
+        match self {
+            Self::Native(h, ap) | Self::Trial(h, ap) => {
+                // A blank AP mask represents erasures, not supplied calls.
+                // Never promote a JTDX or a retry observation to Regular.
+                let source = match ap {
+                    0 => row.provenance,
+                    2.. if cfg.mycall.as_deref().unwrap_or("").trim().is_empty() => Source::Unknown,
+                    _ => Source::from_wsjtx_pass(*ap),
+                };
+                let word = matches!(self, Self::Native(..)).then_some(&h.code);
+                filter.accepts_ft4(text, source, exp::message_type(&h.code), word)
+            }
+            Self::Special(_, kind) => filter.accepts_ft4(text, row.provenance, *kind, None),
+        }
+    }
+}
+
+struct Delivery<'a, F> {
+    filter: Option<&'a mut Filter>,
+    rejected: HashSet<String>,
+    seen: HashSet<String>,
+    emit: F,
+}
+
+impl<F: FnMut(&Row) -> Result<(), String>> Delivery<'_, F> {
+    fn offer(&mut self, slot: Slot<'_>, hit: VerifiedHit<'_>) -> Result<(), String> {
+        let row = hit.row();
+        if self
+            .filter
+            .as_deref_mut()
+            .is_some_and(|f| !hit.admitted(f, slot.cfg))
+        {
+            // Preserve the original search exclusions without reserving a
+            // display position. Another source can still deliver this text.
+            self.rejected.insert(row.decode.msg.clone());
+            return Ok(());
+        }
+        if !self.seen.insert(row.decode.msg.clone()) {
+            return Ok(());
+        }
+        if let VerifiedHit::Native(h, _) = hit {
+            let cfg = slot.cfg;
+            if cfg.hybrid_experiment && !slot.expired() {
+                if let Some(freq) =
+                    exp::track(h, slot.pcm).filter(|hz| (cfg.nfa..=cfg.nfb).contains(hz))
                 {
-                    return Ok(());
+                    let mut copy = row.clone();
+                    copy.decode.freq = freq;
+                    copy.provenance = Source::Experiment;
+                    return (self.emit)(&copy);
                 }
-                hit.row.provenance = StreamDecodeProvenance::CandidateRetry;
-                emit(&hit.row)
-            },
-        )?;
-    }
-    // JTDX uses a different FFT grid. Retry an independent window
-    // approximately one quarter of the nominal lead-in later.
-    if let Some(mut state) = shifted.filter(|_| !expired()) {
-        const SHIFT: usize = 1550;
-        receive(&mut state, cfg, &samples[SHIFT..], |mut hit| {
-            hit.row.decode.dt += SHIFT as f64 / 12000.;
-            if cfg.hybrid_experiment && !Trial::Shifted.supported(samples, &hit, native, deadline) {
-                return Ok(());
             }
-            hit.row.provenance = StreamDecodeProvenance::CandidateRetry;
-            emit(&hit.row)
-        })?;
-    }
-    if cfg.hybrid_experiment && !expired() {
-        use crate::decode::experiment::ft4::{compensate_drift, recover, standard_message};
-        let mut linear = Vec::new();
-        compensate_drift(samples, false, deadline, |corrected| {
-            let mut isolated = Wsjtx(book.clone_book());
-            receive(&mut isolated, cfg, corrected, |mut hit| {
-                // A drift trial of an already decoded carrier is not
-                // independent evidence for a different message.
-                if native.iter().any(|h| {
-                    (h.row.decode.freq - hit.row.decode.freq).abs() < 5.
-                        && (h.row.decode.dt - hit.row.decode.dt).abs() < 0.048
-                }) {
-                    return Ok(());
-                }
-                if !Trial::Linear.supported(corrected, &hit, native, deadline) {
-                    return Ok(());
-                }
-                linear.push(hit.row.decode.freq as f32);
-                hit.row.provenance = StreamDecodeProvenance::Experiment;
-                emit(&hit.row)
-            })
-        })?;
-        if !expired() {
-            let occupied: Vec<_> = native.iter().map(|h| h.row.decode.freq as f32).collect();
-            recover(
-                cfg,
-                book,
-                samples,
-                &occupied,
-                &linear,
-                cancelled.as_deref(),
-                deadline,
-                |decode| {
-                    emit(&Row {
-                        decode,
-                        provenance: StreamDecodeProvenance::Experiment,
-                    })
-                },
-            )?;
         }
-        if !expired() {
-            // The last trials should not rediscover strong native carriers
-            // under a different frequency law. Use only the native residual.
-            let input = cancelled.as_deref().unwrap_or(samples);
-            compensate_drift(input, true, deadline, |corrected| {
-                receive(&mut Wsjtx(book.clone_book()), cfg, corrected, |mut hit| {
-                    if !standard_message(&hit.row.decode.msg)
-                        || native
-                            .iter()
-                            .any(|h| (h.row.decode.freq - hit.row.decode.freq).abs() < 32.)
-                        || !Trial::Quadratic.supported(corrected, &hit, native, deadline)
-                    {
-                        return Ok(());
+        (self.emit)(row)
+    }
+}
+
+impl Receiver {
+    pub(crate) fn new(wsjtx: Wsjtx, plain: Jtdx, cfg: &StreamDecodeConfig) -> Self {
+        Self {
+            wsjtx,
+            agc: fork(&plain),
+            filter: Filter::configured(cfg),
+            plain,
+        }
+    }
+
+    pub(crate) fn run(
+        &mut self,
+        cfg: &StreamDecodeConfig,
+        pcm: &[f32],
+        deadline: Option<Instant>,
+        emit: impl FnMut(&Row) -> Result<(), String>,
+    ) -> Result<usize, String> {
+        let begin = Instant::now();
+        let slot = Slot { cfg, pcm, deadline };
+        let mut delivery = Delivery {
+            filter: self.filter.as_mut(),
+            rejected: HashSet::new(),
+            seen: HashSet::new(),
+            emit,
+        };
+        let book = self.wsjtx.0.clone_book();
+        let isolated = fork(&self.plain);
+        let mut native = Vec::new();
+        let mut occupied = Vec::new();
+        let mut observe = |Observation { hit, ap }| {
+            occupied.push(hit.row.decode.freq as f32);
+            delivery.offer(slot, VerifiedHit::Native(&hit, ap))?;
+            native.push(hit); // even a duplicate can carry a different codeword
+            Ok(())
+        };
+        let mut engine = Engine::default();
+        let view = AudioView {
+            input: Input::Slot,
+            pcm,
+        };
+        engine.drive(&mut self.wsjtx, cfg, view, &mut observe)?;
+        let [plain, agc] = jtdx_branch_configs(cfg);
+        // AGC starts with its own persistent history, never a plain JTDX
+        // result. Only the caller updates Delivery, in W, J, AGC order.
+        // Commit the speculative AGC state only after all callbacks succeed.
+        if cfg.hybrid_experiment && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1)
+        {
+            let mut isolated_agc = fork(&self.agc);
+            std::thread::scope(|scope| -> Result<(), String> {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let cfg_agc = &agc;
+                let speculative = std::thread::Builder::new().spawn_scoped(scope, move || {
+                    let mut private = Engine::default();
+                    private.drive(&mut isolated_agc, cfg_agc, view, move |hit| {
+                        tx.send(hit)
+                            .map_err(|_| String::from("AGC receiver closed"))
+                    })?;
+                    Ok::<_, String>((isolated_agc, private.pool))
+                });
+                engine.drive(&mut self.plain, &plain, view, &mut observe)?;
+                if let Ok(handle) = speculative {
+                    for hit in rx {
+                        observe(hit)?;
                     }
-                    hit.row.provenance = StreamDecodeProvenance::Experiment;
-                    emit(&hit.row)
-                })
+                    let (lane, pool) = handle.join().map_err(|_| "AGC worker panicked")??;
+                    self.agc = lane;
+                    engine.pool.append_native(pool);
+                } else {
+                    engine.drive(&mut self.agc, &agc, view, &mut observe)?;
+                }
+                Ok(())
+            })?;
+        } else {
+            engine.drive(&mut self.plain, &plain, view, &mut observe)?;
+            engine.drive(&mut self.agc, &agc, view, observe)?;
+        }
+        let residual = recovery::run(&mut engine, slot, &book, isolated, &native, |hit| {
+            occupied.push(hit.row().decode.freq as f32);
+            delivery.offer(slot, hit)
+        })?;
+        if cfg.hybrid_experiment && !slot.expired() && pcm.len() >= 72576 && cfg.ndepth >= 3 {
+            let mut known = delivery.seen.clone();
+            known.extend(delivery.rejected.drain());
+            engine.mix(slot, residual.as_deref(), begin, known, occupied, |row| {
+                delivery.offer(slot, VerifiedHit::Special(row, (1, 0)))
             })?;
         }
+        Ok(delivery.seen.len())
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DecodeMode, DecodeProfile, StreamDecodedMessage};
+    fn row(freq: f64, provenance: Source) -> Row {
+        Row {
+            decode: StreamDecodedMessage {
+                msg: "CQ K1ABC FN42".into(),
+                freq,
+                snr: -15.,
+                sync: 1.,
+                dt: 0.2,
+                itone: [0; 79],
+            },
+            provenance,
+        }
+    }
+
+    #[test]
+    fn first_arrival_does_not_mutate_seed_or_upgrade_unknown() {
+        let cfg = StreamDecodeConfig {
+            mode: DecodeMode::Ft4,
+            profile: DecodeProfile::Hybrid,
+            hybrid_experiment: true,
+            ..Default::default()
+        };
+        let slot = Slot {
+            cfg: &cfg,
+            pcm: &[],
+            deadline: Some(Instant::now()),
+        };
+        let native = Hit {
+            row: row(900., Source::Unknown),
+            code: [1; 174],
+        };
+        let later = row(910., Source::Experiment);
+        let mut rows = vec![];
+        let mut delivery = Delivery {
+            filter: None,
+            rejected: HashSet::new(),
+            seen: HashSet::new(),
+            emit: |r: &Row| {
+                rows.push(r.clone());
+                Ok(())
+            },
+        };
+        delivery
+            .offer(slot, VerifiedHit::Native(&native, 0))
+            .unwrap();
+        delivery
+            .offer(slot, VerifiedHit::Special(&later, (1, 0)))
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].provenance, Source::Unknown);
+        assert_eq!(rows[0].decode.freq, 900.);
+        assert_eq!(native.code, [1; 174]);
+    }
+
+    #[test]
+    fn rejected_ft4_copy_does_not_reserve_delivery_or_seed_memory() {
+        let cfg = StreamDecodeConfig {
+            mode: DecodeMode::Ft4,
+            profile: DecodeProfile::Hybrid,
+            hybrid_callsign_filter: true,
+            ..Default::default()
+        };
+        let slot = Slot {
+            cfg: &cfg,
+            pcm: &[],
+            deadline: None,
+        };
+        let mut trial = Hit {
+            row: row(950., Source::CandidateRetry),
+            code: exp::mix::word("CQ D1DX KN87").unwrap(),
+        };
+        trial.row.decode.msg = "CQ D1DX KN87".into();
+        let mut filter = Filter::fixture();
+        let mut sent = Vec::new();
+        let mut out = Delivery {
+            seen: HashSet::new(),
+            rejected: HashSet::new(),
+            filter: Some(&mut filter),
+            emit: |r: &Row| {
+                sent.push(r.provenance);
+                Ok(())
+            },
+        };
+        out.offer(slot, VerifiedHit::Trial(&trial, 0)).unwrap();
+        assert!(out.seen.is_empty());
+        assert_eq!(out.rejected.len(), 1);
+        trial.row.provenance = Source::Regular;
+        out.offer(slot, VerifiedHit::Native(&trial, 0)).unwrap();
+        out.offer(slot, VerifiedHit::Native(&trial, 0)).unwrap();
+        assert_eq!(out.seen.len(), 1);
+        assert_eq!(sent, [Source::Regular]);
+        assert!(filter.accepts_ft4(&trial.row.decode.msg, Source::Unknown, (1, 0), None));
+    }
 }

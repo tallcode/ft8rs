@@ -159,17 +159,17 @@ impl Preferences {
         }
     }
 
-    pub(super) fn ft8_hybrid(&self) -> bool {
+    fn ft8_hybrid(&self) -> bool {
         self.mode == ft8rs::DecodeMode::Ft8 && self.profile == DecodeProfile::Hybrid
     }
 
     pub(super) fn callsign_filter_ready(&self) -> bool {
-        self.ft8_hybrid() && self.prefix_table.ready
+        self.profile == DecodeProfile::Hybrid && self.prefix_table.ready
     }
 
-    // Remember the FT8 preference in other modes. Never activate it there.
+    // Both modes use one Hybrid preference. Other profiles keep it dormant.
     pub(super) fn refresh_callsign_filter(&mut self, force: bool) -> bool {
-        if !self.ft8_hybrid() {
+        if self.profile != DecodeProfile::Hybrid {
             return false;
         }
         self.prefix_table.refresh(force);
@@ -185,7 +185,7 @@ impl Preferences {
     }
 
     fn refresh_nn(&mut self, force: bool, discover: impl FnOnce(&mut String) -> ModelStatus) {
-        if self.mode != ft8rs::DecodeMode::Ft8 || self.profile != DecodeProfile::Hybrid {
+        if !self.ft8_hybrid() {
             self.nn_status = None;
         } else if force || self.hybrid_nn {
             let status = discover(&mut self.nn_path);
@@ -240,8 +240,7 @@ impl Preferences {
             swl: self.swl,
             hybrid_experiment: self.mode == ft8rs::DecodeMode::Ft4 && self.hybrid_experiment,
             hybrid_callsign_filter: self.hybrid_callsign_filter && self.callsign_filter_ready(),
-            hybrid_nn_model: (self.mode == ft8rs::DecodeMode::Ft8
-                && self.profile == DecodeProfile::Hybrid
+            hybrid_nn_model: (self.ft8_hybrid()
                 && self.hybrid_nn
                 && self.nn_status.is_some_and(ModelStatus::usable))
             .then(|| self.nn_path.trim().into()),
@@ -364,31 +363,25 @@ mod tests {
         preferences.select_mode(DecodeMode::Ft4);
         assert_eq!(preferences.profile, DecodeProfile::Hybrid);
         preferences.hybrid_experiment = true;
-        // A saved FT8 preference must not even probe the filesystem in FT4.
+        // FT4 Hybrid validates the shared prefix table on restore, but must
+        // never look for a saved FT8 neural model.
         assert!(!preferences.hybrid_callsign_filter);
         preferences.hybrid_callsign_filter = true;
         preferences.hybrid_nn = true;
         preferences.nn_path = "missing-v5.onnx".into();
         preferences.save(&mut storage);
+        assert_eq!(storage.0["hybrid_callsign_filter"], "1");
         let restored = Preferences::load(Some(&storage));
-        assert!(restored.hybrid_callsign_filter);
-        assert!(restored.prefix_table.checked.is_none());
-        assert!(
-            !restored
-                .build_state(&[])
-                .unwrap()
-                .config
-                .hybrid_callsign_filter
-        );
+        assert!(restored.prefix_table.checked.is_some());
+        assert_eq!(restored.hybrid_callsign_filter, restored.prefix_table.ready);
         assert!(restored.hybrid_nn);
         assert!(restored.nn_status.is_none());
-        assert!(restored
-            .build_state(&[])
-            .unwrap()
-            .config
-            .hybrid_nn_model
-            .is_none());
-        let saved = Preferences::load(Some(&storage)).build_state(&[]).unwrap();
+        let saved = restored.build_state(&[]).unwrap();
+        assert!(saved.config.hybrid_nn_model.is_none());
+        assert_eq!(
+            saved.config.hybrid_callsign_filter,
+            restored.prefix_table.ready
+        );
         assert_eq!(saved.config.mode, DecodeMode::Ft4);
         assert_eq!(saved.config.profile, DecodeProfile::Hybrid);
         assert!(saved.config.hybrid_experiment);
@@ -456,24 +449,46 @@ mod tests {
     }
 
     #[test]
-    fn callsign_filter_needs_verified_table_and_ft8_hybrid() {
+    fn callsign_filter_is_shared_by_both_hybrid_modes() {
+        use ft8rs::DecodeMode;
         let active = |p: &Preferences| p.build_state(&[]).unwrap().config.hybrid_callsign_filter;
         let mut prefs = Preferences::load(None);
         prefs.profile = DecodeProfile::Hybrid;
-        assert!(!prefs.hybrid_callsign_filter);
-        prefs.hybrid_callsign_filter = true;
-        assert!(!active(&prefs));
-        prefs.prefix_table.checked = Some(Instant::now());
-        assert!(prefs.refresh_callsign_filter(false));
         assert!(!prefs.hybrid_callsign_filter);
         prefs.prefix_table.ready = true;
         assert!(!active(&prefs));
         prefs.hybrid_callsign_filter = true;
         assert!(active(&prefs));
-        prefs.profile = DecodeProfile::Jtdx;
+        prefs.select_mode(DecodeMode::Ft4);
+        assert!(!prefs.hybrid_experiment);
+        assert!(active(&prefs));
+        prefs.hybrid_experiment = true;
+        assert!(active(&prefs));
+        prefs.hybrid_callsign_filter = false;
+        prefs.select_mode(DecodeMode::Ft8);
         assert!(!active(&prefs));
-        prefs.profile = DecodeProfile::Hybrid;
-        prefs.select_mode(ft8rs::DecodeMode::Ft4);
-        assert!(!active(&prefs));
+
+        for mode in [DecodeMode::Ft8, DecodeMode::Ft4] {
+            prefs.select_mode(mode);
+            prefs.hybrid_callsign_filter = true;
+            prefs.prefix_table.ready = true;
+            for profile in [
+                DecodeProfile::Wsjtx,
+                DecodeProfile::WsjtxPlus,
+                DecodeProfile::Jtdx,
+            ] {
+                prefs.profile = profile;
+                assert!(!prefs.refresh_callsign_filter(true));
+                assert!(!active(&prefs));
+                assert!(prefs.hybrid_callsign_filter);
+            }
+            prefs.profile = DecodeProfile::Hybrid;
+            assert!(active(&prefs));
+            prefs.prefix_table.ready = false;
+            prefs.prefix_table.checked = Some(Instant::now());
+            assert!(!active(&prefs));
+            assert!(prefs.refresh_callsign_filter(false));
+            assert!(!prefs.hybrid_callsign_filter);
+        }
     }
 }

@@ -1,4 +1,4 @@
-//! FT8 Hybrid display admission. Keep this independent of evidence, native
+//! Hybrid display admission. Keep this independent of evidence, native
 //! memories, peer observations and the offline choice of primary carrier.
 mod call;
 mod prefix;
@@ -8,7 +8,7 @@ use crate::decode::experiment::valid_tones;
 use crate::stream::session::{
     StreamDecodeProvenance as Source, StreamDecodedWithProvenance as Row, WsjtxApType as Ap,
 };
-use crate::{DecodeMode, DecodeProfile, StreamDecodeConfig};
+use crate::{DecodeProfile, StreamDecodeConfig};
 use call::{Call, Grade};
 use prefix::Prefixes;
 
@@ -21,6 +21,11 @@ pub(super) struct Filter {
     recent: recent::Recent,
 }
 impl Filter {
+    #[cfg(test)]
+    pub(super) fn fixture() -> Self {
+        Self::new(Prefixes::fixture())
+    }
+
     fn new(prefixes: Prefixes) -> Self {
         Self {
             prefixes,
@@ -29,10 +34,7 @@ impl Filter {
     }
 
     pub(super) fn configured(config: &StreamDecodeConfig) -> Option<Self> {
-        if config.hybrid_callsign_filter
-            && config.mode == DecodeMode::Ft8
-            && config.profile == DecodeProfile::Hybrid
-        {
+        if config.hybrid_callsign_filter && config.profile == DecodeProfile::Hybrid {
             // A failed load must never turn a partial prefix table into a veto.
             Prefixes::local().ok().map(Self::new)
         } else {
@@ -43,6 +45,39 @@ impl Filter {
     pub(super) fn accepts(&mut self, row: &Row) -> bool {
         let source = row.provenance;
         let calls = targets(&row.decode.msg, &row.decode.itone, source);
+        if !self.admit(calls, source) {
+            return false;
+        }
+        if source == Source::Regular {
+            self.recent.observe(calls, &row.decode.itone);
+        }
+        true
+    }
+
+    // FT4 has no FT8 symbols. Type bits come from the descrambled word,
+    // or from the fixed message class of a constrained search.
+    pub(super) fn accepts_ft4(
+        &mut self,
+        text: &str,
+        source: Source,
+        kind: (u8, u8),
+        native_word: Option<&[u8; 174]>,
+    ) -> bool {
+        let calls = fields(text, Some(kind), source);
+        if !self.admit(calls, source) {
+            return false;
+        }
+        if source == Source::Regular && calls != [None, None] {
+            if let Some(word) = native_word {
+                self.recent.observe_ft4(calls, word);
+            }
+        }
+        true
+    }
+
+    // Check all fields before learning. Even a duplicate native Regular
+    // observation may refresh a directly received call in this session.
+    fn admit(&self, calls: [Option<&str>; 2], source: Source) -> bool {
         let mut checked = false;
         let mut plausible = false;
         for token in calls.into_iter().flatten() {
@@ -64,11 +99,6 @@ impl Filter {
                 Grade::True => plausible = true,
                 Grade::Suspect => {}
             }
-        }
-        // Validate both fields before writing. A duplicate Regular observation
-        // still contributes evidence even if another worker already displayed it.
-        if source == Source::Regular {
-            self.recent.observe(calls, &row.decode.itone);
         }
         !checked || plausible
     }
@@ -103,8 +133,12 @@ fn resolved(word: &str) -> Option<&str> {
 // Retain field order even when a hash is unresolved. Only inspect positions
 // not supplied by AP. See lib_jtdx/ft8apset.rs and native/plus/history.rs.
 fn targets<'a>(text: &'a str, tones: &[i32; 79], source: Source) -> [Option<&'a str>; 2] {
+    fields(text, message_type(tones), source)
+}
+
+fn fields(text: &str, kind: Option<(u8, u8)>, source: Source) -> [Option<&str>; 2] {
     let none = [None, None];
-    let kind = match message_type(tones) {
+    let kind = match kind {
         Some((kind @ 1..=5, _)) => kind,
         Some((0, 3 | 4)) => 0,
         // Free text, telemetry, multi-recipient and unsupported payloads
@@ -160,6 +194,41 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn ft4_checks_encoded_fields_and_learns_only_direct_regular_calls() {
+        use crate::decode::experiment::ft4;
+        let text = "CQ D1DX KN87";
+        let code = ft4::mix::word(text).unwrap();
+        let kind = ft4::message_type(&code);
+        assert_eq!(kind.0, 1);
+        let mut filter = Filter::fixture();
+        for source in [
+            Source::CandidateRetry,
+            Source::CooperativeRecovery,
+            Source::Unknown,
+            Source::Experiment,
+            Source::WsjtxAp(Ap::Cq),
+        ] {
+            assert!(!filter.accepts_ft4(text, source, kind, Some(&code)));
+        }
+        // Rendered calls in free text or multi-recipient messages do
+        // not become a structured exchange by virtue of their spelling.
+        for other in [(0, 0), (0, 1), (0, 5)] {
+            assert!(filter.accepts_ft4(text, Source::Experiment, other, None));
+        }
+        assert!(filter.accepts_ft4("JY5 B0A RR73", Source::WsjtxAp(Ap::MyCall), kind, None));
+        assert!(!filter.accepts_ft4("JY5 B0A RR73", Source::Regular, kind, None));
+        let mut corrupt = code;
+        corrupt[173] ^= 1;
+        assert!(filter.accepts_ft4(text, Source::Regular, kind, Some(&corrupt)));
+        assert!(!filter.recent.contains("D1DX"));
+        assert!(filter.accepts_ft4("CQ D2DX KN87", Source::Regular, kind, Some(&code)));
+        assert!(!filter.recent.contains("D2DX"));
+        assert!(filter.accepts_ft4(text, Source::Regular, kind, Some(&code)));
+        assert!(filter.accepts_ft4(text, Source::Experiment, kind, None));
+        assert!(!Filter::fixture().accepts_ft4(text, Source::Experiment, kind, None));
+    }
+
     #[test]
     fn check_inferred_fields_only() {
         let mut filter = Filter::new(Prefixes::fixture());

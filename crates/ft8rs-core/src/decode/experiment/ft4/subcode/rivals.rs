@@ -92,26 +92,103 @@ pub(in super::super) fn extend(
     alt: usize,
     field: u16,
 ) {
-    for code in codes().iter().skip(1).filter(|c| {
-        alt == 0
-            || c.suffix == REPORTS
-            || (alt == 1 && c.suffix == NEGATIVE_REPORTS)
-            || c.suffix == field
-    }) {
+    for code in codes().iter().skip(1).filter(|c| included(c, alt, field)) {
         if lim.is_some_and(|end| Instant::now() >= end) {
             return;
         }
-        let mut metrics = *d;
-        if alt != 0 {
-            for (i, row) in metrics.iter_mut().enumerate() {
-                let h = (((i + 89 * alt) as u32).wrapping_mul(0x9e3779b9)) >> 16;
-                for x in row {
-                    *x *= 0.6 + ((h * h) % 1024) as f32 * 0.00078;
-                }
-            }
-        }
+        let metrics = project(d, alt);
         list(code, &metrics, orig, pool, lim);
     }
+}
+
+fn included(c: &Code, alt: usize, field: u16) -> bool {
+    alt == 0
+        || c.suffix == REPORTS
+        || (alt == 1 && c.suffix == NEGATIVE_REPORTS)
+        || c.suffix == field
+}
+
+fn project(d: &[[f32; 4]; 87], alt: usize) -> [[f32; 4]; 87] {
+    let mut metrics = *d;
+    if alt != 0 {
+        for (i, row) in metrics.iter_mut().enumerate() {
+            let h = (((i + 89 * alt) as u32).wrapping_mul(0x9e3779b9)) >> 16;
+            for x in row {
+                *x *= 0.6 + ((h * h) % 1024) as f32 * 0.00078;
+            }
+        }
+    }
+    metrics
+}
+
+// Each competitor list is independent. Concatenate in the original
+// class and projection order, deduplicate only after full ranking.
+// A deadline aborts the entire validation, never just a hard competitor.
+pub(in super::super) fn steady_lists(
+    d: &[[f32; 4]; 87],
+    post: &[[f32; 4]; 87],
+    w: &Bits,
+    pool: &mut Vec<Bits>,
+    limit: Instant,
+    field: u16,
+) -> Option<()> {
+    if Instant::now() >= limit {
+        return None;
+    }
+    let light = project(post, 1);
+    let mut tasks = Vec::new();
+    for (alt, bank) in [d, &light].into_iter().enumerate() {
+        for code in codes().iter().skip(1).filter(|c| included(c, alt, field)) {
+            tasks.push((code, bank));
+        }
+    }
+    let compute = |i: usize| {
+        let (book, data) = tasks[i];
+        let mut out = Vec::new();
+        if Instant::now() < limit {
+            list(book, data, w, &mut out, Some(limit));
+        }
+        out
+    };
+    let mut results = vec![None; tasks.len()];
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    std::thread::scope(|scope| {
+        let mut handles = vec![];
+        for j in 1..workers {
+            let read = &compute;
+            let n = tasks.len();
+            if let Ok(h) = std::thread::Builder::new().spawn_scoped(scope, move || {
+                (j..n)
+                    .step_by(workers)
+                    .map(|i| (i, read(i)))
+                    .collect::<Vec<_>>()
+            }) {
+                handles.push(h)
+            }
+        }
+        for i in (0..tasks.len()).step_by(workers) {
+            results[i] = Some(compute(i));
+        }
+        for h in handles {
+            for (i, result) in h.join().expect("competition worker") {
+                results[i] = Some(result)
+            }
+        }
+    });
+    for (i, rows) in results.into_iter().enumerate() {
+        if Instant::now() >= limit {
+            return None;
+        }
+        // On thread creation failure the caller supplies the missing work.
+        for word in rows.unwrap_or_else(|| compute(i)) {
+            if !pool.contains(&word) {
+                pool.push(word)
+            }
+        }
+    }
+    (Instant::now() < limit).then_some(())
 }
 
 pub(super) fn list(
@@ -181,6 +258,18 @@ pub(super) fn list(
     }
 }
 
+// The joint prior may be large because of one common prefix. Reserve
+// the relaxed verification for words whose individual prefix bins have
+// support. No station lookup, live callbook, slot history or target list.
+pub(in super::super) fn supported(w: &Bits, cq: bool) -> bool {
+    [0, 29].into_iter().skip(usize::from(cq)).all(|i| {
+        let v = (i..i + 28).fold(0usize, |r, k| 2 * r + usize::from(w[k] ^ (WHITE[k] - b'0')));
+        v.checked_sub(packjt77::N_TOKENS + packjt77::MAX22)
+            .and_then(|n| COUNTS.get(n / (10 * 27usize.pow(3))))
+            .is_some_and(|&n| n >= 3)
+    })
+}
+
 // Prior over call shapes. Counts have no callsigns or per-station information.
 pub(in super::super) fn weight(w: &Bits) -> Option<f32> {
     let payload = |j: usize| w[j] ^ (WHITE[j] - b'0');
@@ -241,9 +330,13 @@ mod tests {
         let a = word("K1ABC G4ABC RR73");
         let b = word("K2XYZ G3XYZ 73");
         assert!(standard(&a) && standard(&b));
+        assert!(supported(&a, false) && supported(&b, false));
+        assert!(supported(&word("CQ G4ABC IO91"), true));
         assert_eq!(weight(&a), weight(&b));
         assert!(weight(&word("CQ G4ABC IO91")).is_none());
         let rare = word("XZ1ABC ZY4ABC RRR");
+        assert!(!supported(&rare, false));
+        assert!(!supported(&word("K1ABC ZY4ABC RR73"), false));
         assert!(weight(&rare).is_some_and(f32::is_finite));
         assert_eq!(
             COUNTS.iter().copied().map(u32::from).sum::<u32>(),
@@ -267,5 +360,33 @@ mod tests {
         extend(&d, &a, &mut pool, None, 0, 0);
         assert!(pool.contains(&b));
         assert!(!pool.contains(&a));
+    }
+}
+
+#[cfg(test)]
+mod ordered_tests {
+    use super::*;
+    #[test]
+    fn parallel_competitors_preserve_order_and_refuse_incomplete_lists() {
+        let d = std::array::from_fn(|i| std::array::from_fn(|k| ((i * 7 + k * 11) as f32).sin()));
+        let post = d.map(|r| r.map(f32::exp));
+        let mut expected = vec![[0; 174]];
+        let mut found = expected.clone();
+        let w = [1; 174];
+        assert!(steady_lists(&d, &post, &w, &mut found, Instant::now(), REPORTS).is_none());
+        assert_eq!(expected, found);
+        extend(&d, &w, &mut expected, None, 0, REPORTS);
+        extend(&post, &w, &mut expected, None, 1, REPORTS);
+        steady_lists(
+            &d,
+            &post,
+            &w,
+            &mut found,
+            Instant::now() + std::time::Duration::from_secs(5),
+            REPORTS,
+        )
+        .unwrap();
+        assert_eq!(expected, found);
+        assert!(found.len() > 1);
     }
 }

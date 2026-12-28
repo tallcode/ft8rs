@@ -13,8 +13,8 @@ ft8rs 库把接收模式和解码方案分开选择。[DecodeMode](../../crates/
 | [WSJT-X](WSJTX.md) | 经典分阶段接收 | 6.048 秒原版窗口 | [lib_wsjtx](../../crates/ft8rs-core/src/decode/lib_wsjtx/README.md) |
 | [JTDX](JTDX.md) | 独立搜索与历史，支持逻辑频段划分 | 6.144 秒原版窗口，独立时间偏移状态 | [lib_jtdx](../../crates/ft8rs-core/src/decode/lib_jtdx/README.md) |
 | [WSJT-X+](WSJTX_PLUS.md) | 兼容恢复和候选重试 | 原版结果加末窗重试 | [lib_wsjtx_plus](../../crates/ft8rs-core/src/decode/lib_wsjtx_plus/README.md) |
-| [Hybrid](HYBRID.md) | 统一候选池与分阶段接收，可选双路 NN | 顺序交付三路原版结果，再隔离恢复 | [hybrid](../../crates/ft8rs-core/src/decode/hybrid/README.md) |
-| [FT4 Hybrid + exp](HYBRID_EXP.md) | 不提供独立开关 | 相干弱信号搜索、重叠恢复和频漂跟踪 | [experiment](../../crates/ft8rs-core/src/decode/experiment/README.md) |
+| [Hybrid](HYBRID.md) | 统一候选池与分阶段接收，可选双路 NN | 槽内候选池、三路原版接收和有序并行恢复 | [hybrid](../../crates/ft8rs-core/src/decode/hybrid/README.md) |
+| [FT4 Hybrid + exp](HYBRID_EXP.md) | 不提供独立开关 | 可选相干搜索、频漂跟踪与跨路径弱信号补解，默认关闭 | [experiment](../../crates/ft8rs-core/src/decode/experiment/README.md) |
 | [Hybrid 的 NN 补解](HYBRID.md#可选的-nn-补解) | 自研与整槽接收路径、私有相消和历史辅助 | 不加载模型 | [神经网络接收分支](../../crates/ft8rs-core/src/decode/experiment/README.md#neural-receiver) |
 | [DX](DX.md) | 围绕目标呼号组织监听和恢复 | 不支持 | [dx](../../crates/ft8rs-core/src/decode/dx/README.md) |
 
@@ -22,8 +22,9 @@ ft8rs 库把接收模式和解码方案分开选择。[DecodeMode](../../crates/
 
 1. [文件输入](../../crates/ft8rs-core/src/input/file.rs)和[实时采集](../../crates/ft8rs-engine/src/soundcard/slots.rs)提供单声道音频。解码入口使用 12 kHz。完整 FT8 时隙为 15 秒、180,000 个样本，FT4 为 7.5 秒、90,000 个样本。
 2. FT8 的渐进式路径可在 N41 提前交付，N47 准备相减，N50 完成搜索。独立 JTDX 和 DX 在末阶段处理。FT4 实时采集满 6 秒后用空的 N41 事件建立时隙状态，在边界把实际音频交给 N50。该事件不会触发 FT8 早解。
-3. [FT4 会话](../../crates/ft8rs-core/src/stream/ft4.rs)按所选方案控制原版、重试和专项分支。接收窗口长度与 UTC 周期不同，移动窗口的 DT 要换算回时隙起点。按 7.5 秒推进时保留半秒，例如 `235952.5` 的下一槽是次日 `000000`。
-4. 逐条交付已就绪消息，再报告时隙完成。来源和测量值与消息正文分开。更换模式时重建会话，不跨模式迁移接收历史。
+3. [FT4 会话](../../crates/ft8rs-core/src/stream/ft4.rs)按方案分派接收。[FT4 Hybrid](HYBRID.md#ft4) 在 N50 组织各阶段，候选与临时音频只在本槽有效，三路原版接收状态由各自的会话保存。接收窗口长度与 UTC 周期不同，移动窗口的 DT 要换算回时隙起点。按 7.5 秒推进时保留半秒，例如 `235952.5` 的下一槽是次日 `000000`。
+4. FT8 和 FT4 Hybrid 共用默认关闭的[呼号校验](HYBRID.md#呼号校验)开关。开启后，在交付层先校验，再去重。
+5. 逐条交付已就绪消息，再报告时隙完成。来源和测量值与消息正文分开。更换模式时保留开关设置并重建会话，不跨模式迁移接收历史或呼号记忆。
 
 ## 实时与离线
 

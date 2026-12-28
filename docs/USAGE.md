@@ -14,7 +14,7 @@ window with eight pages:
 |---|---|
 | General | My Station (Callsign and Grid), Display (Language) |
 | Audio | Input device, channel, input level and capture discontinuity count |
-| Decode | Mode, profile, SWL, FT4 Hybrid experimental decoder, FT8 callsign check and NN recovery |
+| Decode | Mode, profile, SWL, Hybrid callsign check, FT4 experimental decoder and FT8 NN recovery |
 | Frequency | Lower and upper audio-frequency bounds |
 | Compare | Listen to UDP, listener address and frequency matching tolerance |
 | Output | Outgoing UDP decode reports, host and port |
@@ -66,6 +66,29 @@ process; the standalone CLI waits for running native calls to finish.
 DX manages SWL and focused searches internally. Its advanced decoder filters
 are disabled. The GUI uses the default JTDX partition setting. Explicit
 partition selection is available in the CLI.
+
+### Optional callsign check for Hybrid
+
+In **Settings → Decode**, choose **Hybrid** and enable **Callsign check**.
+FT8 and FT4 share this setting. It defaults to off and works independently
+of **Neural network (NN)** in FT8 and **Exp. decoder** in FT4. Other
+profiles ignore it. Changing the setting starts a fresh decoder session
+at the next slot boundary while audio capture continues.
+
+The release archive supplies `cty.dat`. Keep it beside the application
+executable. If the file is missing, unreadable or invalid, the checkbox is
+disabled and decoding continues without this check. Restore the file,
+then enable the check again.
+
+The check can suppress malformed callsigns and some false decodes. It can
+also hide real stations with unusual callsigns or prefixes. It checks
+structure and prefixes without looking up individual operators or comparing
+grids. A rejected copy leaves room for a later valid decode of the same signal.
+
+To recognize a station as its signal fades, the receiver remembers up to
+1,000 callsigns received directly in ordinary decodes. A wrong ordinary
+decode can also enter this list. Switching modes or rebuilding the decoder
+clears the list. Only the setting persists between sessions.
 
 ## Audio input and levels
 
@@ -126,22 +149,33 @@ The receiver can use a shorter window within that slot.
 | [`wsjtx`](decoders/WSJTX.md) | Uses the first 6.048 s (72,576 samples). |
 | [`jtdx`](decoders/JTDX.md) | Uses 6.144 s (73,728 samples), its own callsign memory and running time offset. SWL changes the search range. |
 | [`wsjtx-plus`](decoders/WSJTX_PLUS.md) | Retries WSJT-X on the last 6.048 s in an isolated session. In a full slot the retry starts 1.452 s later. New rows carry `Pr`. |
-| [`hybrid`](decoders/HYBRID.md) | Runs WSJT-X, then JTDX with AGC off and on. It can add a Plus tail retry, cancellation on a private audio copy and shifted-window retries. |
+| [`hybrid`](decoders/HYBRID.md#ft4) | Delivers WSJT-X results first, followed by JTDX with AGC off and on. It can add a Plus tail retry, cancellation on a private audio copy and shifted-window retries. |
 
 Hybrid can shift the WSJT-X window by 350, 175 and 62.5 ms and the JTDX
-window by about 129 ms. It reports DT relative to the original slot start
-and keeps the first occurrence of each message text in that slot.
-[Hybrid + exp](decoders/HYBRID_EXP.md) adds coherent weak-signal detection,
-recovery near stronger stations and tracking through fading and frequency
-drift. It can follow slow and fast fading together. The receiver withholds
-ambiguous CQ messages and signal reports from these extra searches while
-preserving native results. An `exp` row can also be a frequency correction
-to a native decode.
+window by about 129 ms. Independent windows can run in parallel while
+results arrive in window order. Hybrid reports DT relative to the original
+slot start. It applies the optional [callsign check](#optional-callsign-check-for-hybrid)
+before keeping the first accepted copy of each message text in that slot.
 
 Live FT4 decoding starts at the end of capture and streams rows as they
 become available. See [live deadlines](#gui-real-time-deadline-and-comparison-ordering)
 for the time available to retries. Early FT8 decoding, DX, JTDX partitioning
 and `--nagain` apply only to FT8.
+
+### Optional recovery for FT4 Hybrid
+
+In **Settings → Decode**, select FT4 and Hybrid, then enable **Exp. decoder**.
+The option defaults to off and the GUI remembers your choice. The CLI
+equivalent is `--mode ft4 --profile hybrid --hybrid-experiment`.
+
+[Hybrid + exp](decoders/HYBRID_EXP.md) uses coherent detection and drift
+compensation to recover weak signals, including stations near stronger
+ones. It can follow slow and fast fading together and combine observations
+from different receiver stages. It checks ambiguous CQ messages and
+signal reports against the waveform. Optional searches can use more CPU
+and stop early if the slot budget runs low. An `exp` row can also be a
+native decode with a refined frequency. In that case the reported source
+changes while the message, SNR and DT stay the same.
 
 ## FT8 profiles and context
 
@@ -171,29 +205,14 @@ FT8 offers two Hybrid configurations in **Settings → Decode**.
 **SWL** applies to both JTDX paths. They count as one family when comparing
 evidence. Both configurations include the field receiver, whose results can
 carry the `exp` suffix. The **Exp. decoder** setting is available only in FT4.
-Switching to FT8 leaves its saved FT4 value intact.
+Switching to FT8 leaves its saved FT4 value intact. Both FT8 Hybrid
+configurations use the same optional [callsign check](#optional-callsign-check-for-hybrid)
+as FT4 Hybrid.
 
 For FT8 CLI commands, remove `--hybrid-experiment` from older scripts.
 Use `--mode ft8 --profile hybrid` for traditional decoding. Add
 `--hybrid-nn-model PATH` to enable NN. The CLI rejects
 `--hybrid-experiment` outside FT4 Hybrid.
-
-### Optional callsign check for FT8 Hybrid
-
-Choose **Settings → Decode → FT8 → Hybrid** to see **Callsign check**.
-It defaults to off and works with or without NN. The checkbox requires a valid
-`cty.dat` beside the application executable. The release archive includes this
-file. If it is missing or damaged, decoding continues with the check off.
-Restore the file, then enable the check again.
-
-The check can suppress malformed callsigns and some false decodes. It may
-also hide unusual callsigns. It checks structure and prefixes without looking
-up individual operators or comparing grids. To keep receiving a station as
-its signal fades, the receiver remembers up to 1,000 callsigns from ordinary
-decodes in the current session. The list is never saved to disk. A wrong
-ordinary decode can also be remembered. A rejected first copy leaves room
-for a later ordinary decode of the same signal. Other profiles and FT4 ignore
-this setting.
 
 ### Repeated FT8 signals on different frequencies
 
@@ -419,14 +438,8 @@ Display comparison is not an independent truth label.
 
 For the scope of geographic filtering, see the [JTDX notes](decoders/JTDX.md).
 
-For **FT4 Hybrid**, **Settings → Decode → Exp. decoder** enables the
-[optional receiver](decoders/HYBRID_EXP.md). It defaults to off and the GUI
-remembers the selection. It can recover additional messages or refine the
-frequency of an existing decode using linear or quadratic drift tracking.
-In the latter case the reported frequency and source change while the
-message, SNR and DT stay the same.
-
-In either mode the `exp` suffix identifies the source of a result. Compare
+In either mode the `exp` suffix identifies the source of a result. See
+[FT4 recovery](#optional-recovery-for-ft4-hybrid) for frequency changes. Compare
 mode preserves the local suffix even if the matching UDP row arrived
 first. The suffix stays out of the message body and UDP message field.
 

@@ -157,8 +157,9 @@ impl Ft8rsApp {
         let before = prefs.hybrid_callsign_filter;
         prefs.refresh_callsign_filter(refresh);
         let ready = prefs.callsign_filter_ready();
-        let hint = locale
-            .text("Check callsign format and prefixes. Some special callsigns may be hidden.");
+        let hint = locale.text(
+            "FT8 and FT4 Hybrid share this callsign format and prefix check. It may hide some special callsigns.",
+        );
         let changed = setting_row(ui, locale.text("Callsign check"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 let checkbox = egui::Checkbox::without_text(&mut prefs.hybrid_callsign_filter);
@@ -461,10 +462,10 @@ impl Ft8rsApp {
                         });
                     }
                     if self.preferences.profile == DecodeProfile::Hybrid {
+                        let refresh = commit;
+                        commit |= self.callsign_settings(ui, refresh);
                         match self.preferences.mode {
                             ft8rs::DecodeMode::Ft8 => {
-                                let refresh = commit;
-                                commit |= self.callsign_settings(ui, refresh);
                                 commit |= self.nn_settings(ui, refresh);
                             }
                             ft8rs::DecodeMode::Ft4 => {

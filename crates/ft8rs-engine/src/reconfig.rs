@@ -153,8 +153,8 @@ pub fn config_diff(old: &StreamDecodeConfig, new: &StreamDecodeConfig) -> BTreeS
             && old.hybrid_experiment != new.hybrid_experiment,
         ConfigField::HybridExperiment,
     );
-    // FT8-only Hybrid settings are inert in FT4 and in other profiles.
-    // Changing it there must not discard the active receiver's history.
+    // The NN model is specific to FT8 Hybrid. Both Hybrid modes use the
+    // same callsign check, independently of NN and FT4 recovery.
     let uses_ft8_hybrid = |config: &StreamDecodeConfig| {
         config.mode == ft8rs::DecodeMode::Ft8 && config.profile == DecodeProfile::Hybrid
     };
@@ -164,7 +164,7 @@ pub fn config_diff(old: &StreamDecodeConfig, new: &StreamDecodeConfig) -> BTreeS
         ConfigField::HybridNnModel,
     );
     note(
-        (uses_ft8_hybrid(old) || uses_ft8_hybrid(new))
+        (old.profile == DecodeProfile::Hybrid || new.profile == DecodeProfile::Hybrid)
             && old.hybrid_callsign_filter != new.hybrid_callsign_filter,
         ConfigField::HybridCallsignFilter,
     );
@@ -407,7 +407,6 @@ mod tests {
             old.config.profile = profile;
             let mut new = old.clone();
             new.config.hybrid_nn_model = Some("saved.onnx".into());
-            new.config.hybrid_callsign_filter = true;
             assert!(config_diff(&old.config, &new.config).is_empty());
             assert!(!plan_reconfig(&old, &new).rebuild_session);
             assert!(!plan_reconfig(&new, &old).rebuild_session);
@@ -415,20 +414,38 @@ mod tests {
     }
 
     #[test]
-    fn callsign_filter_rebuilds_ft8_hybrid_without_restarting_capture() {
-        let mut old = base();
-        old.config.profile = DecodeProfile::Hybrid;
-        for enabled in [true, false] {
-            let mut new = old.clone();
-            new.config.hybrid_callsign_filter = enabled;
-            assert_eq!(
-                config_diff(&old.config, &new.config),
-                [ConfigField::HybridCallsignFilter].into_iter().collect()
-            );
-            let plan = plan_reconfig(&old, &new);
-            assert!(plan.rebuild_session);
-            assert!(!plan.restart_capture && !plan.rebuild_output);
-            old = new;
+    fn callsign_filter_rebuilds_only_hybrid_without_restarting_capture() {
+        use ft8rs::DecodeMode;
+        for mode in [DecodeMode::Ft8, DecodeMode::Ft4] {
+            for profile in [
+                DecodeProfile::Wsjtx,
+                DecodeProfile::WsjtxPlus,
+                DecodeProfile::Jtdx,
+                DecodeProfile::Dx,
+                DecodeProfile::Hybrid,
+            ] {
+                if !mode.supports(profile) {
+                    continue;
+                }
+                let mut old = base();
+                old.config.mode = mode;
+                old.config.profile = profile;
+                let mut new = old.clone();
+                new.config.hybrid_callsign_filter = true;
+                for (a, b) in [(&old, &new), (&new, &old)] {
+                    let plan = plan_reconfig(a, b);
+                    if profile == DecodeProfile::Hybrid {
+                        assert_eq!(
+                            config_diff(&a.config, &b.config),
+                            [ConfigField::HybridCallsignFilter].into_iter().collect()
+                        );
+                        assert!(plan.rebuild_session);
+                        assert!(!plan.restart_capture && !plan.rebuild_output);
+                    } else {
+                        assert!(plan.is_noop());
+                    }
+                }
+            }
         }
     }
 

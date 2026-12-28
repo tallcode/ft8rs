@@ -17,8 +17,8 @@ const BEGIN: usize = 2400;
 const END: usize = BEGIN + 106 * SYMBOL;
 const MIN_SYNC: f32 = 3.4;
 const FFT: usize = SYMBOL * STEP;
-pub(super) const SYNC: [[usize; 4]; 4] = [[0, 1, 3, 2], [1, 0, 2, 3], [2, 3, 1, 0], [3, 2, 0, 1]];
-pub(super) const WHITE: &[u8; 77] =
+pub(crate) const SYNC: [[usize; 4]; 4] = [[0, 1, 3, 2], [1, 0, 2, 3], [2, 3, 1, 0], [3, 2, 0, 1]];
+pub(crate) const WHITE: &[u8; 77] =
     b"01001010010111101000100110110100101100001000101001111001010101011011111000101";
 
 #[derive(Clone, Copy)]
@@ -31,7 +31,13 @@ struct Carrier {
     sigma: f32,
 }
 
-fn carriers(audio: &[f32], cfg: &StreamDecodeConfig) -> Vec<Carrier> {
+mod flow;
+mod schedule;
+pub(crate) use flow::SearchInput;
+use flow::{FecResult, PeakObservation, RefinedPeak, SoftFrame, SpectrumView, ToneFrame};
+pub(crate) use schedule::recover;
+
+fn spectrum(audio: &[f32]) -> SpectrumView {
     let mut spectrum = vec![C::default(); FFT];
     for (v, &x) in spectrum[BEGIN..END].iter_mut().zip(&audio[BEGIN..END]) {
         v.re = x;
@@ -49,6 +55,19 @@ fn carriers(audio: &[f32], cfg: &StreamDecodeConfig) -> Vec<Carrier> {
             *p.select_nth_unstable_by(s.len() / 2, f32::total_cmp).1 / LN_2
         })
         .collect();
+    SpectrumView {
+        bins: spectrum,
+        power,
+        floor,
+    }
+}
+
+fn carriers(view: &SpectrumView, cfg: &StreamDecodeConfig) -> Vec<Carrier> {
+    let SpectrumView {
+        bins: spectrum,
+        power,
+        floor,
+    } = view;
     let df = FS / FFT as f32;
     let lo = ((cfg.nfa as f32 / df).ceil() as usize).max(1);
     let hi = (cfg.nfb.min(5000.) as f32 / df) as usize;
@@ -193,7 +212,7 @@ fn data(s: &[[f32; 4]]) -> [[f32; 4]; 87] {
     std::array::from_fn(|i| s[i + 4 * (1 + i / 29)])
 }
 
-fn likelihood(d: &[[f32; 4]; 87], gain: f32) -> [f64; 174] {
+fn likelihood(d: &[[f32; 4]; 87], gain: f32) -> SoftFrame {
     let mut out = [0.; 174];
     let add = |x: f32, y: f32| x.max(y) + (-(x - y).abs()).exp().ln_1p();
     for (i, v) in d.iter().enumerate() {
@@ -201,7 +220,7 @@ fn likelihood(d: &[[f32; 4]; 87], gain: f32) -> [f64; 174] {
         out[2 * i] = (add(c, d) - add(a, b)) as f64;
         out[2 * i + 1] = (add(b, c) - add(a, d)) as f64;
     }
-    out
+    SoftFrame { values: out }
 }
 
 pub(super) fn code_score(d: &[[f32; 4]], code: &[u8]) -> f32 {
@@ -216,20 +235,13 @@ pub(super) fn code_score(d: &[[f32; 4]], code: &[u8]) -> f32 {
 }
 
 mod verify;
-struct Decoded {
-    msg: String,
-    score: f32,
-    unassisted: Option<[u8; 174]>,
-}
-
 fn decode(
-    d: &[[f32; 4]; 87],
-    gain: f32,
+    frame: &ToneFrame<'_>,
+    soft: &SoftFrame,
     book: &HashCallBook,
-    quality: f32,
     cfg: &StreamDecodeConfig,
-) -> Option<Decoded> {
-    let raw = likelihood(d, gain);
+) -> Option<FecResult> {
+    let d = &frame.data;
     // Only protocol fields are constrained. Never guess a station or grid.
     // Unconstrained, standard CQ, then RR73, RRR and 73.
     for suffix in [0, 1, 32403, 32402, 32404] {
@@ -239,7 +251,7 @@ fn decode(
         if suffix > 1 && cfg.lapcqonly {
             break;
         }
-        let mut llr = raw;
+        let mut llr = soft.values;
         let mut mask = [0i8; 174];
         let mut set = |i: usize, b: u8| {
             mask[i] = 1;
@@ -269,22 +281,44 @@ fn decode(
             continue;
         }
         if let Some(msg) = packjt77::unpack77(&bits, Some(&book.clone_book())) {
-            return Some(Decoded {
-                msg,
-                score,
-                unassisted: if suffix == 0 {
-                    r.cw.as_slice().try_into().ok()
-                } else {
-                    None
-                },
+            return Some(if suffix == 0 {
+                FecResult::Blind {
+                    msg,
+                    score,
+                    word: r.cw.as_slice().try_into().ok()?,
+                }
+            } else {
+                FecResult::Assisted { msg, score }
             });
         }
     }
-    super::cq::search(d, &raw, quality).map(|(msg, score)| Decoded {
-        msg,
-        score,
-        unassisted: None,
-    })
+    super::cq::search(d, &soft.values, frame.quality)
+        .map(|(msg, score)| FecResult::Assisted { msg, score })
+}
+
+impl ToneFrame<'_> {
+    // A conflict terminates the carrier, not just this timing trial.
+    fn verify(&self, result: FecResult) -> Option<(String, f32, (u8, u8))> {
+        match result {
+            FecResult::Blind { msg, score, word } => {
+                if self
+                    .peak
+                    .ambiguous_fec(&word, &msg, score < 10. * self.energy)
+                {
+                    return None;
+                }
+                Some((msg, score, super::message_type(&word)))
+            }
+            // Both the suffix masks and the subcode restrict i3 to 1.
+            FecResult::Assisted { msg, score } => Some((msg, score, (1, 0))),
+            FecResult::Subcode(hit) => {
+                if self.peak.ambiguous_subcode(&hit) {
+                    return None;
+                }
+                Some((hit.msg, hit.score, (1, 0)))
+            }
+        }
+    }
 }
 
 // Refine the timing by 1/36 symbol and the carrier by 1/40 Hz on
@@ -302,17 +336,23 @@ const OFFSETS: [(i32, f32, bool); 9] = [
     (-16, 0.025, false),
 ];
 
+pub(super) struct Recovery {
+    pub decode: StreamDecodedMessage,
+    pub kind: (u8, u8),
+}
+
 fn search(
-    c: Carrier,
-    audio: &[f32],
+    observation: &PeakObservation<'_>,
     cfg: &StreamDecodeConfig,
     book: &HashCallBook,
     deadline: Option<Instant>,
     deep: bool,
     linear: &[f32],
-) -> Option<StreamDecodedMessage> {
-    let offset = (c.offset.round() as i32).rem_euclid(SYMBOL as i32);
-    let (rows, levels) = measure(audio, &c, offset);
+) -> Option<Recovery> {
+    let c = observation.carrier();
+    let audio = observation.view().pcm;
+    let offset = observation.offset();
+    let (rows, levels) = observation.projections();
     let mut fading_view = None;
     let mut times: Vec<_> = rows
         .windows(103)
@@ -326,7 +366,7 @@ fn search(
     // timing never reaches the regular search. Include the two strongest
     // amplitude-weighted timings in addition to the original pair.
     if deep && c.score > 9. {
-        let fading = fading_view.insert(weighted(rows.clone(), &levels));
+        let fading = fading_view.insert(weighted(rows.clone(), levels));
         let mut extra: Vec<_> = fading
             .windows(103)
             .enumerate()
@@ -386,9 +426,9 @@ fn search(
 
             let symbols: &Points = if df == 0. && dtick == 0 {
                 if fade {
-                    fading_view.get_or_insert_with(|| weighted(rows.clone(), &levels))
+                    fading_view.get_or_insert_with(|| weighted(rows.clone(), levels))
                 } else {
-                    &rows
+                    rows
                 }
             } else {
                 let center = (BEGIN + END) as f32 / (2. * FS);
@@ -439,52 +479,48 @@ fn search(
             if head.min(tail) < 0.4 * head.max(tail) {
                 continue;
             }
-            let d = data(frame);
-            let observation = verify::Observation {
-                audio,
-                t: t0,
-                hz: freq,
-                sigma: c.sigma,
-                deadline,
+            let frame = ToneFrame {
+                peak: RefinedPeak {
+                    audio,
+                    t: t0,
+                    hz: freq,
+                    sigma: c.sigma,
+                    deadline,
+                },
+                data: data(frame),
+                quality,
+                energy,
             };
             let regular = if !deep || regular_sync && (fade || !c.primary) {
-                decode(&d, gain, book, quality, cfg)
+                let soft = likelihood(&frame.data, gain);
+                decode(&frame, &soft, book, cfg)
             } else {
                 None
             };
-            let result = if let Some(hit) = regular {
-                if let Some(word) = &hit.unassisted {
-                    if observation.ambiguous_fec(word, &hit.msg, hit.score < 10. * energy) {
-                        return None;
-                    }
-                }
-                Some((hit.msg, hit.score))
-            } else if deep && cfg.lft8apon && cfg.ndepth >= 3 && cfg.ncontest < 6 {
-                if let Some(hit) = super::subcode::search(&d, quality, cfg.lapcqonly, &mut peaks) {
-                    // Stop this carrier on a conflict. Another projection
-                    // of the same samples cannot resolve the ambiguity.
-                    if observation.ambiguous_subcode(&hit) {
-                        return None;
-                    }
-                    Some((hit.msg, hit.score))
+            let result = regular.or_else(|| {
+                if deep && cfg.lft8apon && cfg.ndepth >= 3 && cfg.ncontest < 6 {
+                    super::subcode::search(&frame.data, frame.quality, cfg.lapcqonly, &mut peaks)
+                        .map(FecResult::Subcode)
                 } else {
                     None
                 }
-            } else {
-                None
-            };
-            if let Some((msg, score)) = result {
+            });
+            if let Some(result) = result {
+                let (msg, score, kind) = frame.verify(result)?;
                 // Per-symbol real projection SNR is twice Es/N0. Report
                 // power in the conventional 2500 Hz reference bandwidth.
                 let amplitude = score / (87.0_f32 * 0.75).sqrt();
                 let snr = 10. * (amplitude * amplitude / (2. * 2500. * SYMBOL as f32 / FS)).log10();
-                return Some(StreamDecodedMessage {
-                    msg,
-                    dt: f64::from(t0) / 12000. - 0.5,
-                    freq: freq.into(),
-                    snr: snr.round().into(),
-                    sync: quality.into(),
-                    itone: [0; 79],
+                return Some(Recovery {
+                    kind,
+                    decode: StreamDecodedMessage {
+                        msg,
+                        dt: f64::from(t0) / 12000. - 0.5,
+                        freq: freq.into(),
+                        snr: snr.round().into(),
+                        sync: quality.into(),
+                        itone: [0; 79],
+                    },
                 });
             }
         }
@@ -507,15 +543,18 @@ fn search(
                     verify::edges::attempt(audio, t, &c, q, cfg.lapcqonly, deadline)
                 {
                     let power = score.powi(2) / (87. * 0.75);
-                    return Some(StreamDecodedMessage {
-                        msg,
-                        dt: t as f64 / 12000. - 0.5,
-                        freq: c.freq.into(),
-                        snr: (10. * (power / (2. * 2500. * 0.048)).log10())
-                            .round()
-                            .into(),
-                        sync: q.into(),
-                        itone: [0; 79],
+                    return Some(Recovery {
+                        kind: (1, 0),
+                        decode: StreamDecodedMessage {
+                            msg,
+                            dt: t as f64 / 12000. - 0.5,
+                            freq: c.freq.into(),
+                            snr: (10. * (power / (2. * 2500. * 0.048)).log10())
+                                .round()
+                                .into(),
+                            sync: q.into(),
+                            itone: [0; 79],
+                        },
                     });
                 }
             }
@@ -524,195 +563,4 @@ fn search(
     None
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "keep the calibrated DSP inputs explicit"
-)]
-pub(crate) fn recover(
-    cfg: &StreamDecodeConfig,
-    book: &HashCallBook,
-    audio: &[f32],
-    occupied: &[f32],
-    linear: &[f32],
-    residual: Option<&[f32]>,
-    deadline: Option<Instant>,
-    mut emit: impl FnMut(StreamDecodedMessage) -> Result<(), String>,
-) -> Result<(), String> {
-    let audio = &audio[..audio.len().min(cfg.mode.samples_12k())];
-    if audio.len() < END || audio.iter().any(|x| !x.is_finite()) || audio.iter().all(|&x| x == 0.) {
-        return Ok(());
-    }
-    let mut done: Vec<f32> = vec![];
-    // Only attempt isolated signals. Do not interpret another part
-    // of an occupied four-tone channel as an independent carrier.
-    let clear = |c: &Carrier| {
-        occupied
-            .iter()
-            .all(|&f| (f - c.freq).abs() > 4. * FS / SYMBOL as f32)
-    };
-    let candidates = carriers(audio, cfg);
-
-    let primary: Vec<_> = candidates
-        .iter()
-        .copied()
-        .filter(|c| c.primary && clear(c))
-        .take(48)
-        .collect();
-    ordered_search(
-        &primary,
-        audio,
-        cfg,
-        book,
-        deadline,
-        linear,
-        false,
-        &mut |c, row| {
-            if let Some(row) = row.filter(|_| {
-                !done
-                    .iter()
-                    .any(|&f| (f - c.freq).abs() < 4. * FS / SYMBOL as f32)
-            }) {
-                done.push(c.freq);
-                emit(row)?;
-            }
-            Ok(())
-        },
-    )?;
-    if let Some(residual) = residual.filter(|_| !deadline.is_some_and(|t| Instant::now() >= t)) {
-        let nearby = |c: &Carrier| {
-            c.primary && !clear(c) && occupied.iter().all(|&f| (f - c.freq).abs() > 10.)
-        };
-        let work: Vec<_> = carriers(residual, cfg)
-            .into_iter()
-            .filter(nearby)
-            .take(24)
-            .collect();
-        ordered_search(
-            &work,
-            residual,
-            cfg,
-            book,
-            deadline,
-            linear,
-            false,
-            &mut |c, row| {
-                if let Some(row) = row.filter(|r| {
-                    !done.iter().any(|&f| (f - c.freq).abs() < 10.)
-                        && super::standard_message(&r.msg)
-                }) {
-                    done.push(c.freq);
-                    emit(row)?;
-                }
-                Ok(())
-            },
-        )?;
-    }
-    // The costly information-set searches have no dependencies between
-    // carriers. Speculation must not change priority or turn a speculative
-    // decode into evidence. Only the caller can accept and publish rows.
-    let separated = |f: f32, seen: &[f32]| {
-        seen.iter()
-            .all(|x| (f - x).abs() >= 4. * FS / SYMBOL as f32)
-    };
-    let work: Vec<_> = candidates
-        .into_iter()
-        .filter(clear)
-        .take(96)
-        .filter(|c| separated(c.freq, &done))
-        .collect();
-    let mut accept = |c: Carrier, row: Option<StreamDecodedMessage>| -> Result<(), String> {
-        if let Some(row) =
-            row.filter(|row| separated(c.freq, &done) && super::standard_message(&row.msg))
-        {
-            done.push(c.freq);
-            emit(row)?;
-        }
-        Ok(())
-    };
-    ordered_search(&work, audio, cfg, book, deadline, linear, true, &mut accept)
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "keep the calibrated DSP inputs explicit"
-)]
-fn ordered_search(
-    work: &[Carrier],
-    audio: &[f32],
-    cfg: &StreamDecodeConfig,
-    book: &HashCallBook,
-    deadline: Option<Instant>,
-    linear: &[f32],
-    deep: bool,
-    accept: &mut impl FnMut(Carrier, Option<StreamDecodedMessage>) -> Result<(), String>,
-) -> Result<(), String> {
-    use std::{
-        collections::BTreeMap,
-        sync::{
-            atomic::{AtomicUsize, Ordering},
-            mpsc,
-        },
-        thread,
-    };
-    let workers = thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4)
-        .min(work.len());
-    let expired = || deadline.is_some_and(|t| Instant::now() >= t);
-    if work.is_empty() || expired() {
-        return Ok(());
-    }
-    let next = AtomicUsize::new(0);
-    thread::scope(|scope| {
-        let (tx, rx) = mpsc::channel();
-        let mut started = false;
-        for _ in 0..workers {
-            if workers == 1 {
-                break;
-            }
-            let tx = tx.clone();
-            let next = &next;
-            let private = book.clone_book();
-            let worker = thread::Builder::new().spawn_scoped(scope, move || {
-                while !expired() {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(&c) = work.get(i) else {
-                        break;
-                    };
-                    let row = search(c, audio, cfg, &private, deadline, deep, linear);
-                    if tx.send((i, row)).is_err() {
-                        break;
-                    }
-                }
-            });
-            if worker.is_err() {
-                break;
-            }
-            started = true;
-        }
-        drop(tx);
-        if !started {
-            for &c in work {
-                if expired() {
-                    break;
-                }
-                accept(c, search(c, audio, cfg, book, deadline, deep, linear))?;
-            }
-            return Ok(());
-        }
-        let mut pending = BTreeMap::new();
-        let mut cursor = 0;
-        // Stream the available prefix immediately without joining workers.
-        for (index, row) in rx {
-            pending.insert(index, row);
-            while let Some(result) = pending.remove(&cursor) {
-                if let Err(err) = accept(work[cursor], result) {
-                    next.store(work.len(), Ordering::Relaxed);
-                    return Err(err);
-                }
-                cursor += 1;
-            }
-        }
-        Ok(())
-    })
-}
+pub(crate) mod mix;

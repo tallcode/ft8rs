@@ -1,4 +1,4 @@
-//! Session-local calls observed in unassisted FT8 payloads. Reads never
+//! Session-local calls observed in unassisted payloads. Reads never
 //! extend a call's lifetime. No entries are exported to receiver memories.
 use super::{targets, valid_tones, Source};
 use crate::decode::{genft8::get_ft8_tones_from_77bits, packjt77::unpack77};
@@ -49,6 +49,25 @@ impl Recent {
             return;
         };
         let direct = targets(&text, tones, Source::Regular);
+        self.observe_direct(calls, direct);
+    }
+
+    pub(super) fn observe_ft4(&mut self, calls: [Option<&str>; 2], word: &[u8; 174]) {
+        use crate::decode::{encode174_91::encode174_91, experiment::ft4};
+        // Check the complete received code before learning. As in FT8,
+        // recover fields with an empty hash book, never from display text.
+        if encode174_91(&word[..77]).as_slice() != word {
+            return;
+        }
+        let bits: [u8; 77] = std::array::from_fn(|i| word[i] ^ (ft4::WHITE[i] - b'0'));
+        let Some(text) = unpack77(&bits, None) else {
+            return;
+        };
+        let direct = super::fields(&text, Some(ft4::message_type(word)), Source::Regular);
+        self.observe_direct(calls, direct);
+    }
+
+    fn observe_direct(&mut self, calls: [Option<&str>; 2], direct: [Option<&str>; 2]) {
         for (call, decoded) in calls.into_iter().zip(direct) {
             if let Some(token) = call {
                 if decoded == Some(token) {

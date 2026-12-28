@@ -157,7 +157,31 @@ fn sum(v: [f32; 4]) -> f32 {
 // Fix pilots on both sweeps. Loss is the cumulative gap between
 // marginal evidence and the path prescribed by this codeword.
 fn soft(frame: &[Row], f: &Fit, w: &Word) -> ([[f32; 4]; 87], f32) {
-    let tones = tones(w);
+    let plane = observation(frame, f);
+    (plane.d, plane.info(w))
+}
+
+struct Observation {
+    cost: Vec<[f32; 16]>,
+    y: [[f32; 4]; N],
+    d: [[f32; 4]; 87],
+}
+impl Observation {
+    // The pilots are the only fixed symbols. Changing the proposed
+    // message changes the selected path but neither likelihood sweep.
+    fn info(&self, w: &Word) -> f32 {
+        let tones = tones(w);
+        let mut loss = 0.;
+        for i in 1..N {
+            loss += self.y[i][tones[i]]
+                - self.y[i - 1][tones[i - 1]]
+                - self.cost[i][tones[i - 1] * 4 + tones[i]];
+        }
+        174. - loss / std::f32::consts::LN_2
+    }
+}
+fn observation(frame: &[Row], f: &Fit) -> Observation {
+    let tones = tones(&[0; 174]);
     let cost: Vec<[f32; 16]> = frame
         .iter()
         .enumerate()
@@ -181,14 +205,12 @@ fn soft(frame: &[Row], f: &Fit, w: &Word) -> ([[f32; 4]; 87], f32) {
     let mut v = y;
     y[0] = std::array::from_fn(|j| cost[0][j]);
     v[102] = std::array::from_fn(|j| cost[103][4 * j]);
-    let mut loss = 0.;
     for i in 1..N {
         y[i] = std::array::from_fn(|j| {
             sum(std::array::from_fn(|k| {
                 y[i - 1][k] + fix(i - 1, k) + cost[i][k * 4 + j]
             }))
         });
-        loss += y[i][tones[i]] - y[i - 1][tones[i - 1]] - cost[i][tones[i - 1] * 4 + tones[i]];
         let h = N - i;
         v[h - 1] = std::array::from_fn(|j| {
             sum(std::array::from_fn(|k| {
@@ -202,7 +224,7 @@ fn soft(frame: &[Row], f: &Fit, w: &Word) -> ([[f32; 4]; 87], f32) {
         let mean = row.iter().sum::<f32>() * 0.25;
         row.map(|x| x - mean)
     });
-    (d, 174. - loss / std::f32::consts::LN_2)
+    Observation { d, y, cost }
 }
 
 pub(super) fn reject(
@@ -1035,5 +1057,535 @@ mod tests {
             ..observation
         };
         assert!(!reject(&invalid, &w, 32403, false));
+    }
+}
+
+// One read-only port for the mixed terminal. No tentative payload is used
+// in the envelope or transition reader. Only Costas symbols are fixed.
+pub(in super::super) fn mixed_llr(
+    audio: &[f32],
+    c: &Carrier,
+    t: i32,
+    lim: Option<Instant>,
+) -> Option<Vec<[[f32; 4]; 87]>> {
+    if t < 336 || t as usize + 104 * L > audio.len() {
+        return None;
+    }
+    let (mut channel, fraction, _) = frozen(audio, c, t);
+    let bank = make_frames(audio, t, c.freq, c.sigma, lim, true)?;
+    let mut out = vec![];
+    if fraction < 0.12 {
+        channel
+            .gain
+            .fill((8. * c.score / N as f32).sqrt().clamp(1., 3.));
+    }
+    out.push(soft(&bank[2], &channel, &[0; 174]).0);
+    Some(out)
+}
+
+// Refit against the actual target waveform. Recompute even when a solver
+// returns a cached word. Missing data or deadline expiration fail closed.
+pub(in super::super) fn mixed_fit(
+    audio: &[f32],
+    t: i32,
+    hz: f32,
+    sigma: f32,
+    w: &Word,
+    lim: Option<Instant>,
+) -> Option<(f32, f32, i32, f32)> {
+    let rows = frames(audio, t, hz, sigma, lim)?;
+    let f = fit(&rows, w);
+    let (_, info) = soft(&rows[f.idx], &f, w);
+    Some((
+        f.score,
+        info,
+        t + (f.idx as i32 - 2) * 24,
+        hz + (f.bin as f32 - 3.) * 0.025,
+    ))
+}
+
+// Flat fading limit. Synchronization, frequency, phase, and gain are
+// selected from marginal evidence without any tentative payload. Keep
+// these estimates frozen when comparing a list of competing words.
+fn steady_channel(fs: &[Vec<Row>], coarse: &Fit) -> (Fit, f32) {
+    let (mut best, mut ev) = optimize(fs, coarse);
+    for step in 0..4 {
+        let anchor = channel_copy(&best);
+        for j in -2i32..=2 {
+            let mut trial = channel_copy(&anchor);
+            match step {
+                0 => trial
+                    .gain
+                    .fill((anchor.gain[0] + 0.14 * j as f32).clamp(1.05, 1.9)),
+                1 => {
+                    trial.idx = (anchor.idx as i32 + j).clamp(0, 4) as usize;
+                    trial.phase +=
+                        TAU * 1.5 * 24. * (trial.idx as f32 - anchor.idx as f32) / L as f32;
+                }
+                2 => trial.bin = (anchor.bin as i32 + j).clamp(0, 6) as usize,
+                _ => trial.phase += 0.09 * j as f32,
+            }
+            let score = evidence(&fs[trial.idx], &trial);
+            if score > ev {
+                best = trial;
+                ev = score
+            }
+        }
+    }
+    (best, ev)
+}
+
+// Conditional mean of the received signal at each Gaussian edge. The
+// backwards sweep uses only synchronization and the forward path sums.
+// No word, including the prospective winner, participates in the fit.
+fn levels(p: &Observation, f: &Fit) -> [f32; N] {
+    let pilot = tones(&[0; 174]);
+    let mut prob = [0.; 4];
+    prob[pilot[N - 1]] = 1.;
+    let mut level = [0.; N + 1];
+    level[N] = p.cost[N][4 * pilot[N - 1]];
+    for i in (1..N).rev() {
+        let mut prev = [0.; 4];
+        for (j, &pj) in prob.iter().enumerate() {
+            if pj == 0. {
+                continue;
+            }
+            for (k, pk) in prev.iter_mut().enumerate() {
+                if (i - 1) % 33 < 4 && k != pilot[i - 1] {
+                    continue;
+                }
+                let cost = p.cost[i][4 * k + j];
+                let weight = pj * (p.y[i - 1][k] + cost - p.y[i][j]).exp();
+                *pk += weight;
+                level[i] += cost * weight;
+            }
+        }
+        prob = prev;
+    }
+    level[0] = p.cost[0][pilot[0]];
+    for (i, x) in level.iter_mut().enumerate() {
+        *x /= 0.5 * (f.gain[i.saturating_sub(1)] + f.gain[i.min(N - 1)]);
+    }
+    std::array::from_fn(|i| 0.5 * (level[i] + level[i + 1]))
+}
+
+fn envelope(fs: &[Vec<Row>], flat: &Fit, plane: &Observation, ev: f32) -> (Observation, f32) {
+    let mut fit = channel_copy(flat);
+    let mut best = ev;
+    let mut current = None;
+    for _ in 0..3 {
+        let z = levels(current.as_ref().unwrap_or(plane), &fit);
+        let mean = z.iter().sum::<f32>() / N as f32;
+        let mut peak = 0.;
+        let mut trial = channel_copy(&fit);
+        for basis in &frame_fit::basis().envelope {
+            let [a, b] = basis
+                .each_ref()
+                .map(|v| v.iter().zip(z).map(|(x, y)| x * y).sum::<f32>());
+            if a * a + b * b > peak {
+                peak = a * a + b * b;
+                trial.gain =
+                    std::array::from_fn(|i| (mean + a * basis[0][i] + b * basis[1][i]).max(0.05));
+            }
+        }
+        let v = evidence(&fs[trial.idx], &trial);
+        if !v.is_finite() || v <= best {
+            break;
+        }
+        best = v;
+        fit = trial;
+        current = Some(observation(&fs[fit.idx], &fit));
+    }
+    (
+        current.unwrap_or_else(|| observation(&fs[fit.idx], &fit)),
+        best - ev,
+    )
+}
+
+// Use the existing log-likelihood cost for scanning the envelope basis.
+fn supports_relaxation(gain: f32, info: f32, floor: f32, gap: f32, required: f32) -> bool {
+    gain.is_finite()
+        && (gain <= 5. || (info.is_finite() && info >= floor && gap.is_finite() && gap >= required))
+}
+
+// Existing frozen distribution of prefix and suffix lengths only.
+// Clip to a few bits. It can never compensate for missing signal energy.
+fn shape(w: &Word) -> f32 {
+    subcode::weight(w).map_or(0., |n| ((n - 6.) / std::f32::consts::LN_2).clamp(-4., 5.))
+}
+fn needed(cq: bool, msg: &str) -> f32 {
+    if cq {
+        55.
+    } else if msg.ends_with(" RR73") || msg.ends_with(" RRR") || msg.ends_with(" 73") {
+        68.
+    } else {
+        76.
+    }
+}
+
+// CQ retries search both call and grid. Their lead on the unweighted
+// observation must be at least as large as for a numeric report.
+// Numeric reports have more free bits than acknowledgements. If the
+// call-shape support is below the paired-retry threshold, require a
+// clear payload margin or the full ten-bit lead over competitors.
+fn clear_separation(
+    retry: bool,
+    cq: bool,
+    report: bool,
+    boost: f32,
+    margin: f32,
+    gap: f32,
+    raw_gap: f32,
+) -> bool {
+    let raw_floor = if report || cq { 4. } else { 2. };
+    let min_margin = if report && boost < 3. { 0.4 } else { 0.25 };
+    (!retry || raw_gap >= raw_floor) && (margin >= min_margin || gap >= 10.)
+}
+
+type Choice = (f32, Word, u16, f32, String);
+type Hit = (Word, f32, i32, f32);
+
+pub(in super::super) struct SteadyTrial {
+    pub(in super::super) ev: f32,
+    pub(in super::super) hz: f32,
+    t: i32,
+    fs: Vec<Vec<Row>>,
+    plane: Observation,
+    flat: Fit,
+    all: Vec<Choice>,
+}
+impl SteadyTrial {
+    pub(in super::super) fn run(mut self, cq_only: bool, limit: Instant) -> Option<Hit> {
+        if Instant::now() >= limit {
+            return None;
+        }
+        let mut choices = if self.ev < 25. {
+            subcode::hypotheses(&self.plane.d, cq_only, Some(limit), true)
+        } else {
+            vec![]
+        };
+        choices.extend(subcode::marginal(&self.plane.d, cq_only, limit));
+        for (word, field, _, margin, msg) in choices {
+            let fixed = self.plane.info(&word);
+            if !fixed.is_finite() {
+                continue;
+            }
+            if let Some(old) = self.all.iter_mut().find(|x| x.1 == word) {
+                old.3 = old.3.max(margin);
+            } else {
+                self.all.push((fixed, word, field, margin, msg))
+            }
+        }
+        if Instant::now() >= limit {
+            return None;
+        }
+        self.check(limit, true)
+    }
+}
+pub(in super::super) fn steady(
+    audio: &[f32],
+    t: i32,
+    c: &Carrier,
+    cq_only: bool,
+    limit: Instant,
+    retry: &mut Option<SteadyTrial>,
+) -> Option<Hit> {
+    let lim = Some(limit);
+    let phase = (c.phase as f64
+        + std::f64::consts::TAU * c.freq as f64 * (t - 336) as f64 / 12000.)
+        % std::f64::consts::TAU;
+    let initial = Fit {
+        score: 0.,
+        idx: 2,
+        bin: 3,
+        phase: phase as f32,
+        gain: [1.36; N],
+    };
+    let center = make_frames(audio, t, c.freq, c.sigma, lim, true)?;
+    let rough = evidence(&center[2], &initial);
+    if !rough.is_finite() || rough < 11. {
+        return None;
+    }
+    let fs = frames(audio, t, c.freq, c.sigma, lim)?;
+    let (f, ev) = steady_channel(&fs, &initial);
+    if ev < 18. || !ev.is_finite() || Instant::now() >= limit {
+        return None;
+    }
+    let plane = observation(&fs[f.idx], &f);
+    if ev < 25. {
+        *retry = Some(SteadyTrial {
+            ev,
+            hz: c.freq,
+            t,
+            fs,
+            plane,
+            flat: f,
+            all: vec![],
+        });
+        return None;
+    }
+    let blind = |w: &Word| plane.info(w);
+    let d = plane.d;
+    let mut all = Vec::new();
+    // Marginal log costs and centered probabilities induce different
+    // reliability orderings. They use one observation, not two votes.
+    let posterior = d.map(|r| {
+        let total = sum(r);
+        r.map(|v| (v - total).exp() - 0.25)
+    });
+    for bank in [&d, &posterior] {
+        for (word, field, _, margin, msg) in subcode::hypotheses(bank, cq_only, lim, true) {
+            let fixed = blind(&word);
+            if !fixed.is_finite() {
+                continue;
+            }
+            if let Some(old) = all
+                .iter_mut()
+                .find(|x: &&mut (f32, Word, u16, f32, String)| x.1 == word)
+            {
+                old.3 = old.3.max(margin);
+            } else {
+                all.push((fixed, word, field, margin, msg));
+            }
+        }
+        if all.iter().any(|x| x.0 >= 76.) || Instant::now() >= limit {
+            break;
+        }
+    }
+    let mut task = SteadyTrial {
+        ev,
+        hz: c.freq,
+        t,
+        fs,
+        plane,
+        flat: f,
+        all,
+    };
+    let result = task.check(limit, false);
+    if result.is_none() && Instant::now() < limit {
+        *retry = Some(task);
+    }
+    result
+}
+impl SteadyTrial {
+    fn check(&mut self, limit: Instant, extra: bool) -> Option<Hit> {
+        let Self {
+            hz,
+            t,
+            ev,
+            fs,
+            plane,
+            flat,
+            all,
+        } = self;
+        let (hz, t, ev) = (*hz, *t, *ev);
+        let lim = Some(limit);
+        let d = plane.d;
+        let blind = |w: &Word| plane.info(w);
+        let rank = |x: &(f32, Word, u16, f32, String)| x.0 + shape(&x.1) - needed(x.2 == 0, &x.4);
+        all.sort_by(|a, b| rank(b).total_cmp(&rank(a)));
+        let &(high, w, field, margin, ref msg) = all.first()?;
+        let cq = field == 0;
+        let boost = shape(&w);
+        let common = extra && subcode::supported(&w, cq);
+        let paired = common && !cq && boost >= 3. && margin >= 0.25;
+        let original_floor = needed(cq, msg) - boost;
+        let floor = original_floor - if paired { 4. } else { 0. };
+        let report = !cq && subcode::numeric_report(&w);
+        let numeric = extra && report;
+        let matched = fit(fs, &w);
+        let (post, info) = soft(&fs[matched.idx], &matched, &w);
+        // More free report bits mean more competitors than a closing
+        // field. If the frozen channel is marginal, the waveform refit
+        // must clear the unrelaxed threshold by two full bits.
+        if high < floor
+            || (numeric && high < original_floor && info < original_floor + 2.)
+            || !info.is_finite()
+            || info < floor - 1.
+            || matched.score < if cq { 66. } else { 77. }
+            || !matched.score.is_finite()
+            || margin < 0.10
+            || Instant::now() >= limit
+        {
+            return None;
+        }
+        // Compare other message classes using their own number of free bits.
+        if all
+            .iter()
+            .skip(1)
+            .any(|x| rank(&all[0]) - rank(x) < 6. && (x.2 == 0) != cq)
+        {
+            return None;
+        }
+        let mut rivals = all
+            .iter()
+            .skip(1)
+            .filter(|x| (x.2 == 0) == cq)
+            .map(|x| x.1)
+            .collect::<Vec<Word>>();
+        if cq {
+            rivals.extend(subcode::cq_alternatives(&d, &w, lim));
+            rivals.extend(subcode::cq_alternatives(&post, &w, lim));
+        } else {
+            subcode::steady_lists(&d, &post, &w, &mut rivals, limit, field)?;
+        }
+        let mut gap = 150f32;
+        let mut lead = 150f32;
+        let mut raw_gap = 150f32;
+        for &other in &rivals {
+            if Instant::now() >= limit {
+                return None;
+            }
+            if other == w {
+                continue;
+            }
+            let alt = blind(&other);
+            raw_gap = raw_gap.min(high - alt);
+            if extra && !subcode::standard(&other) {
+                continue;
+            }
+            gap = gap.min(high - alt + boost - shape(&other));
+            if alt > high - 25. {
+                lead = lead.min(matched.score - fit(fs, &other).score)
+            }
+        }
+        let (min_gap, min_lead) = if paired {
+            (5.5, 1.)
+        } else if common && cq && margin >= 0.4 {
+            (5.5, 2.)
+        } else {
+            (7.5, 2.)
+        };
+        if gap >= 150.
+            || gap < min_gap
+            || lead < min_lead
+            || !clear_separation(extra, cq, report, boost, margin, gap, raw_gap)
+            || (extra && !common && (gap < 12. || raw_gap < 5. || high < floor + 3.))
+            || Instant::now() >= limit
+        {
+            return None;
+        }
+        // Only the paired retry may relax the usual two-unit lead over
+        // a rival waveform. Under fading, require the same information
+        // gap from the signal itself, without a call-shape bonus.
+        if extra && paired && lead < 2. {
+            let (fading, gain) = envelope(fs, flat, plane, ev);
+            let alt = fading.info(&w);
+            let mut separation = f32::INFINITY;
+            if gain > 5. {
+                for other in &rivals {
+                    if *other != w && subcode::standard(other) {
+                        separation = separation.min(alt - fading.info(other));
+                    }
+                }
+            }
+            let keep = supports_relaxation(gain, alt, floor, separation, min_gap);
+            if !keep || Instant::now() >= limit {
+                return None;
+            }
+        }
+        Some((
+            w,
+            matched.score,
+            t + 24 * (matched.idx as i32 - 2),
+            hz + 0.025 * (matched.bin as f32 - 3.),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod observation_tests {
+    use super::*;
+    #[test]
+    fn pilots_and_path_cost_do_not_depend_on_trial_order() {
+        let frame: Vec<Row> = (0..104)
+            .map(|i| {
+                std::array::from_fn(|j| {
+                    C::new(((i * 7 + j * 11) as f32).sin(), ((i * 5 + j) as f32).cos())
+                })
+            })
+            .collect();
+        let f = Fit {
+            idx: 0,
+            bin: 2,
+            phase: 0.4,
+            score: 0.,
+            gain: [1.5; N],
+        };
+        let p = observation(&frame, &f);
+        for w in [[0; 174], [1; 174], std::array::from_fn(|i| (i % 2) as u8)] {
+            let a = tones(&w);
+            for (i, &tone) in a.iter().enumerate() {
+                if i % 33 < 4 {
+                    assert_eq!(tone, tones(&[0; 174])[i]);
+                }
+            }
+            let mut y = p.y[0];
+            let mut loss = 0.;
+            for i in 1..N {
+                let next: [f32; 4] = std::array::from_fn(|j| {
+                    sum(std::array::from_fn(|k| {
+                        let penalty = if (i - 1) % 33 < 4 && a[i - 1] != k {
+                            -1e4
+                        } else {
+                            0.
+                        };
+                        y[k] + penalty + p.cost[i][k * 4 + j]
+                    }))
+                });
+                loss += next[a[i]] - y[a[i - 1]] - p.cost[i][a[i - 1] * 4 + a[i]];
+                y = next;
+            }
+            assert_eq!(
+                p.info(&w).to_bits(),
+                (174. - loss / std::f32::consts::LN_2).to_bits()
+            );
+        }
+    }
+    #[test]
+    fn blind_gain_resolves_modulation_but_not_constant_energy() {
+        let f = Fit {
+            idx: 0,
+            bin: 3,
+            phase: 0.,
+            score: 0.,
+            gain: [1.4; N],
+        };
+        for depth in [0., 1.] {
+            // A common edge value makes all unknown tones equiprobable.
+            let frame: Vec<Row> = (0..=N)
+                .map(|i| [C::new(1.4 + depth * (TAU * 0.048 * 0.5 * i as f32).cos(), 0.); 16])
+                .collect();
+            let e = evidence(&frame, &f);
+            let p = observation(&frame, &f);
+            let z = levels(&p, &f);
+            assert!((z[0] - 1.4 - depth).abs() < 0.01);
+            let (_, increase) = envelope(&[frame], &f, &p, e);
+            if depth == 0. {
+                assert!(increase < 0.01)
+            } else {
+                assert!(increase > 5.)
+            }
+        }
+    }
+    #[test]
+    fn weak_report_and_cq_require_signal_separation() {
+        // Shape weighting cannot stand in for the unweighted retry gap.
+        assert!(!clear_separation(true, true, false, 5., 0.6, 11., 3.5));
+        assert!(clear_separation(true, true, false, 0., 0.6, 8., 4.));
+        assert!(clear_separation(true, false, false, 0., 0.6, 8., 2.));
+        assert!(!clear_separation(false, false, true, 1., 0.33, 8., 9.));
+        assert!(clear_separation(false, false, true, 1., 0.4, 8., 9.));
+        assert!(clear_separation(false, false, true, 1., 0.33, 10., 9.));
+        assert!(clear_separation(false, false, true, 3., 0.33, 8., 9.));
+    }
+
+    #[test]
+    fn no_prior_bonus_for_ambiguous_fading_rivals() {
+        assert!(supports_relaxation(0., 68., 60., 1., 5.5));
+        assert!(supports_relaxation(12., 68., 60., 6., 5.5));
+        assert!(!supports_relaxation(12., 68., 60., 4., 5.5));
+        assert!(!supports_relaxation(12., 59., 60., 6., 5.5));
+        assert!(!supports_relaxation(12., 68., 60., f32::INFINITY, 5.5));
     }
 }

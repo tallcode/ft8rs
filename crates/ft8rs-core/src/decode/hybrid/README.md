@@ -2,7 +2,7 @@
 
 Select `DecodeProfile::Hybrid` through the [stream facade](../../stream/profile.rs).
 The mode selects the coordinator. [FT8](mod.rs) runs cooperating workers.
-[FT4](../../stream/ft4.rs) runs a sequence of passes over a single slot.
+[FT4](ft4.rs) runs ordered stages with a slot-local candidate pool.
 FT4 supports an optional [specialist receiver](../experiment/README.md)
 through `hybrid_experiment`, which defaults to `false` and is ignored in FT8.
 
@@ -21,6 +21,43 @@ through `hybrid_experiment`, which defaults to `false` and is ignored in FT8.
 - Keep provenance separate from message text and UDP payloads. Preserve
   unknown provenance. `Experiment` is rendered as `exp` in the receive log.
   Measure message delivery separately from worker completion.
+
+## Optional callsign checks
+
+[Callsign admission](callsign/mod.rs) belongs to the delivery view in
+both FT8 and FT4 Hybrid. Use the same `hybrid_callsign_filter` setting
+regardless of NN or `hybrid_experiment`. The default is off. The GUI
+retains the selection across modes. Each decoder session owns its own
+filter and [recent callsigns](callsign/recent.rs).
+
+Use the same [CTY reader](callsign/prefix.rs) for availability and session
+creation. Ignore exact callsign overrides. Require the entire file to parse
+before enabling. With the setting off or the table unavailable, skip the
+check. Even a valid table may omit unusual prefixes. Track rejected correct
+messages separately from suppressed errors.
+
+Check both fields before learning. A rejected observation must reserve
+no duplicate position. A late ordinary copy can still refresh memory
+before deduplication. Keep at most 1,000 distinct calls per session.
+Only a structurally valid, native `Regular` observation can add or refresh
+a field. Recheck the complete codeword and compare each field with the
+same position unpacked without a hash book. Other sources only look up
+exact fields after the basic check. A match skips the extended format
+and prefix checks for that field alone.
+
+- FT8 uses the 79 tones and the reported source. Both N41 and N50 call
+  `Delivery::offer` before forwarding rows to the caller or supervisor.
+  A history template with no tones cannot teach a call. Keep the existing
+  evidence confidence rules for ordinary Plus results.
+- FT4 uses the native 174-bit codeword. Read the type from the descrambled
+  payload. The public 79-tone field is empty in FT4. For known AP steps,
+  inspect only fields that were not supplied. Keep JTDX provenance
+  `Unknown` when no AP step is exposed. Unknown, retry, cancellation
+  and experimental results cannot teach calls.
+
+Never infer unknown AP positions or treat free text as callsigns.
+Keep filter state out of native AP, callsign books, checkpoints, cancellation
+seeds and independent evidence. Discard the list when the session ends.
 
 ## FT8
 
@@ -41,30 +78,6 @@ The default combines the traditional algorithms, JTDX OSD and the two
 first-pass candidate searches. A local v5 model enables the two neural paths.
 Both FT8 configurations keep waveform recovery and its terminal jobs off.
 The field receiver can produce `Experiment` rows in both.
-
-### Optional callsign checks
-
-[Callsign admission](callsign/mod.rs) belongs to the delivery view. Both N41
-and N50 use `Delivery::offer` before forwarding to callers or a supervisor.
-A rejected observation must reserve no duplicate position. The independent
-evidence path keeps its original confidence rules, including for Plus native
-ordinary results whose source is now visible. Never change a checkpoint,
-worker cancellation seed or AP history based on this setting.
-
-Use the same [CTY reader](callsign/prefix.rs) for availability and session
-creation. Ignore exact callsign overrides. Require the entire file to parse
-before enabling. Do not guess unknown AP positions or parse free text as
-callsigns. Always retain the distinction between a complete received word and
-a history template with no tones.
-
-[Recent callsigns](callsign/recent.rs) live inside the optional delivery
-filter. Keep this memory across slot resets and discard it with the session.
-Only complete, directly encoded fields from a structurally valid `Regular`
-row can add or refresh entries. Recheck the codeword and unpack without a
-hash book. Update before duplicate detection so late ordinary copies count.
-Other sources only look up exact fields after the basic check. A match skips
-the extended shape and prefix tests for that field alone. Do not export this
-state to AP, worker checkpoints, cancellation or independent evidence.
 
 ### FT8 delivery and annotation
 
@@ -95,32 +108,65 @@ No second publication follows a change in the offline representative.
 
 ## FT4
 
-The [FT4 session](../../stream/ft4.rs) decodes at the final stage of a
-7.5-second slot (90,000 samples at 12 kHz). The FT8 early stages do no
-work here. Keep the following order.
+The [FT4 session](../../stream/ft4.rs) dispatches a 7.5-second slot
+(90,000 samples at 12 kHz) at N50. The [receiver](ft4.rs) owns three
+persistent decoders. Each call starts fresh observations, caches and
+delivery state. FT8 early passes, the peer ledger and A7 history do not
+participate.
 
-1. Run WSJT-X, JTDX without AGC, then JTDX with AGC. Keep each original
-   codeword and measurement available internally. Emit the first occurrence
-   of each exact message string in the slot.
-2. When `wsjtx_plus_candidate_retry` permits it, run the
-   [Plus late-window retry](../lib_wsjtx_plus/ft4.rs).
-3. [Hybrid recovery](ft4.rs) can subtract each distinct native codeword
-   once from a private copy when `hybrid_sic` is enabled, then run WSJT-X
-   and JTDX on that residual. Additional shifted-window searches use the
-   retry switch and restore DT to the original slot origin.
-4. With `hybrid_experiment`, run the [FT4 specialist](../experiment/ft4.rs)
-   on the input and, when available, the native residual. Tracking may also
-   refine the frequency of the first reported native row in step 1. Only
-   the callback copy receives that frequency and `Experiment` provenance.
-   Cancellation retains the original hit. The same switch enables
-   [waveform checks](../experiment/ft4/trial.rs) for weak shifted-window
-   and drift retries. Keep DT relative to the supplied samples and retain
-   the original retry provenance when publishing an accepted hit.
-   Pass the frequencies of supported linear drift trials to the coherent
-   receiver to avoid a second recovery on the same channel. Keep those
-   frequencies local to the slot and separate from native observations.
+### Native stages and candidate identity
 
-A supplied recovery deadline limits optional work. The FT4 coordinator
-checks it between passes and during recovery, leaving native searches intact.
-The FT8 peer ledger, A7 history and per-direction cancellation limits belong
-to FT8 only.
+The [native adapter](ft4/native.rs) drives each receiver in its original
+candidate and AP order. Each round publishes a scan to the
+[pool](../experiment/ft4/pool.rs) and freezes the spectrum for that round.
+Subtraction affects the next scan. Only the owning decoder unpacks a word
+with its native callsign book, applies native display rules, counts its
+DT observation and updates its history.
+An internal hit may produce several rows or duplicate an earlier message.
+
+| Data | Scope and reuse |
+|---|---|
+| Scan | Detector, audio view and round describe its origin. A point is identified by scan ID and original rank. Do not compare scores across detectors. |
+| Detached scans | Append in delivery order and rebase the scan IDs. Preserve empty rounds, ranks and outcomes. An unvisited point stays unknown. |
+| [Channel samples](ft4/native/radio.rs) | Cache within one frozen FFT. Distinguish receiver family, coarse or fine scaling, and rounded mixer bin. |
+| [FEC results](ft4/native/solver.rs) | Match family, depth and proximity flags, exact soft-value bits and mask. Apply AP to a copy. Reuse only the numerical result, then perform admission in the requesting path. |
+
+### Ordering and isolation
+
+1. Run WSJT-X first. Deliver plain JTDX before JTDX with AGC. With
+   `hybrid_experiment` enabled, AGC can run concurrently from a clone of
+   its own pre-slot state. Commit the clone only after successful delivery.
+   Each JTDX path keeps its own timing history and callsign book.
+2. The caller emits the first accepted occurrence of each exact message
+   in that order. Run the [callsign check](#optional-callsign-checks) before
+   reserving the text. Keep all native hits for cancellation, including
+   rejected copies and duplicate text with distinct codewords.
+   Optional frequency tracking affects only the callback copy. A recovery
+   callback cannot supply a cancellation seed.
+3. [Recovery](ft4/recovery.rs) uses disposable pre-slot state and private
+   audio. Run the late window if `wsjtx_plus_candidate_retry` permits it.
+   With `hybrid_sic`, subtract each distinct native codeword once, then
+   run WSJT-X and JTDX on the completed residual using the caller's AGC
+   setting. Never publish a partial residual.
+4. The retry switch also enables independent shifted windows. Restore DT
+   to the slot origin before optional [waveform checks](../experiment/ft4/trial.rs).
+   Accepted window hits retain retry provenance. For parallel work, drain
+   each window's queue in plan order. The caller can deliver its first
+   ready row while later windows are still running.
+5. With `hybrid_experiment`, run linear drift recovery, coherent search
+   and quadratic drift recovery in order. Keep supported linear frequencies
+   as exclusions for the coherent transition retry. Then schedule the
+   [mixed searches](ft4/native/routes.rs) if depth, input and time permit.
+   The [specialist](../experiment/README.md#ft4) owns the additional DSP
+   and waveform checks. Only the caller makes the final delivery decision.
+
+### Time limits
+
+The supplied recovery deadline never shortens the native prefix. Check
+it between optional passes. A mixed search requires `ndepth >= 3` and
+at least 72,576 samples. Its soft limit is 1,050 ms from entry. With a
+caller deadline, also stop at the earlier of that deadline and 2,850 ms
+from the start of FT4 Hybrid processing. The last weak-signal retry always
+uses the 2,850 ms cutoff and has at most 100 ms of its own. Keep this
+allowance independent of time spent in earlier stages. In-flight operations
+can finish later. Record callback times separately from worker completion.

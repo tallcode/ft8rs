@@ -148,7 +148,7 @@ impl Locale {
             "Exp. decoder" => "实验解码器",
             "Callsign check" => "呼号校验",
             "cty.dat missing or invalid" => "cty.dat 缺失或损坏",
-            "Check callsign format and prefixes. Some special callsigns may be hidden." => "校验呼号格式和前缀，可能过滤部分特殊呼号。",
+            "FT8 and FT4 Hybrid share this callsign format and prefix check. It may hide some special callsigns." => "FT8 和 FT4 的 Hybrid 共用此开关。校验呼号格式和前缀时，可能过滤部分特殊呼号。",
             "Neural network" => "神经网络（NN）",
             "Model source" => "模型来源",
             "Download models" => "下载模型",

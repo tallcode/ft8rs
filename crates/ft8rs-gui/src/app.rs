@@ -301,8 +301,8 @@ impl Ft8rsApp {
             self.error = Some("DX requires a target callsign.".to_string());
             return; // would be invalid; leave the running session as-is
         }
-        // Quick menu switches bypass the settings panel. Recheck when
-        // entering FT8 Hybrid with a saved preference, even during capture.
+        // Quick menu switches bypass the settings panel. Recheck saved
+        // Hybrid options for the selected mode, even during capture.
         if self.monitor.submitted_state.as_ref().is_some_and(|state| {
             state.config.mode != self.preferences.mode
                 || state.config.profile != self.preferences.profile

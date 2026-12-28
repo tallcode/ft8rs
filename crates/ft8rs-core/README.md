@@ -48,12 +48,21 @@ native library search paths (normally discovered through `pkg-config`).
 
 Use one `ProfileStreamDecodeSession` per stream. Supply 90,000 mono samples
 at 12 kHz per 7.5-second UTC slot. FT4 supports WSJT-X, WSJT-X+, JTDX and Hybrid.
-The FT4-only `hybrid_experiment` field enables coherent weak-signal recovery,
-searches for stations masked by stronger signals and compensation for linear
-and quadratic frequency drift in Hybrid. Weak retries can account for slow
-and fast fading together. The branch checks ambiguous CQ messages and
-numeric reports against the received waveform. Results marked `Experiment` include
-messages for which the experimental branch refined only the frequency.
+Hybrid keeps a candidate pool for one slot and separate WSJT-X and JTDX
+histories. It delivers native messages in WSJT-X, JTDX without AGC, then
+JTDX with AGC order. Parallel recovery windows keep their prescribed order.
+Only the first accepted occurrence of each exact message reaches the
+callback. The [optional callsign check](#optional-hybrid-callsign-check)
+works with or without FT4 experimental recovery.
+
+Set `hybrid_experiment: true` to enable the optional FT4 Hybrid receiver.
+It defaults to off. It searches for signals masked by stronger stations,
+compensates for linear and quadratic drift and combines coherent observations
+with native demodulation or error correction. It checks ambiguous candidates
+against the received waveform. An `Experiment` result can be a new decode
+or an existing one with a refined frequency and unchanged text, SNR and DT.
+Optional retries have time limits even on file input.
+
 FT4 does not support DX. Check `mode.supports(profile)` before creating a
 session. Select a new session when changing modes. A time such as `120007.5`
 starts on a half second. Advance by one slot with `time.add_slots(DecodeMode::Ft4, 1)`
@@ -111,25 +120,31 @@ optional computation does not change callbacks or feed receiver history.
 If a matching complete word follows a history placeholder at the same
 position, offline annotation prefers the complete word.
 
-## Optional FT8 Hybrid callsign check
+## Optional Hybrid callsign check
 
-Set `StreamDecodeConfig.hybrid_callsign_filter` to `true` to filter before
-delivery. It defaults to `false`, including when reading older configurations.
-Only FT8 Hybrid checks this option. Both traditional and NN reception support
-it. Call `ft8rs::stream::validation::validate_local_cty()` to check availability.
-The session loads `cty.dat` beside the executable at creation. Missing or
-invalid data leaves filtering off. Recreate the session to reload the file.
+Set `StreamDecodeConfig.hybrid_callsign_filter` to `true` for FT8 or FT4
+Hybrid. The setting defaults to `false`, including in older configurations.
+It is independent of `hybrid_nn_model` and `hybrid_experiment`. Other profiles
+ignore it. Call `ft8rs::stream::validation::validate_local_cty()` to check
+availability. The session loads `cty.dat` beside the executable at creation.
+Missing or invalid data leaves filtering off. Recreate the session to reload
+the file.
 
-The check screens ordinary decodes for malformed callsigns and checks
-other calls against a prefix table. It remembers up to 1,000 distinct
-callsigns seen directly in ordinary decodes for the lifetime of the session.
-An exact match satisfies the extended format and prefix checks for that
-field only. A hash expansion cannot teach a callsign. Start a new session
-when changing source or dial. Unusual calls can be lost. Rejected
-copies do not reserve a display position. A later valid decode can still
-produce the first callback. Explicit ordinary Plus results carry
-`StreamDecodeProvenance::Regular` in either setting. Missing provenance stays
-unknown. This does not change the evidence used for recovery.
+The check runs before delivery deduplication. It screens ordinary decodes
+for malformed callsigns and applies extended format and prefix checks to
+other sources. It can reject real stations with unusual callsigns. A rejected
+copy leaves the first callback available to a later valid decode. Recovery
+still uses the original observations.
+
+The filter remembers up to 1,000 distinct callsigns per session. Only
+directly encoded fields from verified native `StreamDecodeProvenance::Regular`
+messages can update this list. FT4 uses the internal codeword to identify
+the message type. For known AP passes, the filter checks the callsigns
+the decoder had to recover. A hash expansion, unknown source or recovery
+result cannot teach a callsign. An exact match satisfies the extended
+checks for that field alone. Start a fresh session when changing modes,
+sources or dial frequency. Explicit ordinary FT8 Plus results carry
+`StreamDecodeProvenance::Regular` in either setting.
 
 ## Optional FT8 Hybrid neural recovery
 

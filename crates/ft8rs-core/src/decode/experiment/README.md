@@ -56,8 +56,14 @@ screener is optional and can be repaired while the stream is active. Keep
 
 ## FT4
 
-The [FT4 session](../../stream/ft4.rs) processes a 7.5 s slot in one stage
-(90,000 samples at 12 kHz). Hybrid calls the receiver at three points.
+The [Hybrid callsign check](../hybrid/README.md#optional-callsign-checks)
+is independent of `hybrid_experiment`. Leave it to the delivery layer.
+Supplemental results cannot add or refresh remembered callsigns.
+
+The [FT4 session](../../stream/ft4.rs) processes a 7.5 s slot at N50
+(90,000 samples at 12 kHz). Both FT4 Hybrid configurations use the
+[slot-local pool](ft4/pool.rs). The following searches and checks require
+`hybrid_experiment`, which defaults to off.
 
 1. **Frequency tracking during publication.** For a previously unseen
    native message, [tracking](ft4/tracking.rs) uses the original codeword
@@ -72,11 +78,22 @@ The [FT4 session](../../stream/ft4.rs) processes a 7.5 s slot in one stage
    native carrier overlaps the retry. The same module checks weak drift
    hits on the corresponding compensated samples.
 3. **Supplemental recovery.** After the ordinary retries,
-   [FT4 Hybrid](../hybrid/ft4.rs) runs linear [drift compensation](ft4.rs),
+   [FT4 Hybrid](../hybrid/ft4/recovery.rs) runs linear [drift compensation](ft4.rs),
    [coherent acquisition](ft4/coherent.rs) and quadratic compensation in
    that order, subject to the supplied deadline. Compensated views use
    isolated WSJT-X sessions. The quadratic pass prefers the native
    cancellation residual when available.
+4. **Mixed recovery.** [Hybrid](../hybrid/ft4/native/routes.rs) combines
+   coherent acquisition with selected native stages and retries weak
+   signals on the original audio. These results are terminal.
+
+### Coherent observations
+
+The [scheduler](ft4/coherent/schedule.rs) publishes separate coherent
+scans for the original and residual inputs. [Peak observations](ft4/coherent/flow.rs)
+bind the candidate, immutable audio view and carrier fit. Reuse the
+initial tone projections only within that observation. A peak at the
+same frequency on a different view requires its own measurement.
 
 The coherent search estimates timing and phase from four tones. It tries
 isolated carriers first, then nearby signals on a native residual when
@@ -94,7 +111,7 @@ before choosing a message. For fading signals it can fit a second modulation
 on the slow envelope. A bounded retry refines timing, carrier and phase with
 the envelope held fixed. It compares candidates both on that fixed channel
 and after fitting their waveforms. Linear drift recoveries exclude their
-channel from this final retry.
+channel from this transition retry.
 
 [Verification](ft4/coherent/verify.rs) compares ambiguous subcodes
 against [rival codewords](ft4/subcode/rivals.rs) using shared observations.
@@ -125,11 +142,52 @@ comparison as evidence against a hit.
 
 The initial search, residual search and deep search run in sequence.
 Each stage can distribute carriers across up to four workers with private
-callsign books. Only the caller checks channel occupancy in candidate
-order and publishes the ready prefix. FT4 deduplicates by message
-text within the slot. Its optional work checks the FT4 session deadline
-when supplied. The FT8 fallback and 30-second sender history apply only
-to FT8.
+callsign books. The caller applies occupancy checks in candidate order
+and publishes the ready prefix. FT4 deduplicates by message text within
+the slot. The FT8 fallback and 30-second sender history apply only to FT8.
+
+### Mixed recovery
+
+The [adapters](ft4/coherent/mix.rs) keep coherent soft values in their
+original precision and convert a copy for native FEC. Preserve all 174
+bits in transmitted order. A blind attempt precedes any field hints.
+Where enabled, hints constrain public CQ or closing fields on a private
+copy. With `lapcqonly`, only CQ hints are eligible.
+
+| View | Processing after coherent alignment |
+|---|---|
+| Quadratic compensation of the original slot | Try JTDX channel extraction and WSJT-X demodulation, then direct or fade-weighted tone likelihoods and transition likelihoods. A nearby native scan point can authorize deeper search. |
+| Native cancellation residual | Reuse the coherent scan, extract and demodulate with WSJT-X, and verify a proposed word on both the residual and the original slot. |
+| Original slot | Reuse the coherent scan for transition likelihoods and the weak-signal search below. |
+
+The mixed routes can use either native FEC solver without changing its
+session. Check CRC, unpack and re-encode the full word, including the
+supported alternative RR73 representation. Verify the waveform on the
+target view. No successful retry feeds the native AP schedule, callsign
+book or cancellation list.
+
+### Weak-signal retry
+
+With AP and `ncontest < 6`, `steady` examines unoccupied peaks from the
+original acquisition. It estimates a flat channel without a proposed
+payload. Score competing standard messages on that frozen channel and
+check the full waveform again after fitting. `Pending::finish` revisits
+up to three remaining candidates in evidence order under the
+[mixed search time limits](../hybrid/README.md#time-limits).
+
+For CQ and numeric reports, require the retry to lead its competitors
+by at least four bits on the original observation, before callsign
+shape weighting. The remaining message classes require two bits.
+A numeric report with little call-shape support must have a clear
+payload margin or a lead of at least ten bits over competing words.
+This applies to the first steady-channel pass as well as its retry.
+For a retry that depends on a relaxed waveform lead, the
+[transition verifier](ft4/coherent/verify/edges.rs) estimates the envelope
+from synchronization constraints and tone probabilities without choosing
+a payload. If the fading model clears the search penalty, the winner
+must still beat legal rivals on that same channel without any callsign
+weight. This check can veto the retry. It cannot select another message
+or supply independent evidence.
 
 ## Maintenance rules
 

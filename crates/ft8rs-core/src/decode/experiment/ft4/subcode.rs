@@ -91,14 +91,24 @@ fn flip<const N: usize>(a: &mut [u8; N], b: &[u8; N]) {
     }
 }
 fn basis(code: &Code, d: &[[f32; 4]; 87]) -> (Packed, Vec<Packed>) {
+    project::<false>(code, d)
+}
+fn project<const SUM: bool>(code: &Code, d: &[[f32; 4]; 87]) -> (Packed, Vec<Packed>) {
     let mut rows = code.rows.clone();
     let mut word = code.base;
     let mut choices = Vec::with_capacity(261);
     for (i, &[a, b, c, e]) in d.iter().enumerate() {
+        let pair = |x: f32, y: f32| {
+            if SUM {
+                x.max(y) + (-(x - y).abs()).exp().ln_1p()
+            } else {
+                x.max(y)
+            }
+        };
         for (kind, value) in [
-            c.max(e) - a.max(b),
-            b.max(c) - a.max(e),
-            b.max(e) - a.max(c),
+            pair(c, e) - pair(a, b),
+            pair(b, c) - pair(a, e),
+            pair(b, e) - pair(a, c),
         ]
         .into_iter()
         .enumerate()
@@ -138,7 +148,10 @@ fn basis(code: &Code, d: &[[f32; 4]; 87]) -> (Packed, Vec<Packed>) {
 // Score four adjacent symbols with one lookup. Do not count evidence
 // from the prescribed CQ or closing field toward the payload score.
 fn best_word(code: &Code, d: &[[f32; 4]; 87]) -> Option<(Bits, f32, f32)> {
-    let (word, rows) = basis(code, d);
+    search_basis::<false>(code, d)
+}
+fn search_basis<const SUM: bool>(code: &Code, d: &[[f32; 4]; 87]) -> Option<(Bits, f32, f32)> {
+    let (word, rows) = project::<SUM>(code, d);
     let mut table = [[0f32; 256]; 22];
     let mut energy = 0.;
     for (i, v) in d.iter().enumerate() {
@@ -252,7 +265,9 @@ impl Stability {
 }
 
 mod rivals;
-pub(super) use rivals::{add_rivals, extend, gap, opposition, standard, weight};
+pub(super) use rivals::{
+    add_rivals, extend, gap, opposition, standard, steady_lists, supported, weight,
+};
 
 pub(super) struct Candidate {
     pub msg: String,
@@ -489,5 +504,103 @@ mod report_tests {
             let w: Bits = encode174_91(&b).try_into().unwrap();
             assert_eq!(numeric_report(&w), is_report, "{last}");
         }
+    }
+}
+
+// Terminal search only. Keep the full- and narrow-report codebooks of
+// the first pass unchanged. Condition on the reply flag and high bits of
+// the 15-bit report. Both stations and the four low bits remain unknown.
+fn partitions() -> &'static [Code] {
+    static BOOK: OnceLock<Vec<Code>> = OnceLock::new();
+    BOOK.get_or_init(|| {
+        let parent = codes()
+            .iter()
+            .find(|c| c.suffix == NEGATIVE_REPORTS)
+            .unwrap();
+        let mut rows = parent.rows.clone();
+        rows.remove(56); // flag at bit 58
+        let mut book = Vec::new();
+        for high in [32416u16, 32400, 32432, 32448] {
+            for reply in [0, 1] {
+                let mut b = WHITE.map(|v| v - b'0');
+                b[76] ^= 1;
+                b[58] ^= reply;
+                for (i, v) in b[59..74].iter_mut().enumerate() {
+                    *v ^= ((high >> (14 - i)) & 1) as u8;
+                }
+                book.push(Code {
+                    suffix: REPORTS,
+                    base: encode174_91(&b).try_into().unwrap(),
+                    rows: rows.clone(),
+                    fixed: 29..35,
+                    threshold: parent.threshold,
+                });
+            }
+        }
+        book
+    })
+}
+// Alternative binary reliabilities order pivots only. Codeword scores
+// are always measured on the original four-tone observation.
+pub(super) fn marginal(
+    d: &[[f32; 4]; 87],
+    cq: bool,
+    limit: std::time::Instant,
+) -> Vec<(Bits, u16, f32, f32, String)> {
+    let mut out = vec![];
+    for code in partitions()
+        .iter()
+        .filter(|_| !cq)
+        .chain(codes().iter().filter(|c| !cq || c.suffix == 0))
+    {
+        if std::time::Instant::now() >= limit {
+            break;
+        }
+        let support = code_score(&d[code.fixed.clone()], &code.base[2 * code.fixed.start..]);
+        if support < 0. {
+            continue;
+        }
+        let Some((w, score, margin)) = search_basis::<true>(code, d) else {
+            continue;
+        };
+        if score < 7.8 || !standard(&w) || (code.suffix == REPORTS && !numeric_report(&w)) {
+            continue;
+        }
+        let b = std::array::from_fn::<_, 77, _>(|i| w[i] ^ (WHITE[i] - b'0'));
+        if let Some(msg) = packjt77::unpack77(&b, None) {
+            out.push((w, code.suffix, score, margin, msg));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod marginal_tests {
+    use super::*;
+    #[test]
+    fn flag_and_field_are_conditioned_but_no_station_is_fixed() {
+        assert_eq!(partitions().len(), 8);
+        for code in partitions() {
+            assert_eq!(code.rows.len(), 60);
+            assert!(code.rows.iter().all(|w| w[58..70].iter().all(|&x| x == 0)));
+        }
+        for suffix in ["-30", "R-23", "-12", "R-06", "+05", "R+08", "+16", "R+22"] {
+            let msg = format!("K1ABC G4ABC {suffix}");
+            let b = packjt77::pack77_strict(&msg).unwrap();
+            let scrambled = std::array::from_fn::<_, 77, _>(|i| b[i] ^ (WHITE[i] - b'0'));
+            let w: Bits = encode174_91(&scrambled).try_into().unwrap();
+            let code = partitions()
+                .iter()
+                .find(|c| c.base[58..70] == w[58..70])
+                .unwrap();
+            let d = std::array::from_fn(|i| {
+                let mut r = [-0.5; 4];
+                let k = (w[2 * i] * 2 + w[2 * i + 1]) as usize;
+                r[k ^ (k >> 1)] = 1.5;
+                r
+            });
+            assert_eq!(search_basis::<true>(code, &d).unwrap().0, w);
+        }
+        assert!(marginal(&[[0.; 4]; 87], false, std::time::Instant::now()).is_empty());
     }
 }

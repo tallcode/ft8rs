@@ -134,7 +134,11 @@ Cargo builds and application packages place `cty.dat` and its original
 come from WSJT-X revision `967c85a61`. Update both files together in
 `crates/ft8rs-core/`. The prefix table has SHA-256
 `43e0a8700fca086ba5aba4abcfc341ea6471238e3b51c1434d186d7c7d7dc04c`.
-Bundling this file does not enable callsign filtering.
+The [optional callsign check](USAGE.md#optional-callsign-check-for-hybrid)
+uses the same `hybrid_callsign_filter` preference for FT8 and FT4 Hybrid.
+It defaults to off. Test both modes with a valid table and with the check
+unavailable. Track valid messages rejected by the filter separately from
+incorrect messages it removes.
 
 On macOS:
 
@@ -372,7 +376,10 @@ body and UDP message field.
 
 Verify each affected mode separately. For FT4, check the 7.5 s UTC clock,
 half-second timestamps, shifted-window DT, duplicate suppression and live
-deadlines. Count a frequency correction on an existing message separately
+deadlines. Exercise [Hybrid](decoders/HYBRID.md#ft4) with and without the
+experimental decoder. Check candidate ranks after merging parallel scans,
+ordered callbacks, and isolation of the two JTDX histories. Count a
+frequency correction on an existing message separately
 from a newly recovered message. Verify that DX remains FT8-only. For shared
 changes, also check FT8 stage ordering and the first available callback.
 

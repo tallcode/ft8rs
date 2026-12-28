@@ -115,6 +115,10 @@ uses one JTDX partition. Results can vary with the callsign database.
 
 ### FT4 benchmarks
 
+These measurements predate the [shared FT4 Hybrid candidate pool](docs/decoders/HYBRID.md#ft4).
+The optional [FT4 Hybrid + exp](docs/decoders/HYBRID_EXP.md) setting
+remains off by default.
+
 #### Synthetic data test
 
 The 237 known FT4 signals include weak stations down to −21 dB, overlapping
@@ -224,6 +228,11 @@ font works, the GUI shows English with a notice. No additional fonts are bundled
 
 The GUI runs one instance per user; launching it again restores the existing
 window. Private decode worker processes remain independent.
+
+FT8 and FT4 Hybrid share one [Callsign check](docs/USAGE.md#optional-callsign-check-for-hybrid)
+in **Settings → Decode**. It defaults to off and works independently of
+NN and the FT4 experimental decoder. The check requires `cty.dat` beside
+the executable and may hide valid callsigns with unusual formats.
 
 The GUI monitors live audio; use the CLI for WAV files. Settings changes can be
 applied while listening. The Audio page shows the decoder input level and reports

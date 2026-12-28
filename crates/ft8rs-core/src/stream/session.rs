@@ -212,16 +212,16 @@ pub struct StreamDecodeConfig {
     pub dx_monitor_watchdog_ms: Option<u64>,
     /// Hybrid-only bounded cancellation. Pure upstream profiles ignore this.
     pub hybrid_sic: bool,
-    /// FT4 Hybrid only. FT8 ignores this field, including legacy saved values.
-    /// Enables coherent recovery through fading and drift.
-    /// It checks ambiguous CQ and report candidates against the audio
-    /// before publication. Native messages remain available.
+    /// Optional FT4 Hybrid recovery, disabled by default. FT8 ignores this field.
+    /// Enables drift tracking, coherent searches and bounded retries that
+    /// combine receiver stages. A native message with a refined frequency
+    /// also carries `Experiment` provenance. Its text, SNR and DT stay intact.
     pub hybrid_experiment: bool,
     /// Local ft8-nn v5 model for supplemental FT8 Hybrid reception.
     /// None (the default) selects traditional FT8 Hybrid without inference.
     #[serde(default)]
     pub hybrid_nn_model: Option<std::path::PathBuf>,
-    /// Opt in to callsign checks before FT8 Hybrid delivery. Requires a valid
+    /// Opt in to callsign checks before FT8 or FT4 Hybrid delivery. Requires a valid
     /// cty.dat beside the executable. Remembers up to 1,000 directly received
     /// ordinary callsigns per session. All other profiles ignore this flag.
     #[serde(default)]

@@ -56,8 +56,17 @@ pub(crate) fn compensate_drift(
 }
 
 mod coherent;
+pub(crate) mod pool;
+pub(crate) use coherent::{SYNC, WHITE};
+
+/// i3 and n3 in the systematic payload, before any display formatting.
+pub(crate) fn message_type(code: &[u8; 174]) -> (u8, u8) {
+    let field =
+        |start: usize| (start..start + 3).fold(0, |n, i| n * 2 + (code[i] ^ (WHITE[i] - b'0')));
+    (field(74), field(71))
+}
 mod cq;
-pub(crate) use coherent::recover;
+pub(crate) use coherent::{recover, SearchInput};
 mod subcode;
 mod tracking;
 pub(crate) use tracking::track;
@@ -84,3 +93,5 @@ fn tones(word: &[u8; 174]) -> [usize; 103] {
         b ^ (b >> 1)
     })
 }
+
+pub(crate) use coherent::mix;
