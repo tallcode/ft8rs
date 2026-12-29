@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 348" role="img" aria-labelledby="title description">
   <title id="title">Output rows from 42 FT4 recordings</title>
-  <desc id="description">WSJT-X 222, WSJT-X+ 225, JTDX 224, Hybrid 236, Hybrid + exp 247. Counts include unverified messages. External logs cover 172 messages.</desc>
+  <desc id="description">WSJT-X 222, WSJT-X+ 225, JTDX 224, Hybrid 236, Hybrid + exp 248. Counts include unverified messages. External logs cover 172 messages.</desc>
   <style>
     text { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif; fill: #243342; }
     .label { text-anchor: end; font-size: 17px; font-weight: 600; }
@@ -18,7 +18,7 @@
     <rect x="150" y="84" width="337.5" height="34" rx="6" fill="#2563eb" />
     <rect x="150" y="136" width="336" height="34" rx="6" fill="#7e96a6" />
     <rect x="150" y="188" width="354" height="34" rx="6" fill="#247a86" />
-    <rect x="150" y="240" width="370.5" height="34" rx="6" fill="#d45e34" />
+    <rect x="150" y="240" width="372" height="34" rx="6" fill="#d45e34" />
     <text class="label" x="134" y="55">WSJT-X</text>
     <text class="label" x="134" y="107">WSJT-X+</text>
     <text class="label" x="134" y="159">JTDX</text>
@@ -28,7 +28,7 @@
     <text class="value" x="664" y="107">225</text>
     <text class="value" x="664" y="159">224</text>
     <text class="value" x="664" y="211">236</text>
-    <text class="value" x="664" y="263">247</text>
+    <text class="value" x="664" y="263">248</text>
     <path d="M150 291H600" stroke="#d2d8dd" />
     <path d="M150 291v6M225 291v6M300 291v6M375 291v6M450 291v6M525 291v6M600 291v6" stroke="#d2d8dd" />
     <text class="axis" x="150" y="317" text-anchor="middle">0</text>

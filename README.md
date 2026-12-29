@@ -115,9 +115,9 @@ uses one JTDX partition. Results can vary with the callsign database.
 
 ### FT4 benchmarks
 
-These measurements predate the [shared FT4 Hybrid candidate pool](docs/decoders/HYBRID.md#ft4).
-The optional [FT4 Hybrid + exp](docs/decoders/HYBRID_EXP.md) setting
-remains off by default.
+Both [FT4 Hybrid](docs/decoders/HYBRID.md#ft4) configurations use the shared
+candidate pool with callsign checks off. [Hybrid + exp](docs/decoders/HYBRID_EXP.md)
+enables optional weak-signal recovery, which is off by default.
 
 #### Synthetic data test
 
@@ -136,7 +136,7 @@ recordings. The chart counts each distinct message once per slot, including
 unverified messages. WSJT-X+ and both Hybrid configurations matched all 172
 available log entries. The logs cover only part of the recorded activity.
 
-![Across 42 FT4 recordings, WSJT-X reported 222 messages, WSJT-X+ 225, JTDX 224, Hybrid 236 and Hybrid + exp 247. Totals include unverified messages.](site/ft4-recording.svg)
+![Across 42 FT4 recordings, WSJT-X reported 222 messages, WSJT-X+ 225, JTDX 224, Hybrid 236 and Hybrid + exp 248. Totals include unverified messages.](site/ft4-recording.svg)
 
 ## ft8rs library: audio to messages
 

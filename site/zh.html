@@ -40,7 +40,7 @@
         <ul>
           <li><strong>WSJT-X 和 JTDX</strong> 分别用 Rust 复刻各自的原版 FT8 和 FT4 接收解码器，保留原有的搜索和解码流程。</li>
           <li><strong>WSJT-X+</strong> 在 WSJT-X 解码路径上扩展候选搜索和重试，尝试恢复更多弱信号消息。</li>
-          <li><strong>Hybrid</strong> 在 FT8 模式下结合 WSJT-X+、JTDX 和自研算法，共享候选信号，并可选用神经网络解码。Hybrid 的 CPU 开销高于单路解码。</li>
+          <li><strong>Hybrid</strong> 在 FT8 和 FT4 模式下都让多路解码器共享候选信号。FT8 可选用神经网络，FT4 可开启实验解码器。Hybrid 的 CPU 开销高于单路解码。</li>
         </ul>
 
         <h3 id="ft8">FT8 简介</h3>
@@ -82,14 +82,14 @@
         <p>237 个已知目标涵盖低至 −21 dB 的弱信号、强弱台频谱重叠、衰落和非线性频漂。只有消息正文完全一致、时间误差小于 40 毫秒、频率误差小于 3 Hz 才计为命中。</p>
         <figure class="sensitivity-chart">
           <img src="${asset_prefix}ft4-synthetic.svg?v=$ft4_synthetic_version" width="680" height="348" loading="lazy" alt="237 个 FT4 目标中，WSJT-X 命中 82 个、WSJT-X+ 84 个、JTDX 72 个、Hybrid 100 个、Hybrid + exp 213 个。">
-          <figcaption>存在频漂时，以时隙开始后第 3 秒的频率为准。Hybrid 已解出其中 5 条消息的正文，但频率超出误差范围。Hybrid + exp 校正了频率，这 5 条才计入命中。</figcaption>
+          <figcaption>Hybrid 命中 100 个目标（42.2%），Hybrid + exp 命中 213 个（89.9%）。其中 5 条消息的正文相同，开启 exp 后频率误差才达到要求。频漂信号以时隙开始后第 3 秒的频率为准。</figcaption>
         </figure>
 
         <h3 id="ft4-recording">FT4 真实录音回放</h3>
         <p>各解码配置回放相同的 40 份短波录音和 2 份 QO-100 卫星录音。WSJT-X+、Hybrid 和 Hybrid + exp 都匹配了外部日志中可核对的全部 172 条消息。</p>
         <figure class="sensitivity-chart">
-          <img src="${asset_prefix}ft4-recording.svg?v=$ft4_recording_version" width="680" height="348" loading="lazy" alt="42 份 FT4 录音中，WSJT-X 输出 222 条、WSJT-X+ 225 条、JTDX 224 条、Hybrid 236 条、Hybrid + exp 247 条。总数包含未经核实的消息。">
-          <figcaption>图中统计解码输出总数，同一时隙内的相同正文只计一次。总数包含外部日志未覆盖、尚无法确认正误的消息。</figcaption>
+          <img src="${asset_prefix}ft4-recording.svg?v=$ft4_recording_version" width="680" height="348" loading="lazy" alt="42 份 FT4 录音中，WSJT-X 输出 222 条、WSJT-X+ 225 条、JTDX 224 条、Hybrid 236 条、Hybrid + exp 248 条。总数包含未经核实的消息。">
+          <figcaption>图中按时隙统计输出，同一时隙内的相同正文只计一次。Hybrid + exp 输出的 248 条消息中，172 条与外部日志匹配，另有 76 条尚未核实。</figcaption>
         </figure>
       </section>
 
@@ -151,9 +151,10 @@
             FT8 Hybrid 结合 WSJT-X+、JTDX 原始音频和自动增益两种视图，以及自研搜索算法。各路共享候选信号，通过<strong>交叉抵消（SIC）</strong>在音频副本中减去已解出的信号，继续寻找被遮盖的弱信号。
             <ul>
               <li><strong>Hybrid</strong> 默认使用传统解码，无需模型。由自研算法首先解出的消息标记为 <code>exp</code>，开启神经网络后仍可看到此标记。</li>
-              <li><strong>Hybrid + NN</strong> 可在<strong>设置 → </strong>开启<strong>神经网络（NN）</strong>。此选项默认关闭。由神经网络首先解出的消息标记为 <code>NN</code>。</li>
+              <li><strong>Hybrid + NN</strong> 可在<strong>设置 → 解码</strong>中开启<strong>神经网络（NN）</strong>。此选项默认关闭。由神经网络首先解出的消息标记为 <code>NN</code>。</li>
             </ul>
-            FT4 Hybrid 仍可单独开启<strong>实验解码器（exp）</strong>，用于弱信号恢复和频漂补偿。
+            FT4 Hybrid 让 WSJT-X 和 JTDX 共享候选信号。可在<strong>设置 → 解码</strong>中开启<strong>实验解码器（exp）</strong>，用于弱信号恢复和频漂补偿，默认关闭。
+            <p>FT8 和 FT4 共用<strong>呼号校验</strong>开关，默认关闭。开启后会检查呼号格式和前缀，可能过滤掉使用少见前缀的电台。以上 Hybrid 测试均关闭了呼号校验。</p>
           </dd>
           <dt>DX</dt>
           <dd><strong>要在目标电台的 RX 音频频率附近深搜，请使用 DX。</strong>在主窗口的<strong>呼号</strong>中填写目标呼号，已知音频频率时填入 <strong>RX</strong>。也可以双击已解码的消息，一次填入呼号和频率。要启用定向深搜，请在<strong>设置 → 通用</strong>的<strong>本站信息</strong>中填写自己的呼号。只填写目标呼号也可以监听相关消息，DX 会在接收过程中学习目标频率。</dd>

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 348" role="img" aria-labelledby="title description">
   <title id="title">Known targets recovered out of 237 synthetic FT4 signals</title>
-  <desc id="description">WSJT-X 82, WSJT-X+ 84, JTDX 72, Hybrid 100, Hybrid + exp 213. Each hit requires exact text, a time error below 40 ms and a frequency error below 3 Hz.</desc>
+  <desc id="description">WSJT-X 82, WSJT-X+ 84, JTDX 72, Hybrid 100 (42.2%), Hybrid + exp 213 (89.9%). Each hit requires exact text, a time error below 40 ms and a frequency error below 3 Hz.</desc>
   <style>
     text { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Liberation Sans", Arial, sans-serif; fill: #243342; }
     .label { text-anchor: end; font-size: 17px; font-weight: 600; }

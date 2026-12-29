@@ -186,6 +186,20 @@ class BuildSiteTests(unittest.TestCase):
                             self.assertEqual([int(v.text) for v in values], [50, 66, 30, 118, 124])
                         if chart == "recording":
                             self.assertEqual([int(v.text) for v in values], totals)
+                        if chart.startswith("ft4-"):
+                            counts, scale = {
+                                "ft4-synthetic": ([82, 84, 72, 100, 213], 237),
+                                "ft4-recording": ([222, 225, 224, 236, 248], 300),
+                            }[chart]
+                            self.assertEqual([int(v.text) for v in values], counts)
+                            bars = svg.findall(".//{*}g/{*}rect")[-len(counts):]
+                            self.assertEqual(len(bars), len(counts))
+                            for bar, count in zip(bars, counts):
+                                self.assertAlmostEqual(float(bar.get("width")), 450 * count / scale, delta=0.05)
+                            image = re.search(rf'<img src="[^"]*/{chart}\.svg[^"]*"[^>]*alt="([^"]+)"', html)
+                            self.assertIsNotNone(image)
+                            for count in counts:
+                                self.assertRegex(image[1], rf"(?<!\d){count}(?!\d)")
 
     def test_unpublished_and_prerelease_versions_cannot_replace_existing_page(self):
         with tempfile.TemporaryDirectory() as directory:
