@@ -1,27 +1,35 @@
+//! ft8.rs command-line companion for file playback and live reception.
+//!
+//! In FT8 DX, file and soundcard sessions feed formal callbacks to `Outputs`.
+//! Its per-slot sender filter also governs UDP and the visible decode count.
+//! The observer feeds local weak-message revisions to `dx::Notices` on stderr.
+//! It never writes to stdout or UDP, including on promotion to a formal row.
+//! The engine applies the monitor deadline only to the live path.
 use std::cell::RefCell;
 use std::io;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 use clap::{Args, Parser, Subcommand};
 
+mod dx;
 mod output;
 mod output_cli;
 
 use ft8rs::input::{
     decode_wav_file_streaming_tagged, infer_start_time_from_path, FileDecodeOptions,
 };
-use ft8rs::stream::{DecodeProfile, StreamDecodeConfig};
+use ft8rs::stream::{DecodeProfile, ProfileStreamDecodeSession, StreamDecodeConfig};
 use ft8rs::SlotTimestamp;
 use ft8rs_engine::{
-    decode_soundcard_streaming_tagged, list_soundcards, InputChannel, SoundcardDecodeOptions,
-    SoundcardFormatInfo,
+    decode_soundcard_streaming_tagged_with_dx, list_soundcards, InputChannel,
+    SoundcardDecodeOptions, SoundcardFormatInfo,
 };
 
 use output::{Outputs, UdpConfig};
 
 const VERSION: &str = env!("FT8RS_VERSION");
-const DX_MONITOR_WATCHDOG_MS: u64 = 12_000;
 
 #[derive(Parser)]
 #[command(name = "ft8rs-cli", version = VERSION, about = "FT8 and FT4 streaming decoder")]
@@ -66,6 +74,7 @@ struct DecodeArgs {
     mode: ft8rs::DecodeMode,
 
     /// Decode profile: wsjtx, wsjtx-plus, jtdx, hybrid, or dx.
+    /// DX sends local candidate notices to stderr and formal target rows to stdout.
     #[arg(long, default_value = "wsjtx", help_heading = "Decode")]
     profile: String,
 
@@ -117,7 +126,7 @@ struct DecodeArgs {
     #[arg(long, help_heading = "Decode")]
     hybrid_experiment: bool,
 
-    /// Enable FT8 Hybrid NN recovery using the local v5 ft8nn.onnx file.
+    /// Enable FT8 Hybrid or DX NN recovery using the local v5 ft8nn.onnx file.
     #[arg(long, value_name = "PATH", help_heading = "Decode")]
     hybrid_nn_model: Option<PathBuf>,
 }
@@ -192,7 +201,29 @@ fn run_file(args: FileArgs) -> Result<(), String> {
 
     let config = stream_decode_config(&args.decode)?;
 
-    let outputs = RefCell::new(Outputs::new(None, config.mode)?);
+    let mut outputs = Outputs::new(None, &config)?;
+    if config.profile == DecodeProfile::Dx {
+        let samples = ft8rs::input::file::read_wav_12k(args.input)?;
+        let mode = config.mode;
+        let mut decoder = ProfileStreamDecodeSession::new(config);
+        let notices = Mutex::new(dx::Notices::default());
+        decoder.set_dx_observer(move |time, update| {
+            notices.lock().unwrap().observe(time, update);
+        });
+        let result = samples
+            .chunks(mode.samples_12k())
+            .enumerate()
+            .try_for_each(|(i, pcm)| {
+                let time = start_time.add_slots(mode, i as i64);
+                let count =
+                    decoder.decode_slot_streaming_with_provenance_at(&time, pcm, |row| {
+                        outputs.on_decode(time.clone(), row)
+                    })?;
+                outputs.on_slot_complete(time, count)
+            });
+        return outputs.finish(result);
+    }
+    let outputs = RefCell::new(outputs);
     let result = decode_wav_file_streaming_tagged(
         &args.input,
         FileDecodeOptions { start_time, config },
@@ -249,8 +280,10 @@ fn stream_decode_config(args: &DecodeArgs) -> Result<StreamDecodeConfig, String>
     }
     config.hybrid_experiment = args.hybrid_experiment;
     if let Some(path) = &args.hybrid_nn_model {
-        if config.profile != DecodeProfile::Hybrid || config.mode != ft8rs::DecodeMode::Ft8 {
-            return Err("--hybrid-nn-model requires --mode ft8 --profile hybrid".into());
+        if !matches!(config.profile, DecodeProfile::Hybrid | DecodeProfile::Dx)
+            || config.mode != ft8rs::DecodeMode::Ft8
+        {
+            return Err("--hybrid-nn-model requires --mode ft8 and --profile hybrid or dx".into());
         }
         ft8rs::stream::validation::validate_hybrid_nn_model(path)
             .map_err(|e| format!("--hybrid-nn-model ({}): {e}", path.display()))?;
@@ -288,13 +321,11 @@ fn run_monitor(args: MonitorArgs) -> Result<(), String> {
         host: args.udp_host,
         port: args.udp_port,
     });
-    let outputs = RefCell::new(Outputs::new(udp, args.decode.mode)?);
     let mut config = stream_decode_config(&args.decode)?;
     config.cooperative_realtime = true;
-    if config.profile == DecodeProfile::Dx {
-        config.dx_monitor_watchdog_ms = Some(DX_MONITOR_WATCHDOG_MS);
-    }
-    let result = decode_soundcard_streaming_tagged(
+    let outputs = RefCell::new(Outputs::new(udp, &config)?);
+    let mut notices = dx::Notices::default();
+    let result = decode_soundcard_streaming_tagged_with_dx(
         SoundcardDecodeOptions {
             device: args.device,
             channel,
@@ -303,6 +334,10 @@ fn run_monitor(args: MonitorArgs) -> Result<(), String> {
         },
         |timestamp, row| outputs.borrow_mut().on_decode(timestamp, row),
         |timestamp, count| outputs.borrow_mut().on_slot_complete(timestamp, count),
+        |time, update| {
+            notices.observe(time, update);
+            Ok(())
+        },
     );
     outputs.into_inner().finish(result)
 }
@@ -413,11 +448,13 @@ mod tests {
     }
 
     #[test]
-    fn neural_requires_ft8_hybrid_and_a_verified_file() {
+    fn neural_requires_ft8_hybrid_or_dx_and_a_verified_file() {
         for (mode, profile, expected) in [
             ("ft4", "hybrid", "requires"),
             ("ft8", "wsjtx", "requires"),
             ("ft8", "hybrid", "missing"),
+            ("ft8", "dx", "missing"),
+            ("ft4", "dx", "requires"),
         ] {
             let cli = Cli::try_parse_from([
                 "ft8rs-cli",

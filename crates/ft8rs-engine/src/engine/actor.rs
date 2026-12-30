@@ -36,9 +36,8 @@ pub(crate) enum DecodeCmd {
     Stop,
 }
 
-/// wsjtx uses the staged `StreamDecodeSession` (early decode); other profiles use
-/// the unified `ProfileStreamDecodeSession` (final decode only) — mirroring the
-/// shipped soundcard worker exactly, so decode behavior is unchanged.
+/// WSJT-X retains its native staged session. All other profiles handle the
+/// same capture stages through the profile facade.
 #[expect(
     clippy::large_enum_variant,
     reason = "These long-lived sessions retain their existing inline ownership and construction"
@@ -53,6 +52,18 @@ fn build_session(config: &StreamDecodeConfig) -> DecodeSession {
         DecodeSession::Wsjtx(StreamDecodeSession::new(config.clone()))
     } else {
         DecodeSession::Profile(ProfileStreamDecodeSession::new(config.clone()))
+    }
+}
+
+fn observe_dx(session: &mut DecodeSession, events: &Sender<EngineEvent>) {
+    if let DecodeSession::Profile(profile) = session {
+        let tx = events.clone();
+        profile.set_dx_observer(move |timestamp, update| {
+            let _ = tx.send(EngineEvent::DxUpdate {
+                timestamp: timestamp.clone(),
+                update,
+            });
+        });
     }
 }
 
@@ -131,9 +142,10 @@ pub(crate) fn decode_actor(
     let mut mode = config.mode;
     let mut nn_configured = config.hybrid_nn_model.is_some();
     let mut session = build_session(&config);
+    observe_dx(&mut session, &evt_tx);
     // Classic WSJT-X preserves staged audio and duplicate tracking through N50.
     let mut slot_state: Option<StreamSlotDecodeState> = None;
-    // JTDX/DX only run their searches at N50; their sessions persist across slots.
+    // Keep progressive DX and Hybrid state alive from N41 through N50.
     let mut profile_slot: Option<(ProfileSlotState, usize)> = None;
 
     while let Ok(cmd) = cmd_rx.recv() {
@@ -156,6 +168,7 @@ pub(crate) fn decode_actor(
                 };
                 mode = config.mode;
                 session = reconfigure_session(session, config, reset_dx_target, reset_dx_operator);
+                observe_dx(&mut session, &evt_tx);
                 import_hash(&mut session, &calls);
                 slot_state = None;
                 profile_slot = None;
@@ -211,8 +224,8 @@ pub(crate) fn decode_actor(
                     }
                 }
                 (DecodeSession::Profile(p), SlotStage::N41) => {
-                    // Hybrid streams early WSJT-X rows here (before the slot
-                    // boundary); jtdx/dx are no-ops that just open a stateless slot.
+                    // Stream early results before the slot boundary. Standalone
+                    // JTDX just opens its stateless slot here.
                     if let Some(snapshot) = restore_a7 {
                         p.restore_a7(&timestamp, snapshot);
                     }
@@ -244,8 +257,7 @@ pub(crate) fn decode_actor(
                     }
                 }
                 (DecodeSession::Profile(p), SlotStage::N50) => {
-                    // Finish the slot: hybrid emits the remaining WSJT-X rows then
-                    // JTDX-unique rows; jtdx/dx run their full decode here.
+                    // The callback and DX observer both run before completion.
                     if let Some((state, _)) = profile_slot.take() {
                         let mut checkpoint = |snapshot| {
                             let _ = evt_tx.send(EngineEvent::A7Checkpoint {
@@ -286,6 +298,10 @@ pub(crate) fn decode_actor(
                                 samples_12k.len(),
                                 session.last_diagnostics().experiment,
                             );
+                        } else if let ProfileStreamDecodeSession::Dx(session) = p {
+                            if let Some(error) = &session.last_diagnostics().nn_error {
+                                log::warn!("DX NN skipped: {error}");
+                            }
                         }
                         match result {
                             Ok(count) => {

@@ -294,7 +294,11 @@ controls and protocol timing, see [FT4 reception](docs/USAGE.md#ft4-reception).
 | `wsjtx-plus` | Optimized WSJT-X+ receiver with staged decoding, compatibility recovery and candidate retry | Optional call/grid and receive-frequency context |
 | `jtdx` | Independent JTDX FT8 path | Optional SWL and CLI `--nagain` |
 | `hybrid` | Shared FT8 search and candidate pool with WSJT-X+, two JTDX views and isolated recovery | SWL controls both JTDX paths. Optional local NN recovery |
-| `dx` | Target-related output from three-way observations and isolated target recovery | Recommended in the GUI for focused RX searches. Enter the target call, your own call and the RX frequency if known. |
+| `dx` | Target-sender view with formal decodes, weak candidates and three rounds of audio history | Recommended in the GUI for focused RX searches. Enter the target call, your own call and the RX frequency if known. |
+
+DX uses a verified local v5 model automatically when available in the GUI.
+For the CLI, add `--hybrid-nn-model /path/to/ft8nn.onnx`. Weak candidates
+stay local. Only formal results from the requested sender reach DX UDP output.
 
 Hybrid and DX combine existing native capabilities in the orchestration layer.
 Their sessions keep independent hash books, AP memory and residuals. Unknown

@@ -132,13 +132,21 @@ impl Session for Neural {
                 deadline - Duration::from_millis(self.execution.budget_ms(Task::Neural).unwrap()),
             )
         });
-        let result =
-            receiver.receive_traced(audio, &self.cfg, utc, deadline, trace.as_mut(), |row| {
+        let dx = input.dx.take();
+        let result = receiver.receive_traced(
+            audio,
+            &self.cfg,
+            utc,
+            deadline,
+            trace.as_mut(),
+            dx.as_ref(),
+            |row| {
                 if self.execution.enabled(Task::HintRetry) {
                     blind.push(row.clone());
                 }
                 input.emit(row)
-            });
+            },
+        );
         #[cfg(any(test, feature = "receiver-lab"))]
         if let Some(record) = trace {
             record.attach(&mut input.trace);
@@ -195,7 +203,8 @@ mod b9_neural {
         let a = vec![0.; 180000];
         thread::scope(|scope| {
             let t = Instant::now();
-            let (job, hints) = runtime::launch_n50(scope, Some(&mut branch), &utc, &a, t, true);
+            let (job, hints) =
+                runtime::launch_n50(scope, Some(&mut branch), &utc, &a, t, true, None);
             assert!(hints.is_none());
             let outcome = job.unwrap().finish(t);
             assert_eq!(outcome.status, "error");

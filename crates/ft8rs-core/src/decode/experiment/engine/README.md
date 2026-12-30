@@ -15,10 +15,16 @@ jobs off. Only the private waveform test fixture opts in. The public
 | Demapping, correction and validation | [radio](receiver/graph/radio/mod.rs), [routes](flow/routes.rs) | Pick implementations by input and output semantics. Keep trials involving native memory on their owner. |
 | Native execution | [scheduler](native/scheduler.rs), [partners](hybrid/partners/mod.rs) | Plus, JTDX and AGC have separate mutable sessions. Only native rows may update their memories. |
 | Neural execution | [branch](branches/neural.rs), [resources](neural/kit/resources.rs) | Both searches run without a model. Gate and Reference own independent histories. The live session binds its own model path. |
+| DX observations | [N50 worker](runtime/mod.rs), [per-lane capture](neural/dx.rs) | Only a DX slot carries a sender and frozen priority points. Each lane borrows them from its input frame. Release them before returning from the worker. |
 | Recovery | [cross-cancellation](hybrid/partners/sic.rs), [A7 admission](hybrid/partners/admission.rs) | Work on isolated audio. Display admission has no effect on a native history checkpoint. |
 | Publication | [delivery](../../hybrid/delivery.rs) | First callback wins. Stronger carriers and later complete codewords are available for offline inspection. |
 
 ## Maintenance
+
+The [target search](../README.md#ft8-dx-target-search) is a one-way
+consumer of pre-FEC model outputs. Its sender travels with `Progress`
+through `launch_n50`. Keep the sender out of session state, shared
+resources, recipes and checkpoints. Ordinary Hybrid passes `None`.
 
 The core build script mounts the private JTDX adapters inside the original
 state module to keep private types private. The staged module loads the

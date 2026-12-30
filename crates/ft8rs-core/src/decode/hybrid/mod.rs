@@ -22,6 +22,7 @@ pub(crate) mod delivery;
 mod evidence;
 mod field;
 pub(crate) mod ft4;
+pub(crate) mod pursuit;
 mod tail;
 use crate::decode::experiment::field::{Cache, Stage};
 

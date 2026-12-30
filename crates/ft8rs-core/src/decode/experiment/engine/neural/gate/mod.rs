@@ -95,13 +95,17 @@ impl Receiver {
     }
     pub(super) fn receive(
         &mut self,
-        samples: &[f32],
-        config: &StreamDecodeConfig,
-        time: &SlotTimestamp,
-        deadline: Instant,
+        frame: super::lanes::Frame<'_>,
         mut emit: impl FnMut(StreamDecodedMessage, crate::lineage::Site),
     ) -> Result<(), String> {
         let _node = crate::foundation::enter("gate".into());
+        let super::lanes::Frame {
+            samples,
+            config,
+            time,
+            deadline,
+            ..
+        } = frame;
         let mut audio = vec![0.; 180000];
         let n = samples.len().min(audio.len());
         audio[..n].copy_from_slice(&samples[..n]);
@@ -109,6 +113,7 @@ impl Receiver {
             return Ok(());
         }
         let mut job = Slot {
+            dx: super::dx::Capture::new(super::mux::Source::Gate, frame),
             lineage_pass: None,
             sic_calls: 0,
             capture: self.capture.take(),
@@ -139,6 +144,7 @@ struct ReadOnly<'a> {
     config: &'a StreamDecodeConfig,
 }
 struct Slot<'a> {
+    dx: Option<super::dx::Capture<'a>>,
     lineage_pass: Option<usize>,
     sic_calls: usize,
     capture: Option<Box<hints::Capture>>,

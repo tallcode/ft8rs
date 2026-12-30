@@ -217,8 +217,8 @@ pub struct StreamDecodeConfig {
     /// combine receiver stages. A native message with a refined frequency
     /// also carries `Experiment` provenance. Its text, SNR and DT stay intact.
     pub hybrid_experiment: bool,
-    /// Local ft8-nn v5 model for supplemental FT8 Hybrid reception.
-    /// None (the default) selects traditional FT8 Hybrid without inference.
+    /// Local ft8-nn v5 model for FT8 Hybrid and the Hybrid receiver inside DX.
+    /// None (the default) disables inference. All other receiver paths remain available.
     #[serde(default)]
     pub hybrid_nn_model: Option<std::path::PathBuf>,
     /// Opt in to callsign checks before FT8 or FT4 Hybrid delivery. Requires a valid
@@ -379,7 +379,7 @@ pub enum StreamDecodeProvenance {
     ContextRecovery,
     /// Hybrid-only independent DSP.
     Experiment,
-    /// Supplemental FT8 Hybrid result from the v5 neural receiver.
+    /// Supplemental FT8 Hybrid or DX result from the v5 neural receiver.
     Neural,
     Regular,
     ApMask,

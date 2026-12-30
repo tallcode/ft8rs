@@ -33,6 +33,10 @@ pub(super) enum Request {
 
 #[derive(Serialize, Deserialize)]
 pub(super) enum Response {
+    DxUpdate {
+        timestamp: String,
+        update: Box<ft8rs::stream::profile::DxUpdate>,
+    },
     Decode {
         mode: ft8rs::DecodeMode,
         timestamp: String,
@@ -91,6 +95,10 @@ pub(super) fn read_frame<T: for<'a> Deserialize<'a>>(
 
 pub(super) fn response(event: EngineEvent) -> Option<Response> {
     Some(match event {
+        EngineEvent::DxUpdate { timestamp, update } => Response::DxUpdate {
+            timestamp: timestamp.format(),
+            update: Box::new(update),
+        },
         EngineEvent::Decode(record) => Response::Decode {
             mode: record.mode,
             timestamp: record.timestamp.format(),
@@ -133,6 +141,10 @@ pub(super) fn response(event: EngineEvent) -> Option<Response> {
 
 pub(super) fn event(response: Response) -> Result<Option<EngineEvent>, String> {
     Ok(Some(match response {
+        Response::DxUpdate { timestamp, update } => EngineEvent::DxUpdate {
+            timestamp: SlotTimestamp::parse(&timestamp)?,
+            update: *update,
+        },
         Response::Decode {
             mode,
             timestamp,

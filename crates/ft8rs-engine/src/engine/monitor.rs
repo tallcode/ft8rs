@@ -1,14 +1,15 @@
 //! Capture control, UTC alignment, and live reconfiguration at slot boundaries.
+use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ft8rs::stream::session::{DecodeProfile, StreamDecodeConfig};
+use ft8rs::stream::session::StreamDecodeConfig;
 
 use crate::events::GuiEvents;
-use crate::protocol::{CapturedSlot, EngineCommand, EngineEvent, EngineStatus};
+use crate::protocol::{CapturedSlot, DecodeRecord, EngineCommand, EngineEvent, EngineStatus};
 use crate::reconfig::{plan_reconfig, EngineState, StateBucket};
-use crate::report::{UdpConfig, UdpOutput};
+use crate::report::{DxReportFilter, UdpConfig, UdpOutput};
 use crate::soundcard::{
     capture_now_ms, capture_timeout, peak_level, start_input_stream, AudioCapture,
     CaptureRecvError, InputChannel, PeriodAccumulator, SlotStage,
@@ -17,8 +18,6 @@ use crate::soundcard::{
 use super::{refresh_devices, DecodeCmd};
 
 const CLOCK_STEP_MS: u64 = 100;
-/// Mirrors the CLI's per-slot focused-decode budget for DX live (`main.rs`).
-const DX_MONITOR_WATCHDOG_MS: u64 = 12_000;
 /// Command/event polling granularity inside the capture loop.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -100,7 +99,10 @@ fn run_monitor_with<S>(
     mut state: EngineState,
     mut open_input: impl FnMut(Option<&str>, InputChannel) -> Result<AudioCapture<S>, String>,
 ) -> MonitorExit {
-    let mut udp = build_udp(state.udp.as_ref(), event_tx);
+    let mut udp = LiveReports {
+        sink: build_udp(state.udp.as_ref(), event_tx),
+        ..Default::default()
+    };
 
     let AudioCapture {
         mut stream,
@@ -164,6 +166,7 @@ fn run_monitor_with<S>(
                         // work. This keeps old AP/history and late rows out of
                         // the new UTC timeline while the audio stream stays open.
                         (dec_cmd_tx, dec_evt_rx) = crate::worker::spawn(config.clone());
+                        udp.slots.clear();
                         acc = PeriodAccumulator::with_mode(sample_rate, config.mode);
                         aligned = false;
                         event_tx.send(EngineEvent::ClockDiscontinuity {
@@ -202,6 +205,9 @@ fn run_monitor_with<S>(
                     capture_stage_submitted(Instant::now(), capture_now_ms(), chunk.capture_ms);
                 let out = acc.push(&chunk.samples, chunk.capture_ms);
                 for (stage, timestamp, samples_12k) in out.stages {
+                    if stage == SlotStage::N41 {
+                        udp.open_slot(&timestamp, &config);
+                    }
                     if stage == SlotStage::N50 && aligned {
                         if let Some(diag) = &out.completed {
                             event_tx.observe_slot(CapturedSlot {
@@ -269,7 +275,7 @@ fn run_monitor_with<S>(
                     if let Some(mut new_state) = pending.state.take() {
                         let mut outcome = plan_reconfig(&state, &new_state);
                         if outcome.rebuild_output {
-                            udp = build_udp(new_state.udp.as_ref(), event_tx);
+                            udp.sink = build_udp(new_state.udp.as_ref(), event_tx);
                         }
                         if outcome.rebuild_session {
                             config = effective_config(&new_state.config);
@@ -376,7 +382,7 @@ fn send_stage(
     cmd_rx: &Receiver<EngineCommand>,
     dec_evt_rx: &Receiver<EngineEvent>,
     event_tx: &GuiEvents,
-    udp: &mut Option<UdpOutput>,
+    udp: &mut LiveReports,
     pending: &mut PendingChanges,
 ) -> StageSend {
     let mut cmd = cmd;
@@ -430,18 +436,48 @@ fn drain_commands(
     }
 }
 
-/// Forward decode-actor events to the GUI, feeding decode rows to the UDP sink.
+/// Capture can switch profile or target immediately after submitting N50.
+/// Route late results using the configuration of the original slot.
+#[derive(Default)]
+struct LiveReports {
+    sink: Option<UdpOutput>,
+    slots: VecDeque<(ft8rs::SlotTimestamp, Option<DxReportFilter>)>,
+}
+
+impl LiveReports {
+    fn open_slot(&mut self, time: &ft8rs::SlotTimestamp, config: &StreamDecodeConfig) {
+        // Bound even streams of failed slots with no completion callback.
+        if self.slots.len() >= super::DECODE_QUEUE_CAP + 1 {
+            self.slots.pop_front();
+        }
+        self.slots
+            .push_back((time.clone(), DxReportFilter::for_config(config)));
+    }
+
+    fn allows(&mut self, record: &DecodeRecord) -> bool {
+        self.slots
+            .iter_mut()
+            .find(|(time, _)| time == &record.timestamp)
+            .is_some_and(|(_, filter)| filter.as_mut().is_none_or(|dx| dx.accept(&record.row)))
+    }
+}
+
+/// Forward decode-actor events to the GUI, feeding formal rows to the UDP sink.
 /// Sink failures are isolated (logged-and-dropped), never stopping decode.
 fn forward_decode_events(
     dec_evt_rx: &Receiver<EngineEvent>,
     event_tx: &GuiEvents,
-    udp: &mut Option<UdpOutput>,
+    udp: &mut LiveReports,
 ) {
     while let Ok(evt) = dec_evt_rx.try_recv() {
         if let EngineEvent::Decode(record) = &evt {
-            if let Some(sink) = udp.as_ref() {
-                sink.on_decode_best_effort(record.timestamp.clone(), &record.row, record.mode);
+            if udp.allows(record) {
+                if let Some(sink) = &udp.sink {
+                    sink.on_decode_best_effort(record.timestamp.clone(), &record.row, record.mode);
+                }
             }
+        } else if let EngineEvent::SlotComplete { timestamp, .. } = &evt {
+            udp.slots.retain(|(time, _)| time != timestamp);
         }
         event_tx.send(evt);
     }
@@ -467,9 +503,7 @@ pub(super) fn capture_stage_submitted(now: Instant, now_ms: i64, capture_ms: i64
 fn effective_config(config: &StreamDecodeConfig) -> StreamDecodeConfig {
     let mut config = config.clone();
     config.cooperative_realtime = true;
-    if config.profile == DecodeProfile::Dx {
-        config.dx_monitor_watchdog_ms = Some(DX_MONITOR_WATCHDOG_MS);
-    }
+    crate::soundcard::apply_dx_monitor_budget(&mut config);
     config
 }
 
@@ -477,8 +511,66 @@ fn effective_config(config: &StreamDecodeConfig) -> StreamDecodeConfig {
 mod tests {
     use super::*;
     use crate::soundcard::failed_capture;
+    use ft8rs::DecodeProfile;
     use std::cell::Cell;
     use std::sync::mpsc;
+
+    #[test]
+    fn live_dx_budget_leaves_room_for_delivery_and_preserves_tighter_limits() {
+        let mut config = StreamDecodeConfig {
+            profile: DecodeProfile::Dx,
+            ..Default::default()
+        };
+        assert_eq!(effective_config(&config).dx_monitor_watchdog_ms, Some(9750));
+        assert_eq!(config.dx_monitor_watchdog_ms, None);
+        config.dx_monitor_watchdog_ms = Some(2700);
+        assert_eq!(effective_config(&config).dx_monitor_watchdog_ms, Some(2700));
+        config.dx_monitor_watchdog_ms = None;
+        config.profile = DecodeProfile::Hybrid;
+        assert_eq!(effective_config(&config).dx_monitor_watchdog_ms, None);
+    }
+
+    #[test]
+    fn dx_udp_checks_the_original_slot_sender_during_reconfiguration() {
+        use crate::protocol::DecodeStage;
+        use ft8rs::stream::session::StreamDecodeProvenance;
+
+        let config = StreamDecodeConfig {
+            profile: DecodeProfile::Dx,
+            hiscall: Some("VP8CC".into()),
+            ..Default::default()
+        };
+        let time = ft8rs::SlotTimestamp::parse("120000").unwrap();
+        let mut reports = LiveReports::default();
+        reports.open_slot(&time, &config);
+        reports.open_slot(&time.add_seconds(15), &StreamDecodeConfig::default());
+        let mut record = DecodeRecord {
+            timestamp: time.clone(),
+            mode: config.mode,
+            stage: DecodeStage::Final,
+            provenance: StreamDecodeProvenance::Regular,
+            row: ft8rs::StreamDecodedMessage {
+                freq: 500.,
+                dt: 0.,
+                snr: -15.,
+                msg: "VP8CC W3XYZ R-02".into(),
+                sync: 1.,
+                itone: [0; 79],
+            },
+        };
+        assert!(!reports.allows(&record));
+        record.row.msg = "CQ F5RXL IN94".into();
+        assert!(!reports.allows(&record));
+        record.row.msg = "CQ VP8CC GD18".into();
+        assert!(reports.allows(&record));
+        record.row.msg = "W3XYZ RR73; JA3QRT <VP8CC> -18".into();
+        assert!(reports.allows(&record));
+        record.row.msg = "VP8CC W3XYZ R-02".into();
+        record.timestamp = time.add_seconds(15);
+        assert!(reports.allows(&record));
+        record.timestamp = time.add_seconds(30);
+        assert!(!reports.allows(&record));
+    }
 
     #[test]
     fn device_callback_failure_stops_monitoring_and_releases_the_input() {

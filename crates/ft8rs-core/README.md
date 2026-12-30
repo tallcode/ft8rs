@@ -146,11 +146,43 @@ checks for that field alone. Start a fresh session when changing modes,
 sources or dial frequency. Explicit ordinary FT8 Plus results carry
 `StreamDecodeProvenance::Regular` in either setting.
 
+## FT8 DX reception
+
+Set `profile: DecodeProfile::Dx` and supply `hiscall`. The formal callback
+retains the original listener's target-related records, including callers.
+Use `ft8rs::stream::profile::dx_target_sender` to select just the sender.
+For the target view install a separate observer before starting the slot.
+
+```rust
+use ft8rs::stream::{DecodeProfile, ProfileStreamDecodeSession, StreamDecodeConfig};
+use ft8rs::stream::profile::DxStatus;
+
+let mut session = ProfileStreamDecodeSession::new(StreamDecodeConfig {
+    profile: DecodeProfile::Dx,
+    hiscall: Some("3B8FF".into()),
+    ..Default::default()
+});
+session.set_dx_observer(|time, update| {
+    if let Some(row) = update.signal {
+        if row.status != DxStatus::Trace {
+            println!("{} {} {:?} {}", time.format_time(), row.id, row.status, row.text);
+        }
+    }
+});
+```
+
+Replace rows by timestamp and ID. A signal-free update closes the slot even
+during silence. Only `DxStatus::Formal` represents an accepted decode.
+Neither `Weak` nor `Trace` enters ordinary decode callbacks or native memory.
+`hash_bits` describes a known hashed sender field. Short hashes can collide.
+Use the progressive N41, N47 and N50 methods for live input. Monitor
+`DxSlotDiagnostics.nn_error` and `augmentation_errors` independently of
+the already delivered messages.
+
 ## Optional FT8 Hybrid neural recovery
 
 Set `StreamDecodeConfig.hybrid_nn_model` to `Some(path.into())` for a local
-ft8-nn v5 `ft8nn.onnx` file. The default is `None`. Only FT8 Hybrid uses the
-field. The crate contains the Rust RTen
+ft8-nn v5 `ft8nn.onnx` file. The default is `None`. FT8 Hybrid and the Hybrid receiver inside DX use the field. The crate contains the Rust RTen
 receiver and no weights. Call `ft8rs::stream::validation::validate_hybrid_nn_model`
 with a path before enabling the option. A failed load leaves other paths active
 and sets `HybridSlotDiagnostics.nn_error`. A session reuses its loaded model.

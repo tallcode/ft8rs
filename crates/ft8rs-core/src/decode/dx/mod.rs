@@ -17,8 +17,12 @@ use std::time::Duration;
 mod augmentation;
 mod context;
 mod filter;
+mod receiver;
+mod update;
 use context::TargetContextStore;
 use filter::DxTarget;
+pub use receiver::{DxSlotState, DxStreamDecodeSession};
+pub use update::{dx_target_sender, DxSignal, DxStatus, DxUpdate};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HisgridSource {
@@ -55,6 +59,9 @@ pub struct DxSlotDiagnostics {
     pub rejected_seeds: usize,
     pub rejected_empty_call_rows: usize,
     pub augmentation_errors: Vec<String>,
+    /// The supplemental receiver can fail without invalidating listener output.
+    pub nn_error: Option<String>,
+    pub nn_finish: Option<Duration>,
     pub elapsed: Duration,
 }
 
@@ -76,7 +83,7 @@ enum Event {
     ),
 }
 
-pub struct DxStreamDecodeSession {
+struct Listener {
     base_config: StreamDecodeConfig,
     context: TargetContextStore,
     hash_seed_calls: Vec<String>,
@@ -87,7 +94,7 @@ pub struct DxStreamDecodeSession {
     complement_id: ObservationId,
     diagnostics: DxSlotDiagnostics,
 }
-impl DxStreamDecodeSession {
+impl Listener {
     pub fn new(config: StreamDecodeConfig) -> Self {
         let target = DxTarget::new(config.hiscall.as_deref().unwrap_or_default());
         let hash_seed_calls = dx_hash_seed_calls(&config);
@@ -190,37 +197,6 @@ impl DxStreamDecodeSession {
             dt,
         }
     }
-    pub fn decode_slot_at(
-        &mut self,
-        timestamp: &SlotTimestamp,
-        samples: &[f32],
-    ) -> Vec<StreamDecodedMessage> {
-        self.decode_slot_streaming_at(timestamp, samples, |_| Ok(()))
-            .expect("in-memory DX callback cannot fail")
-    }
-    pub fn decode_slot_streaming_at<F>(
-        &mut self,
-        timestamp: &SlotTimestamp,
-        samples: &[f32],
-        mut on_decode: F,
-    ) -> Result<Vec<StreamDecodedMessage>, String>
-    where
-        F: FnMut(&StreamDecodedMessage) -> Result<(), String>,
-    {
-        self.decode_slot_streaming_tagged_at(timestamp, samples, |row| on_decode(&row.decode))
-    }
-    pub fn decode_slot_streaming_tagged_at<F>(
-        &mut self,
-        timestamp: &SlotTimestamp,
-        samples: &[f32],
-        on_decode: F,
-    ) -> Result<Vec<StreamDecodedMessage>, String>
-    where
-        F: FnMut(&StreamDecodedWithProvenance) -> Result<(), String>,
-    {
-        self.decode_slot_supervised(timestamp, samples, SlotRecovery::default(), on_decode)
-    }
-
     pub(crate) fn decode_slot_supervised<F>(
         &mut self,
         timestamp: &SlotTimestamp,
@@ -790,7 +766,7 @@ fn dx_listen_config(config: &StreamDecodeConfig) -> StreamDecodeConfig {
     listen
 }
 
-fn dx_focus_config(config: &StreamDecodeConfig, focus: f64) -> StreamDecodeConfig {
+pub(crate) fn dx_focus_config(config: &StreamDecodeConfig, focus: f64) -> StreamDecodeConfig {
     let mut focused = config.clone_for_profile_jtdx();
     let focus = focus.clamp(config.nfa, config.nfb);
     focused.profile = DecodeProfile::Jtdx;
@@ -803,7 +779,11 @@ fn dx_focus_config(config: &StreamDecodeConfig, focus: f64) -> StreamDecodeConfi
     focused
 }
 
-fn dx_a8_config(config: &StreamDecodeConfig, focus: f64, hisgrid: &str) -> StreamDecodeConfig {
+pub(crate) fn dx_a8_config(
+    config: &StreamDecodeConfig,
+    focus: f64,
+    hisgrid: &str,
+) -> StreamDecodeConfig {
     let mut focused = config.clone_for_profile_wsjt_x();
     let focus = focus.clamp(config.nfa, config.nfb);
     focused.profile = DecodeProfile::Wsjtx;
@@ -900,7 +880,7 @@ mod tests {
     }
 
     #[test]
-    fn dx_focus_config_enables_focused_deep_only_for_focus() {
+    pub(crate) fn dx_focus_config_enables_focused_deep_only_for_focus() {
         let config = StreamDecodeConfig {
             profile: DecodeProfile::Dx,
             nfa: 200.0,
@@ -923,7 +903,7 @@ mod tests {
     }
 
     #[test]
-    fn dx_a8_config_builds_focused_wsjtx_worker_config() {
+    pub(crate) fn dx_a8_config_builds_focused_wsjtx_worker_config() {
         let config = StreamDecodeConfig {
             profile: DecodeProfile::Dx,
             nfa: 200.0,

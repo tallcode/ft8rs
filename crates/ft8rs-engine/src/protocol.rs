@@ -57,9 +57,8 @@ pub enum EngineCommand {
     Shutdown,
 }
 
-/// Which staged decode produced a row. The wsjtx
-/// and Hybrid profiles emit early partial decodes before the slot ends;
-/// JTDX and DX produce only `Final`.
+/// Which staged decode produced a row. FT8 DX, Hybrid and the WSJT-X
+/// profiles can deliver early rows. Standalone JTDX and FT4 finish at N50.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DecodeStage {
     /// Early decode within the slot (low-latency wsjtx nzhsym=41 pass).
@@ -125,10 +124,6 @@ pub struct SessionSnapshot {
 
 /// Events the engine emits to the GUI.
 #[derive(Clone, Debug)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Preserve the public event API and avoid an extra allocation per decoded message"
-)]
 pub enum EngineEvent {
     /// Start a new UTC timeline after a wall-clock step.
     ClockDiscontinuity {
@@ -142,6 +137,13 @@ pub enum EngineEvent {
         status: EngineStatus,
     },
     Decode(DecodeRecord),
+    /// Local DX display changes, including early rows. Replace by slot and
+    /// signal ID. A missing signal closes the slot, even if it had no rows.
+    /// Only the separate formal Decode stream can feed a UDP report.
+    DxUpdate {
+        timestamp: SlotTimestamp,
+        update: ft8rs::stream::profile::DxUpdate,
+    },
     /// Internal event consumed by the live worker supervisor.
     A7Checkpoint {
         timestamp: SlotTimestamp,

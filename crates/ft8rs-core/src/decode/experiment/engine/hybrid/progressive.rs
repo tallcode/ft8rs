@@ -14,8 +14,14 @@ pub(crate) struct Progress {
     pending: Pending,
     prefix: Vec<Row>,
     subtracted: bool,
+    pub(super) dx: Option<crate::decode::experiment::pursuit::Tap>,
 }
 impl Progress {
+    /// Move the optional target mailbox with this slot, never with the session.
+    pub(crate) fn attach_dx(&mut self, tap: crate::decode::experiment::pursuit::Tap) {
+        self.dx = Some(tap);
+    }
+
     pub(super) fn complete(
         self,
         feed: Option<&mpsc::Sender<Notice>>,
@@ -93,6 +99,7 @@ impl Hybrid {
             pending,
             prefix,
             subtracted: false,
+            dx: None,
         }
     }
     pub(crate) fn subtract(&self, state: &mut Progress, samples: &[f32]) {

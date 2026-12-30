@@ -37,17 +37,14 @@ impl Ft8rsApp {
                     } else if let Some(name) = id.strip_prefix("mode:") {
                         if let Ok(mode) = name.parse() {
                             selected = true;
-                            self.preferences.select_mode(mode);
-                            self.apply_if_changed();
+                            if self.preferences.select_mode(mode) {
+                                self.apply_if_changed();
+                            }
                         }
                     } else if let Some(name) = id.strip_prefix("profile:") {
                         if let Ok(profile) = DecodeProfile::parse(name) {
                             selected = true;
-                            if self.preferences.profile != profile {
-                                if !self.preferences.mode.supports(profile) {
-                                    continue;
-                                }
-                                self.preferences.profile = profile;
+                            if self.preferences.select_profile(profile) {
                                 self.apply_if_changed();
                             }
                         }
@@ -147,6 +144,38 @@ impl Ft8rsApp {
         }
     }
 
+    // Settings and the in-window menu show the same disabled choices.
+    pub(super) fn mode_options(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        for mode in MODES {
+            let button = egui::Button::selectable(self.preferences.mode == mode, mode.as_str());
+            if ui
+                .add_enabled(mode.supports(self.preferences.profile), button)
+                .clicked()
+            {
+                changed |= self.preferences.select_mode(mode);
+            }
+        }
+        changed
+    }
+
+    pub(super) fn profile_options(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut changed = false;
+        for profile in MENU_PROFILES {
+            let button = egui::Button::selectable(
+                self.preferences.profile == profile,
+                profile_label(profile),
+            );
+            if ui
+                .add_enabled(self.preferences.mode.supports(profile), button)
+                .clicked()
+            {
+                changed |= self.preferences.select_profile(profile);
+            }
+        }
+        changed
+    }
+
     // In-window menu fallback for platforms without a native menu (Linux). macOS
     // and Windows attach a native menu bar instead.
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
@@ -158,33 +187,15 @@ impl Ft8rsApp {
                 self.open_settings();
             }
             ui.menu_button(tr("Mode"), |ui| {
-                for mode in MODES {
-                    if ui
-                        .selectable_label(self.preferences.mode == mode, mode.as_str())
-                        .clicked()
-                    {
-                        self.preferences.select_mode(mode);
-                        self.apply_if_changed();
-                        ui.close();
-                    }
+                if self.mode_options(ui) {
+                    self.apply_if_changed();
+                    ui.close();
                 }
             });
             ui.menu_button(tr("Profile"), |ui| {
-                for profile in MENU_PROFILES {
-                    if !self.preferences.mode.supports(profile) {
-                        continue;
-                    }
-                    if ui
-                        .selectable_label(
-                            self.preferences.profile == profile,
-                            profile_label(profile),
-                        )
-                        .clicked()
-                    {
-                        self.preferences.profile = profile;
-                        self.apply_if_changed();
-                        ui.close();
-                    }
+                if self.profile_options(ui) {
+                    self.apply_if_changed();
+                    ui.close();
                 }
             });
             ui.menu_button(tr("Language"), |ui| {
@@ -285,7 +296,7 @@ pub(super) fn profile_label(profile: DecodeProfile) -> &'static str {
 }
 
 /// Profile names stay the same in both interface languages.
-pub(super) const MENU_PROFILES: [DecodeProfile; 5] = [
+const MENU_PROFILES: [DecodeProfile; 5] = [
     DecodeProfile::Wsjtx,
     DecodeProfile::WsjtxPlus,
     DecodeProfile::Jtdx,
@@ -381,6 +392,7 @@ impl NativeMenu {
             item.set_text(locale.text("Mode"));
         }
         for (value, item) in &self.mode_items {
+            item.set_enabled(value.supports(profile));
             item.set_checked(*value == mode);
         }
         if let Some(item) = &self.profile {

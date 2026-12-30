@@ -1,6 +1,7 @@
 # Hybrid supplementary receiver
 
-The ft8rs library exposes these receivers through `DecodeProfile::Hybrid`.
+The ft8rs library schedules these receivers through Hybrid. The FT8 DX
+profile owns a private Hybrid session with a target-specific branch.
 The FT8 scheduler includes common DSP by default. Set `hybrid_nn_model`
 to add v5 inference. Only FT4 uses `StreamDecodeConfig.hybrid_experiment`.
 The module has no standalone profile or public decoder entry point.
@@ -53,6 +54,45 @@ loading them with RTEN. Gate and Reference own independent state. A missing
 main model leaves traditional DSP active and reports a diagnostic. The
 screener is optional and can be repaired while the stream is active. Keep
 `Neural` provenance separate from FT8 text, UDP contents and history.
+
+### FT8 DX target search
+
+Only the [DX coordinator](../hybrid/pursuit.rs) supplies a target.
+[Plan::prepare](pursuit/mod.rs) freezes the target, operator, four-character
+grid, band, and private history for a slot. After N47 the
+[search](pursuit/scan.rs) works on a private audio copy. It ranks Costas
+peaks with known sender symbols, checks complete hypotheses near locks,
+and searches sparse pilots across the band. A peak alone can steer one
+more search. It cannot set a native frequency or teach a call.
+
+At N50, `Plan::register` opens a new channel for that slot. Hybrid attaches
+one sender to the pending slot with `Progress::attach_dx`. Each
+[neural lane](engine/neural/dx.rs) borrows the frozen coordinates and
+the sender. With a v5 model it measures up to 32 priority points before
+ordinary demodulation. It can also forward at most 384 direct and 192
+residual blind soft rows before FEC. Skip screened placeholders and
+retain the lane, coordinates and subtraction pass. The target branch
+applies its own hypotheses to copies of these values. No candidate
+or AP bit returns to the two lanes. The search also works without v5.
+Drop the native row sender when N50 ends. The worker can finish on channel
+closure and stops starting trials at 2.89 s past the slot or an earlier
+caller deadline.
+
+[Trials](pursuit/trial.rs) rank [message templates](pursuit/templates.rs)
+and [protocol masks](pursuit/protocol.rs), then check received energy,
+unforced data, complete re-encoding and, for selected words, the
+[GFSK waveform](pursuit/wave.rs). Drift is total Hz across the frame.
+Alternative channel fits and repeated observations share one source.
+Nearby interference can be subtracted once on a private residual using
+verified regular native codewords. No recovery enters another subtraction
+round or the native call and AP memories.
+
+The worker emits empty-text traces and tentative target messages to the
+DX delivery layer with `Experiment` provenance. Keep these apart from
+ordinary messages. Check sender roles and on-air hash widths before
+display. Only direct, regular, re-encoded observations can populate
+the private contact and sender history. Changing the target or operator
+discards that history. The coordinator also resets it on discontinuities.
 
 ## FT4
 

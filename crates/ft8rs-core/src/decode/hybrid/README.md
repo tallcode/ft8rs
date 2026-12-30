@@ -22,6 +22,28 @@ through `hybrid_experiment`, which defaults to `false` and is ignored in FT8.
   unknown provenance. `Experiment` is rendered as `exp` in the receive log.
   Measure message delivery separately from worker completion.
 
+## DX branch
+
+[Target reception](pursuit.rs) creates a separate Hybrid session. N41 stores
+ordinary callbacks and forwards target results immediately. N47 prepares the
+target plan on the available prefix. N50 attaches one short-lived neural tap
+and starts isolated search and focused tasks alongside the normal Hybrid pass.
+Only the Hybrid callbacks go to its private history filter. Neither additional
+focused results nor the protected DX listener contribute new observations.
+Only verified direct regular rows can teach target tracks or partners.
+
+A low audio focus together with a directly received call from the operator
+above 1 kHz in the preceding slot enables a single Fox reply search. It does
+not establish a target frequency, transmit parity or sender identity. The
+original receiver configuration stays unchanged. A source gap expires this
+hint. An explicitly enabled Hound context or verified multi-stream history
+can also enable Fox search.
+
+Keep all signal processing in the [specialist module](../experiment/README.md).
+Only the [DX coordinator](../dx/receiver.rs) owns user callbacks. Drop the tap
+as soon as the native receiver exits so the search can drain without waiting
+for the time limit. No slot channel or mutable neural state migrates on rebuild.
+
 ## Optional callsign checks
 
 [Callsign admission](callsign/mod.rs) belongs to the delivery view in

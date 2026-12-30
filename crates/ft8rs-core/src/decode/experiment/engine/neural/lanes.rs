@@ -8,6 +8,7 @@ use mux::{Packet, Source};
 
 #[derive(Clone, Copy)]
 pub(super) struct Frame<'a> {
+    pub dx: Option<&'a crate::decode::experiment::pursuit::Tap>,
     pub samples: &'a [f32],
     pub config: &'a StreamDecodeConfig,
     pub time: &'a SlotTimestamp,
@@ -25,13 +26,13 @@ pub(super) trait Lane: Send {
 impl Lane for gate::Receiver {
     fn execute(&mut self, f: Frame<'_>, ports: Ports, out: &mut Output<'_>) -> Result<(), String> {
         self.install(ports);
-        self.receive(f.samples, f.config, f.time, f.deadline, out)
+        self.receive(f, out)
     }
 }
 impl Lane for reference::Receiver {
     fn execute(&mut self, f: Frame<'_>, ports: Ports, out: &mut Output<'_>) -> Result<(), String> {
         self.install(ports);
-        self.receive(f.samples, f.config, f.time, f.deadline, out)
+        self.receive(f, out)
     }
 }
 
@@ -157,6 +158,7 @@ mod tests {
         let config = StreamDecodeConfig::default();
         let time = SlotTimestamp::parse("230208_140300").unwrap();
         let f = Frame {
+            dx: None,
             samples: &[],
             time: &time,
             config: &config,

@@ -2,7 +2,7 @@
 use std::sync::mpsc::Sender;
 
 use ft8rs::stream::profile::{
-    same_hybrid_delivery, same_signal, A7Snapshot, JtdxCheckpoint, JtdxRestore,
+    same_hybrid_delivery, same_signal, A7Snapshot, DxUpdate, JtdxCheckpoint, JtdxRestore,
 };
 use ft8rs::stream::session::StreamDecodeProvenance;
 use ft8rs::{DecodeProfile, SlotTimestamp, StreamDecodeConfig, StreamDecodedMessage};
@@ -48,6 +48,7 @@ pub(super) struct SlotDelivery {
     // Preserve the near-frequency ledger for suppressed FT8 carriers, too.
     // Only visible rows can anchor a new cross-frequency match.
     hidden_carriers: Vec<StreamDecodedMessage>,
+    dx_closed: bool,
     pub(super) complete: bool,
 }
 
@@ -119,6 +120,13 @@ impl SlotDelivery {
             other => other,
         };
         let value = match value {
+            EngineEvent::DxUpdate { timestamp, update } => {
+                if self.dx_closed {
+                    return Ok(());
+                }
+                self.dx_closed = update.signal.is_none();
+                EngineEvent::DxUpdate { timestamp, update }
+            }
             EngineEvent::Decode(record) => {
                 let native_seed = matches!(
                     config.profile,
@@ -166,6 +174,23 @@ impl SlotDelivery {
                     return Ok(());
                 }
                 self.complete = true;
+                // A killed child may have published only part of a DX slot.
+                // Advance the view once, without creating a decode or new intel.
+                if config.profile == DecodeProfile::Dx && !self.dx_closed {
+                    self.dx_closed = true;
+                    events
+                        .send(EngineEvent::DxUpdate {
+                            timestamp: timestamp.clone(),
+                            update: DxUpdate {
+                                target: config.hiscall.clone().unwrap_or_default(),
+                                mycall: config.mycall.clone().unwrap_or_default(),
+                                grid: config.hisgrid.clone(),
+                                tx_parity: None,
+                                signal: None,
+                            },
+                        })
+                        .map_err(|_| "monitor stopped".to_string())?;
+                }
                 EngineEvent::SlotComplete {
                     timestamp,
                     count: self.rows.len(),

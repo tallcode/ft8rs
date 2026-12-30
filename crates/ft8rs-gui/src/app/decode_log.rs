@@ -27,7 +27,7 @@ impl SlotKey {
         // Native six-digit UTC text can label a 7.5 s slot with second 07.
         self.second_half = self.ft4 && ms % 15_000 >= 7000;
     }
-    fn utc(utc_slot: u64) -> Self {
+    pub(super) fn utc(utc_slot: u64) -> Self {
         Self {
             clock_segment: 0,
             utc_slot,
@@ -241,7 +241,7 @@ pub(super) fn slot_label(slot: SlotKey, band: Option<&str>) -> String {
 /// Provenance tag shown as a trailing column after the message
 /// (`a7`/`ap`/`a8`/deep/imported). Unknown provenance stays unknown internally,
 /// but has no visible tag: it is not a low-confidence message annotation.
-fn provenance_tag(provenance: StreamDecodeProvenance) -> &'static str {
+pub(super) fn provenance_tag(provenance: StreamDecodeProvenance) -> &'static str {
     match provenance {
         StreamDecodeProvenance::Unknown => "",
         StreamDecodeProvenance::CooperativeRecovery => "sic",
@@ -327,6 +327,18 @@ fn restore_hash_brackets(words: &[&str], template: &[&str]) -> Option<String> {
         .map(|tokens| tokens.join(" "))
 }
 
+/// Shared fixed-width prefix for the header, ordinary decodes and DX rows.
+/// Callers choose the measurement precision or pass a placeholder.
+pub(super) fn table_text(
+    utc: &str,
+    snr: impl std::fmt::Display,
+    dt: impl std::fmt::Display,
+    freq: impl std::fmt::Display,
+    message: impl std::fmt::Display,
+) -> String {
+    format!("{utc:<6} {snr:>3} {dt:>5} {freq:>5}  {message}")
+}
+
 /// Keep all annotations supplied locally, with provenance in the trailing column.
 fn local_decode_text(
     record: &ft8rs_engine::protocol::DecodeRecord,
@@ -342,26 +354,24 @@ fn local_decode_text(
     if !provenance.is_empty() && !annotations.contains(&provenance) {
         annotations.push(provenance);
     }
-    format!(
-        "{:<6} {:>3} {:>5.1} {:>5}  {:<20} {}",
-        record.timestamp.format_time(),
+    let body = local_display_message(&row.msg, payload);
+    table_text(
+        &record.timestamp.format_time(),
         row.snr.round() as i32,
-        row.dt,
+        format!("{:.1}", row.dt),
         row.freq.round() as i64,
-        local_display_message(&row.msg, payload),
-        annotations.join(" "),
+        format_args!("{body:<20} {}", annotations.join(" ")),
     )
 }
 
 /// External rows display only the message body, without decoder annotations.
 fn external_decode_text(decode: &crate::wsjtx_udp::ExternalDecode) -> String {
-    format!(
-        "{:<6} {:>3} {:>5.1} {:>5}  {:<20} ",
-        format_ms_time(decode.ms_since_midnight),
+    table_text(
+        &format_ms_time(decode.ms_since_midnight),
         decode.snr,
-        decode.dt,
+        format!("{:.1}", decode.dt),
         decode.freq,
-        clean_message(&decode.message),
+        format_args!("{:<20} ", clean_message(&decode.message)),
     )
 }
 

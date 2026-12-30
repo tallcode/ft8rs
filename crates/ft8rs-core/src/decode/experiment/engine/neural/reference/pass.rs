@@ -72,8 +72,12 @@ pub(super) fn run(f: &mut Frame<'_>, pass: usize, post: &[f64]) -> Result<(), St
         let _scan = f.net.recipe.ports.span("reference.scan");
         f.select(pass, post)
     };
-    let front = &f.net.recipe.front;
+    let net = f.net;
+    let front = &net.recipe.front;
     let search = f.spectrum();
+    if pass == 0 {
+        f.dx_priority(&search);
+    }
     let (seeds, pairs) = {
         let _align = f.net.recipe.ports.span("reference.align");
         if f.net.recipe.ports.flow.align == Kernel::Reference {
@@ -128,6 +132,26 @@ pub(super) fn run(f: &mut Frame<'_>, pass: usize, post: &[f64]) -> Result<(), St
 }
 
 impl Frame<'_> {
+    fn dx_priority(&self, s: &Search) {
+        let Some(dx) = &self.dx else { return };
+        let net = self.net;
+        dx.priority(self.sic_calls, |batch| {
+            let points: Vec<_> = batch
+                .iter()
+                .map(|&(f, dt)| Peak {
+                    origin: 0.,
+                    f,
+                    dt,
+                    score: 0.,
+                })
+                .collect();
+            // The Reference front end retains its own normalization and
+            // phase interpolation. Only the ordinary screener is bypassed.
+            let trials = net.evaluate(s, &points, false)?;
+            Ok(trials.into_iter().flat_map(|r| r.soft).collect())
+        });
+    }
+
     pub(super) fn foreign_align(&self, points: &[Peak]) -> Result<Vec<Option<Peak>>, String> {
         if points.is_empty() {
             return Ok(vec![]);
@@ -145,7 +169,7 @@ impl Frame<'_> {
     }
 
     fn decode(
-        &self,
+        &mut self,
         s: &Search,
         seeds: &[Seed],
         peaks: &[Peak],
@@ -169,6 +193,20 @@ impl Frame<'_> {
             let trials = self.evaluate(s, &peaks[offset..end], true)?;
             if trials.len() != end - offset {
                 return Err("Reference missing demodulation row".into());
+            }
+            if flow.soft == Kernel::Reference
+                && flow.spec.down.is_none_or(|k| k == Kernel::Reference)
+            {
+                if let Some(dx) = &mut self.dx {
+                    // Screened placeholders carry no model measurement.
+                    dx.ordinary(
+                        self.sic_calls,
+                        trials
+                            .iter()
+                            .filter(|r| !r.screened)
+                            .map(|r| (r.p.f, r.p.dt, r.soft.as_slice())),
+                    );
+                }
             }
             let _fec = self.net.recipe.ports.span("reference.fec");
             let rows=self.net.dsp.install(|| {

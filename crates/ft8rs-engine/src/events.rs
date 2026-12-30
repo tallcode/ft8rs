@@ -11,7 +11,22 @@ const DECODE_CAP: usize = 1024;
 struct Queue {
     events: VecDeque<EngineEvent>,
     decodes: usize,
+    dx_updates: usize,
     dropped: u64,
+}
+
+impl Queue {
+    // An early row, its refinement and its final replacement must all reach
+    // the front-end. Give DX its own capacity, independent of the raw log.
+    fn counter(&mut self, event: &EngineEvent) -> Option<&mut usize> {
+        match event {
+            EngineEvent::Decode(_) => Some(&mut self.decodes),
+            EngineEvent::DxUpdate { update, .. } if update.signal.is_some() => {
+                Some(&mut self.dx_updates)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -39,15 +54,16 @@ impl GuiEvents {
             observer.event(&event);
         }
         let mut queue = self.queue.lock().unwrap();
-        if matches!(event, EngineEvent::Decode(_)) {
-            if queue.decodes == DECODE_CAP {
+        if let Some(count) = queue.counter(&event) {
+            if *count == DECODE_CAP {
                 queue.dropped = queue.dropped.saturating_add(1);
                 return;
             }
-            queue.decodes += 1;
+            *count += 1;
         } else if !matches!(
             event,
             EngineEvent::Error(_)
+                | EngineEvent::DxUpdate { .. }
                 | EngineEvent::CaptureSelectionRejected { .. }
                 | EngineEvent::ClockDiscontinuity { .. }
         ) {
@@ -64,8 +80,8 @@ impl GuiEvents {
     pub(crate) fn try_recv(&self) -> Option<EngineEvent> {
         let mut queue = self.queue.lock().unwrap();
         if let Some(event) = queue.events.pop_front() {
-            if matches!(event, EngineEvent::Decode(_)) {
-                queue.decodes -= 1;
+            if let Some(count) = queue.counter(&event) {
+                *count -= 1;
             }
             return Some(event);
         }

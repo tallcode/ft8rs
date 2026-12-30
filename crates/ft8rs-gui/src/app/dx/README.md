@@ -1,0 +1,58 @@
+# DX reception view in ft8.rs
+
+The [application event loop](../../app.rs) consumes DX updates in its background
+logic pass. The [display model](../dx.rs) owns one monitoring target and operator.
+The [DX view](view.rs) supplies that model to the [shared decode table](../decode_table.rs).
+Other profiles supply the ordinary receive log to the same table.
+
+## Event boundaries
+
+- Receive `DxUpdate` from the active FT8 DX session. Its signal ID belongs to
+  a single dated UTC slot. A revised signal replaces that row in place. A
+  slot-ending update without a signal can advance history during silence.
+- Keep `Decode` and external UDP rows in the ordinary log. They cannot add
+  observations to the DX view, resolve a hash there or promote a candidate.
+  The GUI never sends candidate updates to the UDP sink.
+- Recreate display state when monitoring starts, the target or operator changes,
+  the profile switches or the clock jumps. Reject older slots and mismatched
+  identities. Clearing the list retains tracking.
+- [Preferences](../preferences.rs) select a verified local v5 model for DX using
+  the existing discovery code. No download starts automatically. The Hybrid
+  preference remains independent.
+- The menus and settings use `mode.supports(profile)` in both directions.
+  Reject stale FT4 selections while in DX and stale DX selections in FT4.
+  Only loading an incompatible saved pair falls back to FT4 Hybrid.
+
+## Transmission history
+
+Each column represents a target transmission opportunity. An intervening
+caller slot does not age the tracks. A formal result can establish a different
+transmit parity. A weak candidate on the opposite parity stays in the log
+without moving an established active history.
+
+Formal and weak arrivals follow the nearest audio track within 8 Hz. A trace
+requires an existing position within 5 Hz and 0.3 s. A track gets at most one
+trace per round. A formal or weak result at that position supersedes the trace.
+Only formal and weak rows renew a track. It disappears after three consecutive
+target rounds without either. The last decode time uses formal rows only.
+These tolerances affect presentation only.
+
+## Rendering and interaction
+
+The shared table owns the header, slot and band dividers, row metrics, scrolling,
+callsign highlighting and hit testing. DX supplies a wrapped line index and a
+single icon under **Confidence** for each message. The same icons appear in
+the history. Trace rows hide all measurements and message text. Source suffixes
+remain separate from the received text. Both addressed fields of a compound FT8
+reply can highlight the local callsign in yellow. Leave the target unhighlighted
+in DX because the view already selects the sender. Double-click a formal row to
+load the target and receive frequency. Right-click a row to clear the display.
+
+The history uses filled, half-filled, hollow and dashed circles for formal,
+weak, trace and absent rounds. At widths up to 726 logical pixels the history
+moves below the log. Both areas scroll independently. The log virtualizes
+wrapped lines and preserves the source suffix beside the final message field.
+
+The [model tests](tests.rs) cover the three-round history, upgrades, silence,
+target changes and UTC midnight. Rendering tests alongside the renderer check
+both layouts, role highlighting, column alignment and wrapped messages.

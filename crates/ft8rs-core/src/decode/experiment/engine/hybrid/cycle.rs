@@ -49,6 +49,7 @@ impl Hybrid {
         let even = matches!(utc.nutc() % 100, 0 | 30);
         let mut gate = Gate::new(plan.runtime.stream_ms);
         let restored = self.resume.as_ref().map(|window| window.index);
+        let dx = self.prefix.as_mut().and_then(|slot| slot.dx.take());
         let (owner, shown, n41, n47, lag) = if let Some(stages) = self.stages.as_mut() {
             let native::Prepared {
                 pending,
@@ -120,6 +121,7 @@ impl Hybrid {
                     audio,
                     start,
                     assembly.is_some(),
+                    dx,
                 );
                 let hints = coordinates.bind(hints);
                 let candidate = frame.map(|frame| {

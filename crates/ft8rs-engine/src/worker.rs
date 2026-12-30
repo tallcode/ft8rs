@@ -131,7 +131,7 @@ fn supervise(
                 let recovery_deadline = (stage == SlotStage::N50
                     && matches!(
                         config.profile,
-                        DecodeProfile::Hybrid | DecodeProfile::WsjtxPlus
+                        DecodeProfile::Hybrid | DecodeProfile::WsjtxPlus | DecodeProfile::Dx
                     ))
                 .then(|| {
                     SystemTime::now()
@@ -154,6 +154,16 @@ fn supervise(
                 )
             }
         };
+        // An actor error may end N50 without the usual completion frame.
+        // Let the supervisor close that slot using the same path as a timeout.
+        let dx_final = config.profile == DecodeProfile::Dx
+            && matches!(
+                &request,
+                Request::Stage {
+                    stage: SlotStage::N50,
+                    ..
+                }
+            );
         let started = Instant::now();
         let mut deadline_expired = false;
         let result = (|| -> Result<(), String> {
@@ -246,6 +256,7 @@ fn supervise(
         if timestamp.is_some() {
             work += started.elapsed();
         }
+        let failed = result.is_err();
         if let Err(error) = result {
             if error == "monitor stopped" {
                 return;
@@ -268,6 +279,7 @@ fn supervise(
                     "slot {}: {error}; worker terminated and reaped before next slot",
                     timestamp.format()
                 );
+                aborted = Some(timestamp.clone());
             } else {
                 log::warn!("{error}; worker terminated and reaped before next slot");
             }
@@ -276,14 +288,18 @@ fn supervise(
             if !deadline_expired {
                 let _ = events.send(EngineEvent::Error(error));
             }
+        }
+        if (failed || dx_final) && !delivery.complete {
             if let Some(timestamp) = timestamp {
-                aborted = Some(timestamp.clone());
-                if !delivery.complete {
-                    let _ = events.send(EngineEvent::SlotComplete {
-                        timestamp,
+                let _ = delivery.forward(
+                    Response::SlotComplete {
+                        timestamp: timestamp.format(),
                         count: delivery.rows.len(),
-                    });
-                }
+                    },
+                    &mut history,
+                    &config,
+                    &events,
+                );
             }
         }
     }

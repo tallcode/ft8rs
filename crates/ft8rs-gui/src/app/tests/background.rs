@@ -206,6 +206,14 @@ fn mode_menu_updates_title_and_blocks_ft4_dx() {
         ("mode:FT4", ft8rs::DecodeMode::Ft4, DecodeProfile::Hybrid),
         ("profile:dx", ft8rs::DecodeMode::Ft4, DecodeProfile::Hybrid),
         ("mode:FT8", ft8rs::DecodeMode::Ft8, DecodeProfile::Hybrid),
+        ("profile:dx", ft8rs::DecodeMode::Ft8, DecodeProfile::Dx),
+        ("mode:FT4", ft8rs::DecodeMode::Ft8, DecodeProfile::Dx),
+        (
+            "profile:hybrid",
+            ft8rs::DecodeMode::Ft8,
+            DecodeProfile::Hybrid,
+        ),
+        ("mode:FT4", ft8rs::DecodeMode::Ft4, DecodeProfile::Hybrid),
     ] {
         tx.send(muda::MenuEvent { id: id.into() }).unwrap();
         app.pump_menu();
@@ -213,6 +221,7 @@ fn mode_menu_updates_title_and_blocks_ft4_dx() {
         assert_eq!(app.preferences.mode, mode);
         assert_eq!(app.preferences.profile, profile);
         assert!(app.last_title.contains(mode.as_str()));
+        assert_eq!(app.menu_synced.0, profile);
         assert_eq!(app.menu_synced.3, mode);
     }
 }

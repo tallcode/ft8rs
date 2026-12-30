@@ -117,6 +117,7 @@ pub(super) fn launch_n50<'s, 'env>(
     samples: &'s [f32],
     start: Instant,
     graph: bool,
+    dx: Option<crate::decode::experiment::pursuit::Tap>,
 ) -> (Option<Running<'s>>, Option<SyncSender<Vec<CandidateHint>>>) {
     let Some(branch) = branch else {
         return (None, None);
@@ -138,6 +139,7 @@ pub(super) fn launch_n50<'s, 'env>(
         .name(format!("supplement-{id}"))
         .spawn_scoped(scope, move || {
             let mut input = Input {
+                dx,
                 utc,
                 samples,
                 deadline: branch.deadline.take().unwrap_or(start + branch.budget),

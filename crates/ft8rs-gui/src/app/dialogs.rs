@@ -68,8 +68,8 @@ impl Ft8rsApp {
                         .send(EngineCommand::ApplyState(desired.clone()))
                         .is_ok()
                     {
+                        self.dx = super::dx::DxLog::for_config(&desired.config);
                         self.monitor.submitted_state = Some(desired);
-                        self.dx = None;
                     }
                 }
             }
@@ -78,6 +78,9 @@ impl Ft8rsApp {
                 if let Some(submitted) = &self.monitor.submitted_state {
                     self.preferences.hiscall = submitted.config.hiscall.clone().unwrap_or_default();
                     self.preferences.hisgrid = submitted.config.hisgrid.clone().unwrap_or_default();
+                    // Restore the compatible pair even if a native menu event
+                    // changed the selection while the dialog was open.
+                    self.preferences.mode = submitted.config.mode;
                     self.preferences.profile = submitted.config.profile;
                 }
             }

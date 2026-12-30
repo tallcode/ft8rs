@@ -1,6 +1,7 @@
 //! B14 FT8 neural branch. Source ft8rs 7271a73 neural/mod.rs + B13 detail.
 //! The four read-only numerical libraries are compiled directly from ft8rs.
 //! Mutable state belongs to the two independent assemblies.
+mod dx;
 pub(crate) mod gate;
 pub(crate) mod kit;
 mod lanes;
@@ -105,7 +106,7 @@ impl Receiver {
         deadline: Instant,
         emit: impl FnMut(StreamDecodedMessage),
     ) -> Result<(), String> {
-        self.receive_traced(samples, config, time, deadline, None, emit)
+        self.receive_traced(samples, config, time, deadline, None, None, emit)
     }
     pub(crate) fn receive_traced(
         &mut self,
@@ -114,6 +115,7 @@ impl Receiver {
         time: &SlotTimestamp,
         deadline: Instant,
         trace: Option<&mut crate::lineage::Trace>,
+        dx: Option<&crate::decode::experiment::pursuit::Tap>,
         mut emit: impl FnMut(StreamDecodedMessage),
     ) -> Result<(), String> {
         crate::stream::validation::validate_frequency_range(config.nfa, config.nfb)?;
@@ -131,6 +133,7 @@ impl Receiver {
             return Ok(());
         }
         let frame = lanes::Frame {
+            dx,
             samples: input,
             config,
             time,

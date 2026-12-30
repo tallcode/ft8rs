@@ -153,14 +153,13 @@ pub fn config_diff(old: &StreamDecodeConfig, new: &StreamDecodeConfig) -> BTreeS
             && old.hybrid_experiment != new.hybrid_experiment,
         ConfigField::HybridExperiment,
     );
-    // The NN model is specific to FT8 Hybrid. Both Hybrid modes use the
-    // same callsign check, independently of NN and FT4 recovery.
-    let uses_ft8_hybrid = |config: &StreamDecodeConfig| {
-        config.mode == ft8rs::DecodeMode::Ft8 && config.profile == DecodeProfile::Hybrid
+    // DX uses the FT8 Hybrid model but keeps separate target admission rules.
+    let uses_neural = |config: &StreamDecodeConfig| {
+        config.mode == ft8rs::DecodeMode::Ft8
+            && matches!(config.profile, DecodeProfile::Hybrid | DecodeProfile::Dx)
     };
     note(
-        (uses_ft8_hybrid(old) || uses_ft8_hybrid(new))
-            && old.hybrid_nn_model != new.hybrid_nn_model,
+        (uses_neural(old) || uses_neural(new)) && old.hybrid_nn_model != new.hybrid_nn_model,
         ConfigField::HybridNnModel,
     );
     note(
@@ -400,7 +399,7 @@ mod tests {
         for (mode, profile) in [
             (ft8rs::DecodeMode::Ft4, DecodeProfile::Hybrid),
             (ft8rs::DecodeMode::Ft8, DecodeProfile::Wsjtx),
-            (ft8rs::DecodeMode::Ft8, DecodeProfile::Dx),
+            (ft8rs::DecodeMode::Ft8, DecodeProfile::Jtdx),
         ] {
             let mut old = base();
             old.config.mode = mode;
@@ -451,20 +450,24 @@ mod tests {
 
     #[test]
     fn neural_path_change_rebuilds_the_session() {
-        let mut old = base();
-        old.config.profile = DecodeProfile::Hybrid;
-        for model in [Some("a.onnx"), Some("b.onnx"), None] {
-            let mut new = old.clone();
-            new.config.hybrid_nn_model = model.map(Into::into);
-            assert_eq!(
-                config_diff(&old.config, &new.config),
-                [ConfigField::HybridNnModel].into_iter().collect()
-            );
-            let plan = plan_reconfig(&old, &new);
-            assert!(plan.rebuild_session);
-            assert!(!plan.restart_capture);
-            assert!(!plan.rebuild_output);
-            old = new;
+        let mut hybrid = base();
+        hybrid.config.profile = DecodeProfile::Hybrid;
+        for mut old in [hybrid, dx_base()] {
+            for model in [Some("a.onnx"), Some("b.onnx"), None] {
+                let mut new = old.clone();
+                new.config.hybrid_nn_model = model.map(Into::into);
+                assert_eq!(
+                    config_diff(&old.config, &new.config),
+                    [ConfigField::HybridNnModel].into_iter().collect()
+                );
+                let plan = plan_reconfig(&old, &new);
+                assert!(plan.rebuild_session);
+                assert!(!plan.restart_capture);
+                assert!(!plan.rebuild_output);
+                assert!(!plan.reset.contains(&StateBucket::DxTarget));
+                assert!(!plan.reset.contains(&StateBucket::DxOperator));
+                old = new;
+            }
         }
     }
 

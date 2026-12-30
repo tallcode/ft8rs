@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ft8rs::stream::profile::{ProfileSlotState, ProfileStreamDecodeSession};
+use ft8rs::stream::profile::{DxUpdate, ProfileSlotState, ProfileStreamDecodeSession};
 use ft8rs::stream::session::{DecodeProfile, StreamDecodeConfig, StreamDecodedWithProvenance};
 use ft8rs::stream::{SlotTimestamp, StreamDecodeSession, StreamDecodedMessage};
 
@@ -41,12 +41,28 @@ where
 
 pub fn decode_soundcard_streaming_tagged<F, G>(
     options: SoundcardDecodeOptions,
-    mut on_decode: F,
-    mut on_slot_complete: G,
+    on_decode: F,
+    on_slot_complete: G,
 ) -> Result<(), String>
 where
     F: FnMut(SlotTimestamp, &StreamDecodedWithProvenance) -> Result<(), String>,
     G: FnMut(SlotTimestamp, usize) -> Result<(), String>,
+{
+    decode_soundcard_streaming_tagged_with_dx(options, on_decode, on_slot_complete, |_, _| Ok(()))
+}
+
+/// Stream local DX changes on the caller's thread, separate from the
+/// backward-compatible formal callback and its per-slot count.
+pub fn decode_soundcard_streaming_tagged_with_dx<F, G, H>(
+    options: SoundcardDecodeOptions,
+    mut on_decode: F,
+    mut on_slot_complete: G,
+    mut on_dx: H,
+) -> Result<(), String>
+where
+    F: FnMut(SlotTimestamp, &StreamDecodedWithProvenance) -> Result<(), String>,
+    G: FnMut(SlotTimestamp, usize) -> Result<(), String>,
+    H: FnMut(&SlotTimestamp, DxUpdate) -> Result<(), String>,
 {
     if options.max_slots == Some(0) {
         return Err("max_slots must be at least 1".to_owned());
@@ -65,7 +81,9 @@ where
     let mut last_audio = Instant::now();
     loop {
         // Surface any decodes the worker has finished.
-        drain_available_decode_events(&event_rx, &mut on_decode, &mut on_slot_complete)?;
+        for event in event_rx.try_iter() {
+            handle_decode_event(event, &mut on_decode, &mut on_slot_complete, &mut on_dx)?;
+        }
 
         let chunk = match rx.recv_timeout(CAPTURE_POLL) {
             Ok(block) => block,
@@ -98,7 +116,7 @@ where
     drop(stream);
     drop(cmd_tx);
     while let Ok(event) = event_rx.recv() {
-        handle_decode_event(event, &mut on_decode, &mut on_slot_complete)?;
+        handle_decode_event(event, &mut on_decode, &mut on_slot_complete, &mut on_dx)?;
     }
     Ok(())
 }
@@ -139,14 +157,14 @@ enum DecodeWorkerCommand {
     },
 }
 
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Keep decoded messages inline to avoid an extra allocation per worker event"
-)]
 enum DecodeWorkerEvent {
     Decode {
         timestamp: SlotTimestamp,
         decode: StreamDecodedWithProvenance,
+    },
+    DxUpdate {
+        timestamp: SlotTimestamp,
+        update: DxUpdate,
     },
     SlotComplete {
         timestamp: SlotTimestamp,
@@ -246,23 +264,36 @@ fn start_decode_worker(
 }
 
 fn run_profile_worker(
-    config: StreamDecodeConfig,
+    mut config: StreamDecodeConfig,
     cmd_rx: Receiver<QueuedDecode>,
     event_tx: Sender<DecodeWorkerEvent>,
 ) {
     let mode = config.mode;
+    let dx = config.profile == DecodeProfile::Dx;
+    super::apply_dx_monitor_budget(&mut config);
     let mut decoder = ProfileStreamDecodeSession::new(config);
-    // Staged so hybrid streams early WSJT-X rows before the slot boundary (jtdx/dx
-    // are stateless no-ops at nzhsym=41/47 and decode fully at nzhsym=50).
+    if dx {
+        let events = event_tx.clone();
+        decoder.set_dx_observer(move |timestamp, update| {
+            let _ = events.send(DecodeWorkerEvent::DxUpdate {
+                timestamp: timestamp.clone(),
+                update,
+            });
+        });
+    }
+    // Keep early FT8 rows and the same DX slot state through N50.
     let mut slot_state: Option<(ProfileSlotState, usize)> = None;
+    let mut elapsed = Duration::ZERO;
     while let Some(QueuedDecode { command, queued_at }) =
         next_decode_command(&cmd_rx, &event_tx, mode)
     {
+        let started = Instant::now();
         let result = match command {
             DecodeWorkerCommand::Nzhsym41 {
                 timestamp,
                 samples_12k,
             } => {
+                elapsed = Duration::ZERO;
                 let mut state = decoder.start_slot();
                 let event_tx = event_tx.clone();
                 match decoder.decode_slot_nzhsym41_streaming_with_provenance(
@@ -306,9 +337,13 @@ fn run_profile_worker(
                             state,
                             &samples_12k,
                             ft8rs::stream::profile::SlotRecovery {
-                                deadline: (mode == ft8rs::DecodeMode::Ft4).then(|| {
-                                    queued_at + live_budget(mode) - recovery_headroom(mode)
-                                }),
+                                deadline: if dx {
+                                    Some(dx_deadline(queued_at, started, elapsed))
+                                } else if mode == ft8rs::DecodeMode::Ft4 {
+                                    Some(queued_at + live_budget(mode) - recovery_headroom(mode))
+                                } else {
+                                    None
+                                },
                                 ..Default::default()
                             },
                             |row| {
@@ -327,6 +362,7 @@ fn run_profile_worker(
             }
         };
 
+        elapsed += started.elapsed();
         match result {
             Ok(Some(event)) => {
                 if event_tx.send(event).is_err() {
@@ -340,6 +376,14 @@ fn run_profile_worker(
             }
         }
     }
+}
+
+/// The in-process worker requests a cooperative deadline. Idle capture time
+/// between stages is free. Previous DX work and N50 queue age both bound N50.
+fn dx_deadline(queued_at: Instant, started: Instant, elapsed: Duration) -> Instant {
+    let mode = ft8rs::DecodeMode::Ft8;
+    let remaining = (live_budget(mode) - recovery_headroom(mode)).saturating_sub(elapsed);
+    (started + remaining).min(queued_at + live_budget(mode) - recovery_headroom(mode))
 }
 
 struct QueuedDecode {
@@ -377,46 +421,38 @@ fn next_decode_command(
     Some(queued)
 }
 
-fn handle_decode_event<F, G>(
+fn handle_decode_event<F, G, H>(
     event: DecodeWorkerEvent,
     on_decode: &mut F,
     on_slot_complete: &mut G,
-) -> Result<bool, String>
+    on_dx: &mut H,
+) -> Result<(), String>
 where
     F: FnMut(SlotTimestamp, &StreamDecodedWithProvenance) -> Result<(), String>,
     G: FnMut(SlotTimestamp, usize) -> Result<(), String>,
+    H: FnMut(&SlotTimestamp, DxUpdate) -> Result<(), String>,
 {
     match event {
-        DecodeWorkerEvent::Decode { timestamp, decode } => {
-            on_decode(timestamp, &decode)?;
-            Ok(false)
-        }
-        DecodeWorkerEvent::SlotComplete { timestamp, count } => {
-            on_slot_complete(timestamp, count)?;
-            Ok(true)
-        }
+        DecodeWorkerEvent::Decode { timestamp, decode } => on_decode(timestamp, &decode),
+        DecodeWorkerEvent::DxUpdate { timestamp, update } => on_dx(&timestamp, update),
+        DecodeWorkerEvent::SlotComplete { timestamp, count } => on_slot_complete(timestamp, count),
         DecodeWorkerEvent::Error(err) => Err(err),
     }
 }
 
-fn drain_available_decode_events<F, G>(
-    event_rx: &Receiver<DecodeWorkerEvent>,
-    on_decode: &mut F,
-    on_slot_complete: &mut G,
-) -> Result<bool, String>
-where
-    F: FnMut(SlotTimestamp, &StreamDecodedWithProvenance) -> Result<(), String>,
-    G: FnMut(SlotTimestamp, usize) -> Result<(), String>,
-{
-    let mut slot_complete = false;
-    while let Ok(event) = event_rx.try_recv() {
-        slot_complete |= handle_decode_event(event, on_decode, on_slot_complete)?;
-    }
-    Ok(slot_complete)
-}
-
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dx_live_deadline_accounts_for_staged_work_and_queue_age() {
+        use super::*;
+        let queued = Instant::now();
+        let started = queued + Duration::from_millis(400);
+        let deadline = |elapsed_ms| dx_deadline(queued, started, Duration::from_millis(elapsed_ms));
+        assert_eq!(deadline(30), queued + Duration::from_millis(9750));
+        assert_eq!(deadline(1500), started + Duration::from_millis(8250));
+        assert_eq!(deadline(10000), started);
+    }
+
     #[test]
     fn ft4_live_expiry_is_shorter_than_a_slot_and_accounts_for_queueing() {
         use super::*;

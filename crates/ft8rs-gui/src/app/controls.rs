@@ -1,63 +1,12 @@
 //! Main-window controls and shared input widgets.
-use eframe::egui::{self, Color32, RichText};
-use ft8rs_engine::protocol::{EngineStatus, HisgridSource};
+use eframe::egui::{self, Color32};
+use ft8rs_engine::protocol::EngineStatus;
 
 use super::decode_table::DECODE_FONT_SIZE;
 use super::widgets::{callsign_field, grid_field};
 use super::{norm, Ft8rsApp};
 
 impl Ft8rsApp {
-    pub(super) fn dx_panel(&mut self, ui: &mut egui::Ui) {
-        let locale = self.locale;
-        let tr = |text| locale.text(text);
-        ui.add_space(4.0);
-        ui.label(RichText::new(tr("DX information")).size(15.0).strong());
-        ui.separator();
-        ui.add_space(4.0);
-        let Some(dx) = &self.dx else {
-            ui.label(RichText::new(tr("No data yet")).weak());
-            return;
-        };
-        let target = if dx.target.is_empty() {
-            "—"
-        } else {
-            &dx.target
-        };
-        ui.label(format!("{}: {target}", tr("Target")));
-        ui.add_space(6.0);
-
-        ui.label(format!("{}:", tr("Focus frequencies (Hz)")));
-        if dx.foci.is_empty() {
-            ui.label(RichText::new("   —").weak());
-        } else {
-            for freq in &dx.foci {
-                ui.label(format!("   {:.0}", freq));
-            }
-        }
-        ui.add_space(6.0);
-
-        let parity = match dx.tx_parity {
-            Some(0) => tr("Even"),
-            Some(_) => tr("Odd"),
-            None => "—",
-        };
-        ui.label(format!("{}: {parity}", tr("Target TX slot")));
-
-        let grid = dx.hisgrid.as_deref().unwrap_or("—");
-        let source = match dx.hisgrid_source {
-            Some(HisgridSource::User) => tr(" (user)"),
-            Some(HisgridSource::Harvested) => tr(" (decoded)"),
-            _ => "",
-        };
-        ui.label(format!("{}: {grid}{source}", tr("Grid")));
-
-        let dt = dx
-            .dt
-            .map(|dt| format!("{dt:+.1}"))
-            .unwrap_or_else(|| "—".to_string());
-        ui.label(format!("DT: {dt}"));
-    }
-
     pub(super) fn bottom_bar(&mut self, ui: &mut egui::Ui) {
         let locale = self.locale;
         let tr = |text| locale.text(text);

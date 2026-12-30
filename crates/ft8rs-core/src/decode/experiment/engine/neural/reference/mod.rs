@@ -21,10 +21,7 @@ mod signal;
 use super::{channel, ghost, hypotheses as repeat, kit::Ports};
 use crate::{
     decode::{genft8::get_ft8_tones_from_codeword, packjt77::unpack77},
-    stream::{
-        session::{StreamDecodeConfig, StreamDecodedMessage},
-        SlotTimestamp,
-    },
+    stream::{session::StreamDecodedMessage, SlotTimestamp},
 };
 use admission::Hit;
 use channel::Word;
@@ -89,15 +86,13 @@ impl Receiver {
 
     pub(super) fn receive(
         &mut self,
-        samples: &[f32],
-        config: &StreamDecodeConfig,
-        time: &SlotTimestamp,
-        deadline: Instant,
+        input: super::lanes::Frame<'_>,
         mut emit: impl FnMut(StreamDecodedMessage, crate::lineage::Site),
     ) -> Result<(), String> {
         let _node = crate::foundation::enter("reference".into());
         let plan = &self.net.recipe;
-        let frame = Frame::open(&self.net, &self.history, samples, config, time, deadline);
+        let time = input.time;
+        let frame = Frame::open(&self.net, &self.history, input);
         // B33: publish real Reference peaks to R9, with no neural passes.
         if self.net.model.is_none() {
             let _scan = plan.ports.span("reference.b34_search_only");

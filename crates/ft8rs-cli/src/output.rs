@@ -1,5 +1,6 @@
 use ft8rs::stream::session::StreamDecodedWithProvenance;
-use ft8rs::SlotTimestamp;
+use ft8rs::{SlotTimestamp, StreamDecodeConfig};
+use ft8rs_engine::report::DxReportFilter;
 
 use crate::output_cli::CliOutput;
 pub use ft8rs_engine::report::{UdpConfig, UdpOutput};
@@ -8,14 +9,16 @@ pub struct Outputs {
     mode: ft8rs::DecodeMode,
     cli: CliOutput,
     udp: Option<UdpOutput>,
+    dx: Option<DxReportFilter>,
 }
 
 impl Outputs {
-    pub fn new(udp: Option<UdpConfig>, mode: ft8rs::DecodeMode) -> Result<Self, String> {
+    pub fn new(udp: Option<UdpConfig>, config: &StreamDecodeConfig) -> Result<Self, String> {
         Ok(Self {
-            mode,
+            mode: config.mode,
             cli: CliOutput::default(),
             udp: udp.map(UdpOutput::new).transpose()?,
+            dx: DxReportFilter::for_config(config),
         })
     }
 
@@ -31,6 +34,9 @@ impl Outputs {
         timestamp: SlotTimestamp,
         row: &StreamDecodedWithProvenance,
     ) -> Result<(), String> {
+        if self.dx.as_mut().is_some_and(|dx| !dx.accept(&row.decode)) {
+            return Ok(());
+        }
         self.cli
             .on_decode(timestamp.clone(), &row.decode, row.provenance)?;
         if let Some(udp) = &self.udp {
@@ -44,6 +50,7 @@ impl Outputs {
         timestamp: SlotTimestamp,
         count: usize,
     ) -> Result<(), String> {
+        let count = self.dx.as_mut().map_or(count, DxReportFilter::finish_slot);
         self.cli.on_slot_complete(timestamp, count)
     }
 }

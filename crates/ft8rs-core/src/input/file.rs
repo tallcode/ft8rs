@@ -104,7 +104,9 @@ pub fn infer_start_time_from_path(path: impl AsRef<Path>) -> Option<SlotTimestam
     SlotTimestamp::parse(timestamp.strip_prefix("000000_").unwrap_or(timestamp)).ok()
 }
 
-fn read_wav_12k(path: impl AsRef<Path>) -> Result<Vec<f32>, String> {
+/// Read a mono 12 kHz buffer for callers managing their own staged session
+/// or DX observer. Uses the same conversion as the WAV streaming helpers.
+pub fn read_wav_12k(path: impl AsRef<Path>) -> Result<Vec<f32>, String> {
     let audio = read_wav_mono_f32(path)?;
     if audio.sample_rate == SAMPLE_RATE {
         return Ok(audio.samples);

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, RichText};
 use ft8rs::stream::session::DecodeProfile;
-use ft8rs_engine::protocol::{DxContextSnapshot, EngineCommand, EngineEvent, EngineStatus};
+use ft8rs_engine::protocol::{EngineCommand, EngineEvent, EngineStatus};
 use ft8rs_engine::reconfig::{plan_reconfig, EngineState};
 use ft8rs_engine::soundcard::SoundcardDeviceInfo;
 use ft8rs_engine::EngineHandle;
@@ -22,6 +22,7 @@ mod controls;
 mod decode_log;
 mod decode_table;
 mod dialogs;
+mod dx;
 mod menu;
 mod nn_models;
 mod preferences;
@@ -95,7 +96,7 @@ pub struct Ft8rsApp {
     monitor: MonitorRun,
     decode_log: DecodeLog,
     error: Option<String>,
-    dx: Option<DxContextSnapshot>,
+    dx: Option<dx::DxLog>,
     pending_confirm: Option<EngineState>,
 
     settings_open: bool,
@@ -283,6 +284,7 @@ impl Ft8rsApp {
         }) {
             Ok(()) => {
                 self.monitor.id = id;
+                self.dx = dx::DxLog::for_config(&state.config);
                 self.monitor.submitted_state = Some(state);
                 self.monitor.status = EngineStatus::Aligning;
             }
@@ -336,6 +338,11 @@ impl Ft8rsApp {
             .send(EngineCommand::ApplyState(desired.clone()))
             .is_ok()
         {
+            if submitted.config.profile != desired.config.profile
+                || submitted.config.mycall != desired.config.mycall
+            {
+                self.dx = dx::DxLog::for_config(&desired.config);
+            }
             self.monitor.submitted_state = Some(desired);
         }
     }
@@ -421,14 +428,32 @@ impl Ft8rsApp {
                     let period = self.preferences.mode.slot_ms() as u64;
                     let first_slot = (at_ms.max(0) as u64 / period + 1) * period;
                     self.clock_boundary = Some((observed, first_slot));
-                    self.dx = None;
+                    self.dx = self
+                        .monitor
+                        .submitted_state
+                        .as_ref()
+                        .and_then(|state| dx::DxLog::for_config(&state.config));
                 }
                 EngineEvent::A7Checkpoint { .. }
                 | EngineEvent::JtdxCheckpoint { .. }
                 | EngineEvent::CaptureDiag { .. }
                 | EngineEvent::SlotComplete { .. }
                 | EngineEvent::Reconfigured(_) => {}
-                EngineEvent::DxContext(snapshot) => self.dx = Some(snapshot),
+                EngineEvent::DxContext(_) => {}
+                EngineEvent::DxUpdate { timestamp, update } => {
+                    if let Some(log) = self
+                        .dx
+                        .as_mut()
+                        .filter(|_| self.monitor.submitted_state.is_some())
+                    {
+                        log.accept(&timestamp, update, |start_ms| {
+                            self.current_band.name_at_ms(
+                                start_ms,
+                                self.clock_boundary.map(|(observed, _)| observed),
+                            )
+                        });
+                    }
+                }
                 EngineEvent::Error(err) => self.error = Some(err),
                 EngineEvent::DecodeRowsDropped(count) => {
                     let message = format!("GUI backlog full: {count} decoded rows were dropped");
@@ -557,9 +582,10 @@ impl eframe::App for Ft8rsApp {
         }
         if let Some(path) = self.nn_download.poll() {
             self.preferences.nn_path = path;
-            let active = self.preferences.hybrid_nn
-                && self.preferences.mode == ft8rs::DecodeMode::Ft8
-                && self.preferences.profile == DecodeProfile::Hybrid;
+            let active = self.preferences.mode == ft8rs::DecodeMode::Ft8
+                && (self.preferences.profile == DecodeProfile::Dx
+                    || (self.preferences.hybrid_nn
+                        && self.preferences.profile == DecodeProfile::Hybrid));
             self.preferences.check_nn_model();
             if active {
                 self.apply_if_changed();
@@ -633,25 +659,16 @@ impl eframe::App for Ft8rsApp {
                 self.debug_result = None;
             }
         }
-        if self.preferences.profile == DecodeProfile::Dx {
-            egui::Panel::right("dx_panel")
-                .resizable(false)
-                .default_size(232.0)
-                .show(ui, |ui| self.dx_panel(ui));
-        }
-        // Fixed header in its own top panel (so it never scrolls and owns its
-        // divider line), then the scrolling rows in the central panel. Both use a
-        // zero inner margin so they reach the window edge; padding is internal.
-        let zero =
-            egui::Frame::central_panel(&ctx.global_style()).inner_margin(egui::Margin::same(0));
-        egui::Panel::top("table_header")
-            .exact_size(Self::row_height(&ctx) + 8.0)
-            .frame(zero)
-            .show_separator_line(false) // we draw our own thin divider
-            .show(ui, |ui| self.table_header(ui));
+        // Both layouts use the same fixed header and virtualized decode table.
         egui::CentralPanel::default()
-            .frame(zero)
-            .show(ui, |ui| self.decode_rows(ui));
+            .frame(egui::Frame::central_panel(&ctx.global_style()).inner_margin(0))
+            .show(ui, |ui| {
+                if self.preferences.profile == DecodeProfile::Dx {
+                    self.dx_view(ui);
+                } else {
+                    self.decode_rows(ui);
+                }
+            });
 
         self.settings_window(&ctx);
         self.sync_language_and_menu();

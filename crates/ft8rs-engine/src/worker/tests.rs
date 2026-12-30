@@ -18,6 +18,124 @@ const HANG_RECOVERY_ROWS: [StreamDecodeProvenance; 5] = [
 ];
 
 #[test]
+fn dx_ipc_keeps_all_updates_separate_from_the_raw_decode_count() {
+    use crate::events::GuiEvents;
+    use ft8rs::stream::profile::{DxSignal, DxStatus, DxUpdate};
+    let config = StreamDecodeConfig {
+        profile: DecodeProfile::Dx,
+        hiscall: Some("VP8CC".into()),
+        ..Default::default()
+    };
+    let time = SlotTimestamp::parse("261030_120000").unwrap();
+    let mut delivery = SlotDelivery::default();
+    let mut history = WorkerHistory::default();
+    let (tx, rx) = mpsc::channel();
+    let states = [
+        Some(DxStatus::Trace),
+        Some(DxStatus::Weak),
+        Some(DxStatus::Formal),
+        None,
+    ];
+    for status in states {
+        let event = EngineEvent::DxUpdate {
+            timestamp: time.clone(),
+            update: DxUpdate {
+                target: "VP8CC".into(),
+                mycall: "W3XYZ".into(),
+                tx_parity: Some(1),
+                grid: None,
+                signal: status.map(|status| DxSignal {
+                    id: 3,
+                    status,
+                    freq: 512.5,
+                    dt: 0.125,
+                    snr: (status == DxStatus::Formal).then_some(-14.),
+                    text: if status == DxStatus::Trace {
+                        String::new()
+                    } else {
+                        "W3XYZ VP8CC -04".into()
+                    },
+                    provenance: StreamDecodeProvenance::Experiment,
+                    itone: [7; 79],
+                    hash_bits: None,
+                    identity_conflict: false,
+                }),
+            },
+        };
+        let mut frame = Vec::new();
+        write_frame(&mut frame, &response(event).unwrap()).unwrap();
+        let restored = read_frame(&mut frame.as_slice()).unwrap().unwrap();
+        delivery
+            .forward(restored, &mut history, &config, &tx)
+            .unwrap();
+    }
+    delivery
+        .forward(
+            Response::SlotComplete {
+                timestamp: time.format(),
+                count: 42,
+            },
+            &mut history,
+            &config,
+            &tx,
+        )
+        .unwrap();
+    let mailbox = GuiEvents::default();
+    for event in rx.try_iter() {
+        mailbox.send(event);
+    }
+    for status in states {
+        let Some(EngineEvent::DxUpdate { timestamp, update }) = mailbox.try_recv() else {
+            panic!("a DX row or the slot closure was lost");
+        };
+        assert_eq!(timestamp, time);
+        assert_eq!(update.target, "VP8CC");
+        assert_eq!(update.signal.as_ref().map(|r| r.status), status);
+        if let Some(signal) = update.signal {
+            assert_eq!(signal.id, 3);
+            assert_eq!(signal.itone, [7; 79]);
+        }
+    }
+    assert!(matches!(
+        mailbox.try_recv(),
+        Some(EngineEvent::SlotComplete { count: 0, .. })
+    ));
+    assert!(mailbox.try_recv().is_none());
+}
+
+#[test]
+fn expired_dx_work_still_closes_one_slot_without_publishing_a_row() {
+    let (tx, rx) = mpsc::channel();
+    let (events, output) = mpsc::channel();
+    let mut command = stage("261030_120000", SlotStage::N41, vec![]);
+    if let DecodeCmd::Stage { submitted, .. } = &mut command {
+        *submitted = Instant::now() - Duration::from_secs(1);
+    }
+    tx.send(command).unwrap();
+    tx.send(DecodeCmd::Stop).unwrap();
+    supervise(
+        StreamDecodeConfig {
+            profile: DecodeProfile::Dx,
+            hiscall: Some("VP8CC".into()),
+            ..Default::default()
+        },
+        rx,
+        events,
+        || panic!("expired DX work must not launch a decoder"),
+        Duration::from_millis(100),
+    );
+    assert!(
+        matches!(output.try_recv(), Ok(EngineEvent::DxUpdate { update, .. })
+        if update.target == "VP8CC" && update.signal.is_none())
+    );
+    assert!(matches!(
+        output.try_recv(),
+        Ok(EngineEvent::SlotComplete { count: 0, .. })
+    ));
+    assert!(output.try_recv().is_err());
+}
+
+#[test]
 fn hybrid_supplemental_rows_are_displayed_without_seeding_a7() {
     let config = StreamDecodeConfig {
         profile: DecodeProfile::Hybrid,

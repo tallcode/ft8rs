@@ -22,6 +22,7 @@ pub(super) type ReadyRow = (Instant, StreamDecodedMessage);
 /// Inputs contain no reference to Plus, JTDX, the seed channel or the gate.
 /// A receiver owns its history and must checkpoint between bounded DSP jobs.
 pub(crate) struct Input<'s> {
+    pub(super) dx: Option<crate::decode::experiment::pursuit::Tap>,
     pub(crate) utc: &'s SlotTimestamp,
     pub(crate) samples: &'s [f32],
     pub(crate) deadline: Instant,

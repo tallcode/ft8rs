@@ -3,6 +3,7 @@
 pub(crate) mod ft4;
 #[path = "engine/neural/mod.rs"]
 pub(crate) mod neural;
+pub(crate) mod pursuit;
 pub(crate) mod receiver;
 pub(crate) mod strength;
 

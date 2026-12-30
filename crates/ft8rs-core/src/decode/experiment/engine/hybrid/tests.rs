@@ -80,6 +80,47 @@ fn branch(behavior: Behavior) -> Supplement {
 }
 
 #[test]
+fn dx_mailbox_does_not_follow_supplement_history_across_slots() {
+    use crate::decode::experiment::pursuit::{Input as Observation, Tap};
+    struct Probe(usize);
+    impl Session for Probe {
+        fn receive(&mut self, input: &mut Input<'_>) -> Result<Vec<StreamDecodedMessage>, String> {
+            assert_eq!(input.dx.is_some(), self.0 == 0);
+            if let Some(tap) = &input.dx {
+                tap.observe(json!({"slot": self.0}));
+            }
+            self.0 += 1;
+            Ok(vec![])
+        }
+    }
+    let mut worker = Supplement::new("probe", Duration::from_secs(5), false, || Probe(0));
+    let (tx, rx) = mpsc::channel();
+    let tap = Tap {
+        points: Arc::from([]),
+        tx,
+    };
+    for (slot, dx) in [Some(tap), None].into_iter().enumerate() {
+        let time = utc().add_seconds((slot * 15) as i64);
+        thread::scope(|scope| {
+            let start = Instant::now();
+            let (job, _) =
+                runtime::launch_n50(scope, Some(&mut worker), &time, &[], start, false, dx);
+            assert_eq!(job.unwrap().finish(start).status, "ok");
+        });
+        if slot == 0 {
+            let Observation::Row(row) = rx.try_recv().unwrap() else {
+                panic!()
+            };
+            assert_eq!(row["slot"], 0);
+        }
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+    }
+}
+
+#[test]
 fn b8_supplement_ready_before_base_is_deferred_and_first_frequency_wins() {
     let (sent, arrived) = mpsc::channel();
     let mut worker = branch(Behavior::Ready(sent));
@@ -88,7 +129,8 @@ fn b8_supplement_ready_before_base_is_deferred_and_first_frequency_wins() {
     let mut events = vec![];
     let report = thread::scope(|s| {
         let start = Instant::now();
-        let (job, hints) = runtime::launch_n50(s, Some(&mut worker), &utc, &samples, start, true);
+        let (job, hints) =
+            runtime::launch_n50(s, Some(&mut worker), &utc, &samples, start, true, None);
         assert!(hints.is_none());
         arrived.recv_timeout(Duration::from_secs(3)).unwrap();
         let (tx, rx) = mpsc::channel();
@@ -124,7 +166,8 @@ fn b8_supplement_first_callback_releases_worker_and_cancellation_is_local() {
         let handle = runtime::cancellation(&worker);
         let report = thread::scope(|s| {
             let start = Instant::now();
-            let (job, _) = runtime::launch_n50(s, Some(&mut worker), &utc, &samples, start, false);
+            let (job, _) =
+                runtime::launch_n50(s, Some(&mut worker), &utc, &samples, start, false, None);
             let (tx, rx) = mpsc::channel();
             tx.send(base()).unwrap();
             drop(tx);
@@ -161,7 +204,8 @@ fn b8_supplement_timeout_error_panic_never_hide_base() {
         let mut published = vec![];
         let report = thread::scope(|s| {
             let start = Instant::now();
-            let (job, _) = runtime::launch_n50(s, Some(&mut worker), &utc, &samples, start, false);
+            let (job, _) =
+                runtime::launch_n50(s, Some(&mut worker), &utc, &samples, start, false, None);
             let (tx, rx) = mpsc::channel();
             tx.send(base()).unwrap();
             drop(tx);
@@ -196,7 +240,7 @@ fn b8_disabled_paths_have_no_sessions_or_hint_job() {
     assert!(session.partners.is_none() && session.supplement.is_none());
     let time = utc();
     thread::scope(|s| {
-        let (job, hints) = runtime::launch_n50(s, None, &time, &[], Instant::now(), true);
+        let (job, hints) = runtime::launch_n50(s, None, &time, &[], Instant::now(), true, None);
         assert!(job.is_none() && hints.is_none());
     });
     p.branches.field = true;
@@ -219,7 +263,8 @@ fn b8_observer_consumes_only_coordinates_and_produces_no_rows() {
     let utc = utc();
     let result = thread::scope(|s| {
         let start = Instant::now();
-        let (job, hints) = runtime::launch_n50(s, Some(&mut worker), &utc, &samples, start, true);
+        let (job, hints) =
+            runtime::launch_n50(s, Some(&mut worker), &utc, &samples, start, true, None);
         hints
             .unwrap()
             .try_send(vec![
@@ -262,6 +307,7 @@ fn b8_history_contiguous_midnight_reopen_gap_and_backward_seek() {
                 &samples,
                 start,
                 false,
+                None,
             );
             job.unwrap().finish(start)
         });
@@ -283,7 +329,8 @@ fn b8_cancelled_supplement_resets_only_its_next_private_history() {
         let time = utc().add_seconds(offset);
         let result = thread::scope(|s| {
             let start = Instant::now();
-            let (job, _) = runtime::launch_n50(s, Some(&mut worker), &time, &samples, start, false);
+            let (job, _) =
+                runtime::launch_n50(s, Some(&mut worker), &time, &samples, start, false, None);
             if cancel {
                 handle.cancel();
             }
@@ -365,6 +412,7 @@ fn b8_hint_snapshot_is_ordered_and_does_not_require_an_active_reader() {
     let stamp = utc();
     let stop = AtomicBool::new(false);
     let mut input = Input {
+        dx: None,
         utc: &stamp,
         samples: &[],
         deadline: Instant::now() + Duration::from_secs(1),
@@ -439,7 +487,8 @@ fn b9_base_first_then_live_nn_before_join_with_private_faults() {
         let mut events = vec![];
         let report = thread::scope(|s| {
             let start = Instant::now();
-            let (job, _) = runtime::launch_n50(s, Some(&mut worker), &time, &samples, start, true);
+            let (job, _) =
+                runtime::launch_n50(s, Some(&mut worker), &time, &samples, start, true, None);
             arrived.recv_timeout(Duration::from_secs(3)).unwrap();
             let (tx, rx) = mpsc::channel();
             tx.send(base()).unwrap();
@@ -504,7 +553,8 @@ fn b9_stream_soft_deadline_keeps_callbacks_and_private_history() {
         let mut published = vec![];
         let report = thread::scope(|s| {
             let start = Instant::now();
-            let (job, _) = runtime::launch_n50(s, Some(&mut worker), &time, &[], start, false);
+            let (job, _) =
+                runtime::launch_n50(s, Some(&mut worker), &time, &[], start, false, None);
             let (tx, rx) = mpsc::channel();
             drop(tx);
             Gate::default()
@@ -533,7 +583,8 @@ fn b10_live_tail_does_not_block_nn_or_steal_queued_primary() {
     let mut events = vec![];
     let stats = thread::scope(|s| {
         let start = Instant::now();
-        let (job, _) = runtime::launch_n50(s, Some(&mut worker), &time, &samples, start, true);
+        let (job, _) =
+            runtime::launch_n50(s, Some(&mut worker), &time, &samples, start, true, None);
         arrived.recv_timeout(Duration::from_secs(2)).unwrap();
         let (lease, sealed) = mpsc::channel();
         let (tx, rx) = mpsc::channel();

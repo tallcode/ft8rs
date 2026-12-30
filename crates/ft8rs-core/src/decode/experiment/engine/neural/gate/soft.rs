@@ -19,6 +19,26 @@ impl Receiver {
     }
 }
 impl Slot<'_> {
+    pub(super) fn dx_priority(&self, s: &Search) {
+        let net = self.net;
+        let (Some(dx), Some(model)) = (&self.dx, net.model.as_deref()) else {
+            return;
+        };
+        dx.priority(self.sic_calls, |batch| {
+            let mut x = Vec::with_capacity(batch.len() * FEATURES);
+            for &(f, dt) in batch {
+                let p = Peak {
+                    origin: 0.,
+                    f: f as f32,
+                    dt: dt as f32,
+                    score: 0.,
+                };
+                (net.recipe.front.extract)(s, p, &mut x, true);
+            }
+            net.evaluate(model, &x, 174)
+        });
+    }
+
     pub(super) fn process(
         &mut self,
         s: &Search,
@@ -121,6 +141,16 @@ impl Slot<'_> {
             for (p, x, y, ids) in rx {
                 if Instant::now() >= self.deadline {
                     break;
+                }
+                // Ordinary values precede all FEC decisions, including
+                // history-dependent sender suppression. No AP values leak.
+                if let Some(dx) = &mut self.dx {
+                    dx.ordinary(
+                        self.sic_calls,
+                        p.iter()
+                            .zip(y.chunks_exact(174))
+                            .map(|(peak, row)| (peak.f.into(), peak.dt.into(), row)),
+                    );
                 }
                 self.consume(&p, &x, stage, &y, &ids, &mut winners)?;
                 if let Some(tap) = &mut self.capture {

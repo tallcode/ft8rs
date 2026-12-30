@@ -6,6 +6,7 @@ use crate::flow::{Input, Kernel};
 use std::sync::OnceLock;
 
 pub(super) struct Frame<'a> {
+    pub(super) dx: Option<super::super::dx::Capture<'a>>,
     audio: Vec<f64>,
     // B15. Traditional and Gate ports expect the input PCM amplitude. Rebuild
     // from the current residual, never from a stale copy of the initial PCM.
@@ -46,11 +47,15 @@ impl<'a> Frame<'a> {
     pub(super) fn open(
         net: &'a Engine,
         history: &'a [History],
-        samples: &[f32],
-        config: &StreamDecodeConfig,
-        time: &SlotTimestamp,
-        deadline: Instant,
+        input: super::super::lanes::Frame<'a>,
     ) -> Self {
+        let super::super::lanes::Frame {
+            samples,
+            config,
+            time,
+            deadline,
+            ..
+        } = input;
         let _phase = net.recipe.ports.span("reference.prepare");
         let (audio, pcm_scale) = (net.recipe.front.normalize)(samples);
         let (prior, previous) = net
@@ -60,6 +65,7 @@ impl<'a> Frame<'a> {
             .map(|memory| (memory.read)(history, time))
             .unwrap_or_default();
         Self {
+            dx: super::super::dx::Capture::new(super::super::mux::Source::Reference, input),
             sic_calls: 0,
             spectrum_cache: OnceLock::new(),
             deferred: vec![],

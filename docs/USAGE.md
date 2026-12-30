@@ -138,8 +138,10 @@ Time-only `HHMMSS` input wraps at midnight without attaching a date.
 
 Choose **Mode → FT4** or **Settings → Decode → Mode**. The GUI remembers
 the choice. During monitoring it changes modes at a slot boundary and starts
-a fresh decoder session. Selecting FT4 while using DX selects Hybrid. The CLI
-accepts `--mode ft4` with both `file` and `monitor`. Omitting it selects FT8.
+a fresh decoder session. The menus and settings disable **FT4** while **DX**
+is selected and disable **DX** in **FT4**. To switch from DX to FT4, first
+select a compatible profile such as Hybrid. To return to DX, select FT8 first.
+The CLI accepts `--mode ft4` with both `file` and `monitor`. Omitting it selects FT8.
 
 FT4 uses 7.5 s UTC slots. A complete slot contains 90,000 samples at 12 kHz.
 The receiver can use a shorter window within that slot.
@@ -271,11 +273,35 @@ Double-clicking a decoded message can fill both fields. To enable the focused
 search, enter your own callsign in **Callsign** under **Settings → General → My Station**.
 DX can also learn the target's frequency as it listens.
 
-DX returns target-related messages and combines its JTDX listener with WSJT-X+
-observation and focused recovery. Plus compatibility results use `Pc`. A target
-call alone is sufficient to listen. A valid, distinct pair of callsigns enables
-additional context recovery, and a known grid can enable list recovery. Derived
-rows supply weak hints rather than independent confirmation.
+DX shows messages sent by the target. A target call alone is enough to listen.
+The GUI automatically uses a verified local v5 model if available. It leaves the
+Hybrid NN preference unchanged. For CLI file and monitor commands, pass
+`--hybrid-nn-model PATH` to use a local model.
+
+The left pane uses the regular decode table with an icon in the rightmost
+**Confidence** column. The frequency history uses the same icons.
+
+| Indicator | Meaning |
+|---|---|
+| Green filled circle | Formal decode from an existing receiver |
+| Yellow half-filled circle | Weak candidate with tentative text |
+| Orange outline | Signal trace near a tracked audio position, with no message |
+
+Yellow highlights your callsign as in the regular table. DX already filters
+by sender, so the target callsign appears as plain text. A highlight alone
+cannot validate a reply. A short hash can also match an unrelated station.
+Source tags follow the message. A later formal result can replace a weak row
+in place. In DX, double-clicking a row fills the RX frequency only for a
+formal decode.
+
+The right pane shows the target, grid, last formal decode time and one row per
+audio frequency. **T-2**, **T-1** and **T** represent the last three target
+transmission opportunities, ordinarily 30 seconds apart. A dashed gray circle
+marks a gap. The frequency disappears after three rounds without a formal or
+weak decode. Traces alone cannot keep it visible.
+
+Only formal target-sender messages reach CLI stdout and DX UDP output. Weak
+candidates go to stderr with a slot-local ID and `exp`. Traces stay off the CLI.
 
 Plus compatibility and candidate retry results carry `Pc` and `Pr` in the
 GUI and CLI. The GUI also uses `sic` for isolated cancellation recovery,
@@ -378,7 +404,7 @@ The file command writes console results; UDP output options are monitor-only.
 | `--swl` | | Both | JTDX SWL; both JTDX paths in Hybrid; DX manages its own policy |
 | `--jtdx-threads` | | Both | FT8 only. Use 1–24 logical partitions (default 1) or 0 for automatic selection. |
 | `--nagain` | | Both | FT8 only. Explicit RX-focused decoding for WSJT-X, WSJT-X+, JTDX and Hybrid. DX chooses its own focused passes. |
-| `--hybrid-nn-model PATH` | | Both | Use a verified local v5 model for FT8 Hybrid only |
+| `--hybrid-nn-model PATH` | | Both | Use a verified local v5 model for FT8 Hybrid or DX |
 | `--hybrid-experiment` | | Both | Enable specialist recovery with `--mode ft4 --profile hybrid` only |
 | `--udp` | `-u` | Monitor | Enable outgoing decode reports; default off |
 | `--udp-host` / `--udp-port` | `-o` / `-p` | Monitor | Destination, default `127.0.0.1:2238` |

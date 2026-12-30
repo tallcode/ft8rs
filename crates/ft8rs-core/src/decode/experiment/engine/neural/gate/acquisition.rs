@@ -72,6 +72,9 @@ pub(super) fn search(
     let program = &recipe.ports.flow;
     let s = (front.prepare)(audio);
     let bank = Bank { input, search: &s };
+    if pass == 0 && job.dx.is_some() {
+        job.dx_priority(&s);
+    }
     let has_local = program.spec.search.items().contains(&Kernel::Gate);
     let spectrum = if has_local || (pass == 0 && job.capture.is_some()) {
         (front.spectrum)(audio)

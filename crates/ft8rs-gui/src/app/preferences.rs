@@ -65,6 +65,8 @@ pub(super) struct Preferences {
     prefix_table: PrefixTable,
     pub(super) nn_path: String,
     pub(super) nn_status: Option<ModelStatus>,
+    // Local-only DX selection. Never overwrite the operator's Hybrid preference.
+    dx_model: Option<std::path::PathBuf>,
     pub(super) nfa: String,
     pub(super) nfb: String,
     pub(super) mygrid: String,
@@ -82,12 +84,24 @@ pub(super) struct Preferences {
 }
 
 impl Preferences {
-    pub(super) fn select_mode(&mut self, mode: ft8rs::DecodeMode) {
-        self.mode = mode;
-        if !mode.supports(self.profile) {
-            self.profile = DecodeProfile::Hybrid;
+    // Native menu events can arrive after the other selection has changed.
+    // Reject incompatible choices here, even when the UI has disabled them.
+    pub(super) fn select_mode(&mut self, mode: ft8rs::DecodeMode) -> bool {
+        if mode == self.mode || !mode.supports(self.profile) {
+            return false;
         }
+        self.mode = mode;
+        true
     }
+
+    pub(super) fn select_profile(&mut self, profile: DecodeProfile) -> bool {
+        if profile == self.profile || !self.mode.supports(profile) {
+            return false;
+        }
+        self.profile = profile;
+        true
+    }
+
     pub(super) fn load(storage: Option<&dyn eframe::Storage>) -> Self {
         // Restore IDs; legacy names migrate after enumeration only if unique.
         // Missing or ambiguous selections are reported instead of falling back.
@@ -128,6 +142,7 @@ impl Preferences {
             hybrid_nn: load_bool("hybrid_nn", false),
             nn_path: load("hybrid_nn_model", &default_model.to_string_lossy()),
             nn_status: None,
+            dx_model: None,
             nfa: load("nfa", "200"),
             nfb: load("nfb", "3000"),
             mygrid: load("mygrid", ""),
@@ -185,7 +200,12 @@ impl Preferences {
     }
 
     fn refresh_nn(&mut self, force: bool, discover: impl FnOnce(&mut String) -> ModelStatus) {
-        if !self.ft8_hybrid() {
+        self.dx_model = None;
+        if self.mode == ft8rs::DecodeMode::Ft8 && self.profile == DecodeProfile::Dx {
+            let mut path = self.nn_path.clone();
+            self.dx_model = discover(&mut path).usable().then(|| path.trim().into());
+            self.nn_status = None;
+        } else if !self.ft8_hybrid() {
             self.nn_status = None;
         } else if force || self.hybrid_nn {
             let status = discover(&mut self.nn_path);
@@ -240,10 +260,16 @@ impl Preferences {
             swl: self.swl,
             hybrid_experiment: self.mode == ft8rs::DecodeMode::Ft4 && self.hybrid_experiment,
             hybrid_callsign_filter: self.hybrid_callsign_filter && self.callsign_filter_ready(),
-            hybrid_nn_model: (self.ft8_hybrid()
-                && self.hybrid_nn
-                && self.nn_status.is_some_and(ModelStatus::usable))
-            .then(|| self.nn_path.trim().into()),
+            hybrid_nn_model: if self.mode == ft8rs::DecodeMode::Ft8
+                && self.profile == DecodeProfile::Dx
+            {
+                self.dx_model.clone()
+            } else {
+                (self.ft8_hybrid()
+                    && self.hybrid_nn
+                    && self.nn_status.is_some_and(ModelStatus::usable))
+                .then(|| self.nn_path.trim().into())
+            },
             nagain: false,
             filter: false,
             hide_dupes: false,
@@ -339,6 +365,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn incompatible_selections_preserve_both_mode_and_profile() {
+        use ft8rs::DecodeMode::{Ft4, Ft8};
+        use DecodeProfile::{Dx, Hybrid};
+
+        let mut prefs = Preferences::load(None);
+        assert!(prefs.select_profile(Dx));
+        assert!(!prefs.select_mode(Ft4));
+        assert_eq!((prefs.mode, prefs.profile), (Ft8, Dx));
+
+        assert!(prefs.select_profile(Hybrid));
+        assert!(prefs.select_mode(Ft4));
+        assert!(!prefs.select_profile(Dx));
+        assert_eq!((prefs.mode, prefs.profile), (Ft4, Hybrid));
+
+        assert!(prefs.select_mode(Ft8));
+        assert!(prefs.select_profile(Dx));
+        assert_eq!((prefs.mode, prefs.profile), (Ft8, Dx));
+    }
+
+    #[test]
     fn mode_round_trip_and_legacy_dx_selection() {
         use ft8rs::DecodeMode;
         #[derive(Default)]
@@ -360,8 +406,8 @@ mod tests {
         let mut preferences = Preferences::load(Some(&storage));
         assert_eq!(preferences.mode, DecodeMode::Ft8);
         assert_eq!(preferences.profile, DecodeProfile::Dx);
-        preferences.select_mode(DecodeMode::Ft4);
-        assert_eq!(preferences.profile, DecodeProfile::Hybrid);
+        assert!(preferences.select_profile(DecodeProfile::Hybrid));
+        assert!(preferences.select_mode(DecodeMode::Ft4));
         preferences.hybrid_experiment = true;
         // FT4 Hybrid validates the shared prefix table on restore, but must
         // never look for a saved FT8 neural model.
@@ -395,6 +441,38 @@ mod tests {
             Preferences::load(Some(&storage)).profile,
             DecodeProfile::Hybrid
         );
+    }
+
+    #[test]
+    fn dx_selects_verified_local_v5_without_changing_hybrid_settings() {
+        let mut p = Preferences::load(None);
+        p.profile = DecodeProfile::Dx;
+        p.hiscall = "3B8FF".into();
+        p.nn_path = "saved.onnx".into();
+        for status in [ModelStatus::Ready, ModelStatus::MainOnly] {
+            p.refresh_nn(false, |path| {
+                *path = "verified.onnx".into();
+                status
+            });
+            assert_eq!(
+                p.build_state(&[]).unwrap().config.hybrid_nn_model,
+                Some("verified.onnx".into())
+            );
+            assert!(!p.hybrid_nn);
+            assert_eq!(p.nn_path, "saved.onnx");
+        }
+        p.hybrid_nn = true;
+        for status in [ModelStatus::Invalid, ModelStatus::Missing] {
+            p.refresh_nn(false, |_| status);
+            assert!(p.build_state(&[]).unwrap().config.hybrid_nn_model.is_none());
+            assert!(p.hybrid_nn);
+        }
+        p.profile = DecodeProfile::Hybrid;
+        p.hybrid_nn = false;
+        p.refresh_nn(false, |_| {
+            panic!("disabled Hybrid should not look for a model")
+        });
+        assert!(p.build_state(&[]).unwrap().config.hybrid_nn_model.is_none());
     }
 
     #[test]

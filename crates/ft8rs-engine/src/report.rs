@@ -16,6 +16,57 @@ pub struct UdpConfig {
     pub port: u16,
 }
 
+/// One-slot projection of formal DX callbacks for the CLI and live reports.
+/// The library retains callers of the target for compatibility. A matching
+/// codeword at a second carrier is still a single report for the operator.
+pub struct DxReportFilter {
+    target: String,
+    rows: Vec<StreamDecodedMessage>,
+}
+
+impl DxReportFilter {
+    pub fn for_config(config: &ft8rs::StreamDecodeConfig) -> Option<Self> {
+        (config.profile == ft8rs::DecodeProfile::Dx).then(|| Self {
+            target: config.hiscall.clone().unwrap_or_default(),
+            rows: Vec::new(),
+        })
+    }
+
+    /// Accept only the first formal copy. Keep different reports in a
+    /// multi-stream slot, including simultaneous reports to different calls.
+    pub fn accept(&mut self, row: &StreamDecodedMessage) -> bool {
+        use ft8rs::stream::profile::{dx_target_sender, same_signal};
+        if !dx_target_sender(row, &self.target)
+            || self.rows.iter().any(|old| {
+                ((old.freq - row.freq).abs() <= 3. && same_signal(old, row))
+                    || (row.itone == old.itone
+                        && (old.dt - row.dt).abs() <= 0.3 + 1e-9
+                        && complete_ft8_word(&row.itone))
+            })
+        {
+            return false;
+        }
+        self.rows.push(row.clone());
+        true
+    }
+
+    /// Reset for the next slot and return the number of accepted reports.
+    pub fn finish_slot(&mut self) -> usize {
+        let count = self.rows.len();
+        self.rows.clear();
+        count
+    }
+}
+
+// A history row may carry an all-zero or invalid placeholder. It must never
+// suppress a separate FT8 carrier by matching a second missing codeword.
+fn complete_ft8_word(tones: &[i32; 79]) -> bool {
+    tones.iter().all(|t| (0..=7).contains(t))
+        && tones
+            .chunks(36)
+            .all(|chunk| chunk.starts_with(&[3, 1, 4, 0, 6, 5, 2]))
+}
+
 pub struct UdpOutput {
     socket: UdpSocket,
     destination: SocketAddr,
@@ -162,6 +213,48 @@ mod tests {
     use super::build_decode_packet;
     use ft8rs::stream::StreamDecodedMessage;
     use ft8rs::SlotTimestamp;
+
+    #[test]
+    fn dx_projection_suppresses_mirrors_but_keeps_parallel_reports_and_repeats() {
+        let mut config = ft8rs::StreamDecodeConfig {
+            profile: ft8rs::DecodeProfile::Dx,
+            hiscall: Some("VP8CC".into()),
+            ..Default::default()
+        };
+        let mut filter = super::DxReportFilter::for_config(&config).unwrap();
+        let mut row = StreamDecodedMessage {
+            freq: 357.5,
+            dt: 0.1,
+            snr: -15.,
+            msg: "VP8CC W3XYZ R-02".into(),
+            sync: 1.,
+            itone: [1; 79],
+        };
+        for i in [0, 36, 72] {
+            row.itone[i..i + 7].copy_from_slice(&[3, 1, 4, 0, 6, 5, 2]);
+        }
+        assert!(!filter.accept(&row));
+        row.msg = "W3XYZ VP8CC -02".into();
+        assert!(filter.accept(&row));
+        row.freq += 60.;
+        assert!(!filter.accept(&row));
+        row.msg = "JA3QRT VP8CC -11".into();
+        row.itone[10] = 4;
+        assert!(filter.accept(&row));
+        assert_eq!(filter.finish_slot(), 2);
+        assert!(filter.accept(&row));
+        assert_eq!(filter.finish_slot(), 1);
+        assert_eq!(filter.finish_slot(), 0);
+        for placeholder in [[0; 79], [-1; 79]] {
+            row.itone = placeholder;
+            assert!(filter.accept(&row));
+            row.freq += 60.;
+            assert!(filter.accept(&row));
+            assert_eq!(filter.finish_slot(), 2);
+        }
+        config.profile = ft8rs::DecodeProfile::Hybrid;
+        assert!(super::DxReportFilter::for_config(&config).is_none());
+    }
 
     #[test]
     fn send_failures_count_every_error_and_rate_limit_diagnostics() {

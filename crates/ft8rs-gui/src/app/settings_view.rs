@@ -13,7 +13,7 @@ use crate::i18n::{Language, Locale};
 
 use super::decode_log::DecodeSource;
 use super::decode_table::source_color;
-use super::menu::{profile_label, MENU_PROFILES};
+use super::menu::profile_label;
 use super::nn_models;
 use super::preferences::SettingsTab;
 use super::updates::{self, Status};
@@ -421,35 +421,16 @@ impl Ft8rsApp {
                 section_heading(ui, tr("Decode"));
                 settings_form(ui, |ui| {
                     commit |= setting_row(ui, tr("Mode"), |ui| {
-                        let before = self.preferences.mode;
-                        let mut chosen = before;
-                        ui.horizontal(|ui| {
-                            for mode in [ft8rs::DecodeMode::Ft8, ft8rs::DecodeMode::Ft4] {
-                                ui.selectable_value(&mut chosen, mode, mode.as_str());
-                            }
-                        });
-                        self.preferences.select_mode(chosen);
-                        before != self.preferences.mode
+                        ui.horizontal(|ui| self.mode_options(ui)).inner
                     });
                     commit |= setting_row(ui, tr("Profile"), |ui| {
-                        let before = self.preferences.profile;
                         egui::ComboBox::from_id_salt("profile")
                             .width(ui.available_width())
                             .truncate()
                             .selected_text(profile_label(self.preferences.profile))
-                            .show_ui(ui, |ui| {
-                                for profile in MENU_PROFILES {
-                                    if !self.preferences.mode.supports(profile) {
-                                        continue;
-                                    }
-                                    ui.selectable_value(
-                                        &mut self.preferences.profile,
-                                        profile,
-                                        profile_label(profile),
-                                    );
-                                }
-                            });
-                        self.preferences.profile != before
+                            .show_ui(ui, |ui| self.profile_options(ui))
+                            .inner
+                            .unwrap_or(false)
                     });
                     if matches!(
                         self.preferences.profile,

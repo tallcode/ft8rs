@@ -1,3 +1,4 @@
+pub use crate::decode::dx::{dx_target_sender, DxSignal, DxSlotState, DxStatus, DxUpdate};
 use crate::decode::dx::{DxSnapshot, DxStreamDecodeSession};
 use crate::decode::hybrid::{HybridSlotDecodeState, HybridStreamDecodeSession};
 use crate::decode::lib_jtdx::JtdxStreamDecodeSession;
@@ -34,6 +35,7 @@ pub struct SlotRecovery<'a> {
 pub enum ProfileSlotState {
     WsjtxPlus(WsjtxPlusSlotState),
     Hybrid(HybridSlotDecodeState),
+    Dx(Box<DxSlotState>),
     Stateless,
 }
 
@@ -130,7 +132,19 @@ impl ProfileStreamDecodeSession {
         Self::new(new_config)
     }
 
-    /// Read-only DX intel snapshot, present only for the dx profile.
+    /// Receive target-sender updates independently of the formal decode callback.
+    /// An update without a signal closes the slot, even if the target was silent.
+    /// Ignored by non-DX sessions.
+    pub fn set_dx_observer(
+        &mut self,
+        observer: impl Fn(&SlotTimestamp, DxUpdate) + Send + Sync + 'static,
+    ) {
+        if let Self::Dx(session) = self {
+            session.set_observer(observer);
+        }
+    }
+
+    /// Read-only DX intel snapshot, present only for the DX profile.
     pub fn dx_context_snapshot(&self) -> Option<DxSnapshot> {
         match self {
             Self::Dx(session) => Some(session.context_snapshot()),
@@ -141,8 +155,8 @@ impl ProfileStreamDecodeSession {
     /// Decode a slot, invoking `on_decode` per row (with provenance for the GUI's
     /// `a7`/AP marker) and returning the row count.
     ///
-    /// Hybrid and DX stream concurrent worker rows in real-time mode and keep
-    /// stable merge ordering in file mode. Cooperative paths preserve unknown
+    /// Hybrid and DX stream concurrent results. DX also delivers local candidate
+    /// events to a separate observer. Cooperative paths preserve unknown
     /// native provenance and label isolated recovery tasks. The standalone
     /// profiles retain their original batch wrapper and provenance semantics.
     pub fn decode_slot_streaming_with_provenance_at<F>(
@@ -199,7 +213,7 @@ impl ProfileStreamDecodeSession {
 
     // ── Staged (monitor) decode ─────────────────────────────────────────────
     //
-    // WSJT-X+ and Hybrid use progressive stages here. JTDX and DX run at
+    // WSJT-X+, Hybrid and DX use progressive stages here. JTDX runs at
     // nzhsym=50. The original WSJT-X monitor uses its own staged session.
 
     /// Begin a staged slot; returns the per-stage state.
@@ -207,17 +221,20 @@ impl ProfileStreamDecodeSession {
         match self {
             Self::WsjtxPlus(session) => ProfileSlotState::WsjtxPlus(session.start_slot_decode()),
             Self::Hybrid(session) => ProfileSlotState::Hybrid(session.start_slot()),
+            Self::Dx(session) => ProfileSlotState::Dx(Box::new(session.start_slot())),
             _ => ProfileSlotState::Stateless,
         }
     }
 
     /// Begin a staged replay slot explicitly continuing the same source and dial.
-    /// FT8 Hybrid accepts a 15 or 30 second interval for this slot only. Start a
+    /// FT8 Hybrid and DX accept a 15 or 30 second interval for this slot only. Start a
     /// new session on source/dial changes. Live streams should use `start_slot`.
     pub fn start_contiguous_slot(&mut self) -> ProfileSlotState {
         let mut slot = self.start_slot();
-        if let ProfileSlotState::Hybrid(state) = &mut slot {
-            state.declare_continuation();
+        match &mut slot {
+            ProfileSlotState::Hybrid(state) => state.declare_continuation(),
+            ProfileSlotState::Dx(state) => state.declare_continuation(),
+            _ => {}
         }
         slot
     }
@@ -240,6 +257,9 @@ impl ProfileStreamDecodeSession {
             (Self::Hybrid(session), ProfileSlotState::Hybrid(state)) => {
                 session.decode_slot_nzhsym41_tagged(timestamp, state, samples, &mut on_decode)
             }
+            (Self::Dx(session), ProfileSlotState::Dx(state)) => {
+                session.early(timestamp, state, samples, on_decode)
+            }
             _ => Ok(0),
         }
     }
@@ -253,6 +273,7 @@ impl ProfileStreamDecodeSession {
             (Self::Hybrid(session), ProfileSlotState::Hybrid(state)) => {
                 session.subtract_slot_nzhsym47(state, samples);
             }
+            (Self::Dx(session), ProfileSlotState::Dx(state)) => session.prepare(state, samples),
             _ => {}
         }
     }
@@ -326,9 +347,14 @@ impl ProfileStreamDecodeSession {
                     })
                     .map(|rows| rows.len())
             }
-            Self::Dx(session) => session
-                .decode_slot_supervised(timestamp, samples, recovery, on_decode)
-                .map(|rows| rows.len()),
+            Self::Dx(session) => {
+                let ProfileSlotState::Dx(state) = state else {
+                    return Err("DX nzhsym=50 without DX slot state".into());
+                };
+                session
+                    .finish(timestamp, *state, samples, recovery, on_decode)
+                    .map(|rows| rows.len())
+            }
             session => {
                 session.decode_slot_streaming_with_provenance_at(timestamp, samples, on_decode)
             }
