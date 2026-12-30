@@ -28,6 +28,15 @@
 .dlg .success { color: var(--success); }
 .dlg-detail { font-size: 12px; color: var(--sub); }
 .dlg-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.dlg-verified {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--sub);
+}
+.dlg-verified svg { color: var(--success); }
 .dlg .dlg-link {
   display: inline;
   margin: 0;
@@ -134,6 +143,7 @@
   font-variant-numeric: tabular-nums;
 }
 .dlg-row select {
+  padding-inline: 9px 31px;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -170,14 +180,21 @@
   background: var(--accent);
   color: var(--accent-fg);
 }
-.dlg-level {
-  display: grid;
-  gap: 6px;
+.dlg .dlg-level-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+.dlg-level-heading > span {
   color: var(--sub);
-  font-family: var(--mono);
+  font: 13px/1.4 var(--ui);
   font-variant-numeric: tabular-nums;
 }
 .dlg-level meter {
+  display: block;
   width: 100%;
   height: 8px;
   border-radius: 4px;

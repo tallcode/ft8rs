@@ -91,16 +91,26 @@ build configuration and validation.
 Cargo embeds [the local UI](../crates/ft8rs-gui/ui/) in the application.
 `cargo gui` works without Node.js, a JavaScript build step or a development
 server. The checked-in [vendor directory](../crates/ft8rs-gui/ui/vendor/)
-contains the minified Preact, Preact hooks and htm modules and their licenses.
-When updating these dependencies, update the manifest and lockfile, then
-regenerate the vendored files from the locked versions.
+contains the Preact, Preact hooks and htm modules, their licenses and the
+geographiclib-rs license. Use Node.js 24 and npm for frontend development.
 
 ```sh
 cd crates/ft8rs-gui
-npm ci --ignore-scripts && npm run vendor
+npm ci --ignore-scripts
+npm run lint
+npm test
 ```
 
-Run `npm test` in the same directory for desktop component, list and styling checks.
+The [ESLint configuration](../crates/ft8rs-gui/eslint.config.mjs) uses
+`@antfu/eslint-config` for the application JavaScript, tests and tooling.
+Warnings fail the check. Run `npm run lint:fix` to apply automatic fixes.
+Tests use Node's built-in test runner. ESLint and its dependencies are
+development tools and stay outside the embedded UI.
+
+After a Preact or htm upgrade, refresh the lockfile and run `npm run vendor`.
+Check in the regenerated files. ESLint skips generated files in `ui/vendor/`
+and Tauri schemas in `gen/`.
+
 Keep color values in the [shared light-theme palette](../crates/ft8rs-gui/ui/tokens.css). Components should use
 CSS custom properties named for their roles, such as a control surface,
 an operator callsign or a weak candidate. The system WebView handles font
@@ -111,7 +121,8 @@ and the WSJT-X copyright notice on demand. Preact renders each window's
 content. Opening the main window does not require initializing those views.
 Only the main window overlays the macOS title bar and uses a frameless
 window on Windows. Its draggable toolbar leaves room for the macOS traffic
-lights. Windows uses toolbar controls instead of an application menu.
+lights outside native fullscreen. The three auxiliary windows have
+maximization disabled. Windows uses toolbar controls instead of an application menu.
 Keep window-control permissions scoped to `main` in `tauri.conf.json`.
 Developer controls use the same Rust eligibility check as the native menu.
 
@@ -384,7 +395,7 @@ RUSTDOCFLAGS='-D rustdoc::broken_intra_doc_links' cargo doc --profile fast --wor
 
 GUI UDP tests use a real local loopback socket. They need an environment that
 permits local socket creation; a sandbox denial is not a decoder failure.
-There is no TypeScript/ESLint toolchain in this workspace.
+For changes to the desktop UI, run the [frontend checks](#desktop-frontend) as well.
 
 The optional FT8 source audits compare individual routines with local upstream checkouts.
 

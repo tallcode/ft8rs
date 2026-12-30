@@ -7,7 +7,7 @@ use crate::lineage::{Site, Trace};
 use mux::{Packet, Source};
 
 #[derive(Clone, Copy)]
-pub(super) struct Frame<'a> {
+pub(crate) struct Frame<'a> {
     pub dx: Option<&'a crate::decode::experiment::pursuit::Tap>,
     pub samples: &'a [f32],
     pub config: &'a StreamDecodeConfig,

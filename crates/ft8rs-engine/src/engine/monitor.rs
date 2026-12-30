@@ -447,7 +447,7 @@ struct LiveReports {
 impl LiveReports {
     fn open_slot(&mut self, time: &ft8rs::SlotTimestamp, config: &StreamDecodeConfig) {
         // Bound even streams of failed slots with no completion callback.
-        if self.slots.len() >= super::DECODE_QUEUE_CAP + 1 {
+        if self.slots.len() > super::DECODE_QUEUE_CAP {
             self.slots.pop_front();
         }
         self.slots

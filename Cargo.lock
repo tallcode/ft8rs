@@ -1169,6 +1169,7 @@ dependencies = [
  "ft8rs-build",
  "ft8rs-engine",
  "futures-util",
+ "geographiclib-rs",
  "hound",
  "ico",
  "image",
@@ -1368,6 +1369,15 @@ checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
 dependencies = [
  "typenum",
  "version_check",
+]
+
+[[package]]
+name = "geographiclib-rs"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5a7f08910fd98737a6eda7568e7c5e645093e073328eeef49758cfe8b0489c7"
+dependencies = [
+ "libm",
 ]
 
 [[package]]

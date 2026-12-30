@@ -217,6 +217,18 @@ pub(crate) fn compute(
 // Overlapping streams can share exact, immutable kernels only. Never
 // retain an active slot lock across callbacks. The last owner releases storage.
 static USERS: Mutex<usize> = Mutex::new(0);
+
+// Cache replay tests replace the process-wide slot by hand. Wait for any
+// active decoders and keep new windows out until the test finishes replay.
+#[cfg(test)]
+static IDLE: std::sync::Condvar = std::sync::Condvar::new();
+
+#[cfg(test)]
+pub(crate) fn lock_test_slot() -> std::sync::MutexGuard<'static, usize> {
+    IDLE.wait_while(USERS.lock().unwrap(), |users| *users != 0)
+        .unwrap()
+}
+
 pub(crate) struct Window;
 impl Window {
     pub(crate) fn open() -> Self {
@@ -249,6 +261,8 @@ impl Drop for Window {
                 ACTIVE.write().unwrap().take();
             }
             crate::foundation::begin();
+            #[cfg(test)]
+            IDLE.notify_all();
         }
     }
 }

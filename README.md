@@ -63,8 +63,10 @@ target/release/ft8rs-cli --help
 
 On Windows the executables have an `.exe` suffix. The Tauri 2 GUI uses the
 Microsoft Edge WebView2 Runtime on Windows, system WebKit on macOS and
-WebKitGTK 4.1 on Linux. Cargo embeds the interface, so building and running
-the GUI requires no Node.js installation. Linux CLI builds need ALSA headers
+WebKitGTK 4.1 on Linux. Cargo embeds the local Preact interface. Building and
+running the GUI requires no Node.js installation. For frontend linting,
+tests and vendor updates, see [Desktop frontend](docs/DEVELOPMENT.md#desktop-frontend).
+Linux CLI builds need ALSA headers
 and `pkg-config` (`libasound2-dev` and `pkg-config` on Debian/Ubuntu).
 The repository's Windows/Linux x86-64 target configuration requires x86-64-v3.
 See [build and development](docs/DEVELOPMENT.md) for the workspace, the optional
@@ -209,9 +211,9 @@ decoder.decode_with_callback(slot, audio, |batch| {
 1. Open **Settings → Audio**, select the receiver's audio input and channel.
 2. Select **FT8** or **FT4** and a profile in the top toolbar or in
    **Settings → Decode**.
-3. Fill in **My Station** under **Settings → General** if needed. DX also
-   requires the target **Callsign** in the main window.
-4. Press the play button to monitor; press stop to finish. Capture is aligned
+3. Fill in **My Station** under **Settings → General** if needed. For FT8 DX,
+   enter the target callsign in the main window.
+4. Press Play to monitor and Stop to finish. Capture is aligned
    to UTC slot boundaries for the selected mode, and decoded messages appear as they arrive.
 
 ![The ft8.rs main window lists decoded messages with their UTC time, signal strength, time offset and frequency.](site/gui-screenshot.png)
@@ -227,6 +229,12 @@ notice** each open in a separate native window on demand.
 
 The GUI runs one instance per user; launching it again restores the existing
 window. Private decode worker processes remain independent.
+
+In [FT8 DX](docs/USAGE.md#dx-and-source-annotations), **Conf.** shows the
+confidence of each result. The DX pane tracks three rounds per audio frequency.
+With both grids available it shows the approximate short-path distance and
+initial bearing from your station, clockwise from true north. Leave the target
+grid blank to use a grid learned from the station during the session.
 
 FT8 and FT4 Hybrid share one [Callsign check](docs/USAGE.md#optional-callsign-check-for-hybrid)
 in **Settings → Decode**. It defaults to off and works independently of
@@ -293,7 +301,7 @@ controls and protocol timing, see [FT4 reception](docs/USAGE.md#ft4-reception).
 | `wsjtx-plus` | Optimized WSJT-X+ receiver with staged decoding, compatibility recovery and candidate retry | Optional call/grid and receive-frequency context |
 | `jtdx` | Independent JTDX FT8 path | Optional SWL and CLI `--nagain` |
 | `hybrid` | Shared FT8 search and candidate pool with WSJT-X+, two JTDX views and isolated recovery | SWL controls both JTDX paths. Optional local NN recovery |
-| `dx` | Target-sender view with formal decodes, weak candidates and three rounds of audio history | Recommended in the GUI for focused RX searches. Enter the target call, your own call and the RX frequency if known. |
+| `dx` | FT8 target-sender view with formal decodes, weak candidates and signal traces | The target call is required. Your own call enables focused search. Set the RX frequency if known. |
 
 DX uses a verified local v5 model automatically when available in the GUI.
 For the CLI, add `--hybrid-nn-model /path/to/ft8nn.onnx`. Weak candidates

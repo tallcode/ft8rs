@@ -141,7 +141,7 @@ fn mix(audio: &[f32], f: f64, dt: f64) -> Option<Band> {
     let start = (base + (first * STRIDE) as isize) as usize;
     for (dst, input) in x[first..end]
         .iter_mut()
-        .zip(audio[start..].chunks_exact(STRIDE))
+        .zip(audio[start..].as_chunks::<STRIDE>().0)
     {
         let mut sum = C::ZERO;
         for (&v, w) in input.iter().zip(&kernel) {

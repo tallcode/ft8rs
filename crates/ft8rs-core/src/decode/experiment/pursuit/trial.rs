@@ -147,9 +147,11 @@ fn realtime_budget_only_shortens_the_slot_tail() {
     );
     assert_eq!(Clock::new(start, 3., None).deadline, start);
 }
-struct Source<'a> {
+struct TrialInput<'a> {
     audio: &'a [f32],
     iq: &'a IQ,
+    clock: &'a Clock,
+    book: &'a HashCallBook,
 }
 struct Soft {
     p: Peak,
@@ -217,15 +219,14 @@ impl Plan {
     }
     fn attempt(
         &self,
-        src: &Source<'_>,
+        src: &TrialInput<'_>,
         p: &Peak,
         nn: Option<&Soft>,
         tag: &str,
         level: u8,
         d: &mut Slot,
-        c: &Clock,
-        book: &HashCallBook,
     ) {
+        let c = src.clock;
         if c.late() {
             return;
         }
@@ -265,8 +266,8 @@ impl Plan {
                 .iter()
                 .find(|m| (m.name == "sender" || m.name == "literal") && m.fits(&t.word.cw))
             {
-                for i in 0..77 {
-                    if m.bits[i] >= 0 {
+                for (i, bit) in m.bits.iter().enumerate() {
+                    if *bit >= 0 {
                         stable[i] += 0.12 * t.soft[i].clamp(-4., 4.);
                     }
                 }
@@ -379,7 +380,8 @@ impl Plan {
                 } else {
                     llr
                 };
-                if let Some(w) = decode(channel, m, phase).and_then(|r| candidate(r, m, self, book))
+                if let Some(w) =
+                    decode(channel, m, phase).and_then(|r| candidate(r, m, self, src.book))
                 {
                     let method = format!(
                         "{}-{}-{}",
@@ -499,9 +501,11 @@ impl Plan {
             book.save(&self.my);
         }
         let iq = IQ::new(&audio);
-        let src = Source {
+        let src = TrialInput {
             iq: &iq,
             audio: &audio,
+            clock: &c,
+            book: &book,
         };
         let drain = |d: &mut Slot, soft: &mut Vec<Soft>| {
             for x in rx.try_iter() {
@@ -529,7 +533,7 @@ impl Plan {
                 }
                 d.trace(&c, p, p.tag);
             }
-            self.attempt(&src, p, None, "raw", 0, &mut d, &c, &book);
+            self.attempt(&src, p, None, "raw", 0, &mut d);
         }
         drain(&mut d, &mut soft);
         let mut neural_used = 0;
@@ -552,8 +556,6 @@ impl Plan {
                     s.name,
                     if s.score > 3.5 { 2 } else { 1 },
                     d,
-                    &c,
-                    &book,
                 );
                 *n += 1;
             }
@@ -574,8 +576,6 @@ impl Plan {
                 "fine",
                 if i < 6 || p.lock { 2 } else { 1 },
                 &mut d,
-                &c,
-                &book,
             );
         }
         let mut sic_done = false;
@@ -612,7 +612,7 @@ impl Plan {
                     }
                     iq.refine(&mut q, &self.masks[0].pilot);
                     predicted = true;
-                    self.attempt(&src, &q, None, "fox-gap", 2, &mut d, &c, &book);
+                    self.attempt(&src, &q, None, "fox-gap", 2, &mut d);
                 }
             }
             if !sic_done && !d.seeds.is_empty() && !c.late() {
@@ -658,9 +658,10 @@ impl Plan {
                         true,
                     );
                     let clean = IQ::new(&residual);
-                    let after = Source {
+                    let after = TrialInput {
                         audio: &residual,
                         iq: &clean,
+                        ..src
                     };
                     for mut p in search
                         .peaks
@@ -676,14 +677,14 @@ impl Plan {
                         if p.pilot >= 3. && p.known >= 2.8 && p.score >= 6.4 {
                             d.trace(&c, &p, "sic");
                         }
-                        self.attempt(&after, &p, None, "sic", 2, &mut d, &c, &book);
+                        self.attempt(&after, &p, None, "sic", 2, &mut d);
                         if !c.late() && p.score > 4.0 {
                             for df in [-0.6, 0.6] {
                                 let q = Peak {
                                     f: p.f + df,
                                     ..p.clone()
                                 };
-                                self.attempt(&after, &q, None, "sic", 2, &mut d, &c, &book);
+                                self.attempt(&after, &q, None, "sic", 2, &mut d);
                             }
                         }
                     }

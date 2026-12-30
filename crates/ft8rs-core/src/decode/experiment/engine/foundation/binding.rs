@@ -289,6 +289,7 @@ mod tests {
         assert_eq!(r.resolve("fec.bp", None).unwrap().0, alt);
         let input = ([1f32; 174], [0i8; 174], 30usize);
         let p = Port::<_, Option<crate::native::fec::FecResult>>::new("fec.bp");
+        let _slot = crate::reuse::lock_test_slot();
         crate::reuse::begin(None).unwrap();
         let (v, hit) = p.invoke(&r, input, None);
         assert!(!hit);

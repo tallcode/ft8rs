@@ -54,7 +54,8 @@ impl Row {
 
 impl DxLog {
     pub(in crate::app) fn matches(&self, target: &str, own: &str) -> bool {
-        self.target == target && self.operator == own
+        self.target.eq_ignore_ascii_case(target.trim())
+            && self.operator.eq_ignore_ascii_case(own.trim())
     }
 
     pub(in crate::app) fn identity(&self) -> (String, String) {
@@ -71,7 +72,8 @@ impl DxLog {
                 })
             })
             .collect();
-        json!({"grid":self.grid, "last":self.last_decode.map(|slot|utc(slot,true)), "tracks":tracks})
+        let grid = self.manual_grid.as_ref().or(self.grid.as_ref());
+        json!({"grid":grid, "last":self.last_decode.map(|slot|utc(slot,true)), "tracks":tracks})
     }
 
     pub(in crate::app) fn patch(&mut self, reset: bool) -> Option<Value> {

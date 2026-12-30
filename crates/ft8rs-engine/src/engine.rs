@@ -113,15 +113,8 @@ fn engine_loop(cmd_rx: Receiver<EngineCommand>, event_tx: GuiEvents) {
 }
 
 fn refresh_devices(event_tx: &GuiEvents) {
-    log::info!("Refreshing audio input devices");
     match list_soundcards() {
-        Ok(devices) => {
-            log::info!(
-                "Audio enumeration completed: {} input devices",
-                devices.len()
-            );
-            event_tx.send(EngineEvent::DevicesRefreshed(devices));
-        }
+        Ok(devices) => event_tx.send(EngineEvent::DevicesRefreshed(devices)),
         Err(err) => {
             log::error!("Audio enumeration failed: {err}");
             event_tx.send(EngineEvent::Error(err));

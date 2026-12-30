@@ -3,7 +3,8 @@
 (() => {
   let presented = false
   function reveal() {
-    if (presented) return
+    if (presented)
+      return
     presented = true
     document.body.getBoundingClientRect()
     window.__TAURI__.core.invoke('ready').catch(console.error)
@@ -14,12 +15,13 @@
     el.textContent = message
     el.hidden = false
     reveal()
-    window.__TAURI__.core.invoke('action', {kind:'frontend_error',payload:message}).catch(console.error)
+    window.__TAURI__.core.invoke('action', { kind: 'frontend_error', payload: message }).catch(console.error)
   }
-  window.addEventListener('error', e => {
-    if (e.message) failure(e.error || e.message)
+  window.addEventListener('error', (e) => {
+    if (e.message)
+      failure(e.error || e.message)
   })
   window.addEventListener('unhandledrejection', e => failure(e.reason))
-  window.addEventListener('ft8rs-rendered', reveal, {once:true})
+  window.addEventListener('ft8rs-rendered', reveal, { once: true })
   setTimeout(reveal, 180)
 })()

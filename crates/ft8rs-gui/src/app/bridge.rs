@@ -14,6 +14,8 @@ pub(crate) enum Input {
     Connect(String, Channel<Value>),
     Action(String, String, Value),
     Menu(String),
+    #[cfg(target_os = "macos")]
+    Fullscreen(bool),
     Closed(String),
     Quit,
 }
@@ -96,6 +98,8 @@ fn run(
                         },
                     );
                 }
+                #[cfg(target_os = "macos")]
+                Input::Fullscreen(value) => app.fullscreen = value,
                 Input::Closed(label) => {
                     clients.remove(&label);
                 }
@@ -263,6 +267,7 @@ fn open_panel(handle: &AppHandle, label: &'static str, locale: Locale) {
             .theme(Some(tauri::Theme::Light))
             .inner_size(w, h)
             .min_inner_size(min_w, min_h)
+            .maximizable(false)
             .visible(false)
             .center()
             .on_navigation(|url| {

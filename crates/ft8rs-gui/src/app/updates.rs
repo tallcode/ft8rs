@@ -64,7 +64,6 @@ fn parse_manifest(bytes: &[u8]) -> Result<Version, Error> {
 }
 
 fn fetch_latest() -> Result<Version, Error> {
-    log::info!("Checking for ft8.rs updates");
     let agent = super::https_agent(Duration::from_secs(5));
     let mut response = agent
         .get(MANIFEST_URL)
@@ -110,10 +109,6 @@ impl Check {
 
     pub(super) fn checking(&self) -> bool {
         self.pending.is_some()
-    }
-
-    pub(super) fn available(&self) -> bool {
-        matches!(self.latest, Some((_, Status::Available)))
     }
 
     pub(super) fn latest(&self) -> Option<&(Version, Status)> {
@@ -180,7 +175,7 @@ mod tests {
         assert!(check.due(today));
         check.last_attempt = Some(today);
         check.finish("1.0.0", Ok(Version::new(1, 0, 0)));
-        assert!(!check.available());
+        assert!(matches!(check.latest(), Some((_, Status::Current))));
         assert!(!check.due(today));
         assert!(check.due(tomorrow));
         check.finish("1.0.0", Err(Error::Network));
@@ -194,22 +189,22 @@ mod tests {
         let today = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
         let mut check = Check::default();
         check.finish("1.0.0", Ok(Version::new(1, 1, 0)));
-        assert!(check.available());
+        assert!(matches!(check.latest(), Some((_, Status::Available))));
         assert!(!check.due(today));
         let (tx, rx) = mpsc::channel();
         check.pending = Some(rx);
         check.retry(); // A second request is ignored while one is running.
-        assert!(check.available());
+        assert!(matches!(check.latest(), Some((_, Status::Available))));
         tx.send(Err(Error::Timeout)).unwrap();
         check.poll();
         assert!(!check.checking());
         assert_eq!(check.error(), Some(&Error::Timeout));
-        assert!(check.available());
+        assert!(matches!(check.latest(), Some((_, Status::Available))));
         assert!(!check.due(today.succ_opt().unwrap()));
         // A manual refresh can see a withdrawn release. Hide the dot but keep
         // automatic checks disabled until the next launch.
         check.finish("1.0.0", Ok(Version::new(1, 0, 0)));
-        assert!(!check.available());
+        assert!(matches!(check.latest(), Some((_, Status::Current))));
         assert!(!check.due(today.succ_opt().unwrap()));
     }
 

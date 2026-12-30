@@ -35,7 +35,7 @@ impl Mask {
                 pilot.push((i + j, t));
             }
         }
-        for (j, g) in bits.chunks_exact(3).enumerate() {
+        for (j, g) in bits.as_chunks::<3>().0.iter().enumerate() {
             if !g.contains(&-1) {
                 pilot.push((sym(j), GRAY[(4 * g[0] + 2 * g[1] + g[2]) as usize]));
             }

@@ -28,6 +28,7 @@ mod tests {
             .unwrap();
         let p = Port::<(Vec<f32>, usize), Vec<f32>>::new("audio.dd8");
         let input = (vec![0.25f32, -0.0], 3usize);
+        let _slot = crate::reuse::lock_test_slot();
         crate::reuse::begin(None).unwrap();
         let (a, h) = p.invoke(&r, input.clone(), None);
         assert!(!h);

@@ -36,7 +36,7 @@ pub fn run_decode_worker_if_requested() -> bool {
         return false;
     }
     let _ = log::set_logger(&PIPE_LOGGER);
-    log::set_max_level(log::LevelFilter::Info);
+    log::set_max_level(log::LevelFilter::Warn);
     if let Err(error) = worker_main() {
         let _ = write_frame(&mut std::io::stdout().lock(), &Response::Error(error));
         std::process::exit(1);

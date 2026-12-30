@@ -39,6 +39,22 @@ Only formal and weak rows renew a track. It disappears after three consecutive
 target rounds without either. The last decode time uses formal rows only.
 These tolerances affect presentation only.
 
+## Distance and antenna heading
+
+Pair the operator's grid with the grid displayed for the active DX target.
+An explicit target grid takes precedence over the session's learned grid.
+On a manual edit, keep the tracks but discard stale grid data from the old
+configuration. Only a new slot can supply a learned grid after clearing the
+override. A grid-only update must refresh the panel even without a row patch.
+The GUI never infers a grid from a candidate's message text or writes a
+learned locator into the settings.
+
+[GridPath](path.rs) caches one ordered grid pair. It computes the WGS84
+inverse geodesic between the centers of four-character Maidenhead squares.
+Use the departure azimuth clockwise from true north. Round it to a whole
+degree and normalize to 000–359°. Coincident or antipodal centers have no
+unique direction. Distance and heading are display-only estimates.
+
 ## Rendering and interaction
 
 Each incremental patch drops evicted messages, keeps the unchanged prefix
@@ -58,11 +74,14 @@ frequency. Click a tracked frequency to select RX. Right-click the log to
 clear the display.
 
 The history uses filled, half-filled, hollow and dashed circles for formal,
-weak, trace and absent rounds. At widths up to 726 logical pixels the history
-moves below the log. Both areas scroll independently. The log virtualizes
-wrapped lines and preserves the source suffix beside the final message field.
+weak, trace and absent rounds. At 726 logical pixels or less the log uses compact
+columns. At 650 or less the DX panel moves below the log. Target information
+uses 40% of the panel's content width, clamped to 200–240 logical pixels, and
+the history fills the remaining space. Both areas scroll independently. The log virtualizes
+wrapped lines. The unlabelled method column sits between **Message** and **Conf.** (Confidence).
+Method labels do not participate in message wrapping or selection.
 
 The [model tests](tests.rs) cover the three-round history, upgrades, silence,
 target changes and UTC midnight. Tests alongside the projection check field
-redaction and incremental updates. The [WebView tests](../../../ui/table.test.mjs)
+redaction and incremental updates. The [WebView tests](../../../ui-tests/table.test.mjs)
 cover callsign roles, wrapping and virtual scrolling at the retention limit.

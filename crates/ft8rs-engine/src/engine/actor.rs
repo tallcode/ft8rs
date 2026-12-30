@@ -140,7 +140,6 @@ pub(crate) fn decode_actor(
     evt_tx: Sender<EngineEvent>,
 ) {
     let mut mode = config.mode;
-    let mut nn_configured = config.hybrid_nn_model.is_some();
     let mut session = build_session(&config);
     observe_dx(&mut session, &evt_tx);
     // Classic WSJT-X preserves staged audio and duplicate tracking through N50.
@@ -160,7 +159,6 @@ pub(crate) fn decode_actor(
                 reset_dx_target,
                 reset_dx_operator,
             } => {
-                nn_configured = config.hybrid_nn_model.is_some();
                 let calls = if mode == config.mode {
                     export_hash(&session)
                 } else {
@@ -291,13 +289,6 @@ pub(crate) fn decode_actor(
                             if let Some(error) = &session.last_diagnostics().nn_error {
                                 log::warn!("Hybrid NN skipped: {error}");
                             }
-                            log::info!(target: "ft8rs_engine::engine",
-                                "FT8 Hybrid slot {}: nn_configured={} samples={} diagnostics={:?}",
-                                timestamp.format_time(),
-                                nn_configured,
-                                samples_12k.len(),
-                                session.last_diagnostics().experiment,
-                            );
                         } else if let ProfileStreamDecodeSession::Dx(session) = p {
                             if let Some(error) = &session.last_diagnostics().nn_error {
                                 log::warn!("DX NN skipped: {error}");

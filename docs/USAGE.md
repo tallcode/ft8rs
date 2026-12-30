@@ -17,7 +17,7 @@ The interface uses a light theme and system fonts. Settings has eight pages.
 
 | Page | Controls and information |
 |---|---|
-| General | My Station (Callsign and Grid), Display (Language) |
+| General | My Station (Callsign and Grid), Display (Language), system time calibration |
 | Audio | Input device, channel, input level and capture discontinuity count |
 | Decode | Mode, profile, SWL, Hybrid callsign check, FT4 experimental decoder and FT8 NN recovery |
 | Frequency | Lower and upper audio-frequency bounds |
@@ -29,7 +29,9 @@ The interface uses a light theme and system fonts. Settings has eight pages.
 Choose the receiver input in Audio, select a mode and profile, and press
 the main-window play button. UTC slots last 15 s for FT8 or 7.5 s for FT4. The button becomes a
 stop control while aligning or monitoring. The message list shows UTC, SNR, DT,
-audio frequency and message; new rows appear without waiting for every worker.
+audio frequency and message. An unlabelled column shows decoder tags such as
+`a7`, `exp` and `NN` separately from the message. It stays blank for untagged
+rows. New rows appear without waiting for every worker.
 Right-click the list to clear it.
 
 Opening **Settings** checks [ft8.rs](https://ft8.rs/latest.json) for a stable
@@ -51,7 +53,7 @@ standalone `R` immediately followed by a four-character grid. Directed CQ
 modifiers and `/P` alone do not trigger the filter. UDP comparison rows and
 outgoing decode reports remain available.
 
-The main-window **Callsign**, **Grid** and **RX** fields describe the target and
+The main-window **Call**, **Grid** and **RX** fields describe the target and
 focused receive frequency. They are separate from your own station settings.
 Both callsign fields keep only ASCII letters, digits and `/` when typing or
 pasting. Letters are converted to uppercase, so `ea8/dl1abc/p` becomes `EA8/DL1ABC/P`.
@@ -273,10 +275,10 @@ ft8rs-cli file recording.wav --start-time 120000 --profile hybrid --hybrid-nn-mo
 
 ### DX and source annotations
 
-For a deeper search near a target station's RX audio frequency, use **DX**.
-Select it in **Settings → Decode → Profile**, enter the target in the main
-window's **Callsign** field and set **RX** to its audio frequency in Hz if known.
-Double-clicking a decoded message can fill both fields. To enable the focused
+For a deeper search near a target station's RX audio frequency, select **FT8**
+and **DX** in the toolbar or in **Settings → Decode**. Enter the target in the
+main window's **Call** field and set **RX** to its audio frequency in Hz if known.
+Double-clicking a regular decode can fill both fields. To enable the focused
 search, enter your own callsign in **Callsign** under **Settings → General → My Station**.
 DX can also learn the target's frequency as it listens.
 
@@ -286,7 +288,7 @@ Hybrid NN preference unchanged. For CLI file and monitor commands, pass
 `--hybrid-nn-model PATH` to use a local model.
 
 The left pane uses the regular decode table with an icon in the rightmost
-**Confidence** column. The frequency history uses the same icons.
+**Conf.** (Confidence) column. The frequency history uses the same icons.
 
 | Indicator | Meaning |
 |---|---|
@@ -297,15 +299,31 @@ The left pane uses the regular decode table with an icon in the rightmost
 Yellow highlights your callsign as in the regular table. DX already filters
 by sender, so the target callsign appears as plain text. A highlight alone
 cannot validate a reply. A short hash can also match an unrelated station.
-Source tags follow the message. A later formal result can replace a weak row
+Source tags such as `NN` and `exp` appear in a separate unlabelled column
+between **Message** and **Conf.** A later formal result can replace a weak row
 in place. In DX, double-clicking a row fills the RX frequency only for a
 formal decode.
 
-The right pane shows the target, grid, last formal decode time and one row per
-audio frequency. **T-2**, **T-1** and **T** represent the last three target
+The DX pane shows the target, grid, last formal decode time and one row per
+audio frequency. In narrow windows it moves from the right side to below the
+message list. **T-2**, **T-1** and **T** represent the last three target
 transmission opportunities, ordinarily 30 seconds apart. A dashed gray circle
 marks a gap. The frequency disappears after three rounds without a formal or
 weak decode. Traces alone cannot keep it visible.
+
+With both four-character grids available, **DX information** shows the
+approximate short-path distance in kilometres and the initial bearing **from
+your station to the target**. Point the antenna clockwise from true north
+(000° north, 090° east). The arrow uses the same north-up reference. Hover over
+the distance or bearing to check the two grids. The calculation uses the
+centres of the Maidenhead squares on WGS84. Actual headings can differ,
+particularly for nearby stations or paths close to the antipode. A dash
+replaces the bearing when the two centres coincide or are antipodal.
+
+Set your grid in **Settings → General**. If you leave the target **Grid** field
+empty, the DX pane can use a grid learned from the target's own transmission
+in the current session. This does not fill the input or save the learned grid
+to your settings. A manually entered target grid takes precedence.
 
 Only formal target-sender messages reach CLI stdout and DX UDP output. Weak
 candidates go to stderr with a slot-local ID and `exp`. Traces stay off the CLI.
@@ -462,7 +480,7 @@ Display comparison is not an independent truth label.
 | No GUI diagnostic log is created | If the executable cannot reach `main` (e.g. a missing imported DLL or a native loader failure), inspect Windows Event Viewer → Windows Logs → Application for the failed executable, module and exception code. |
 | No messages and input peak stays silent | Correct receive endpoint, channel selection, microphone/input permission |
 | Audio is present but unexpectedly weak | Mono/Left/Right selection, single-sided source mixed down, opposite-phase channels, receiver levels |
-| GUI cannot start DX | Fill the target Callsign; your own callsign is optional |
+| GUI cannot start DX | Select FT8 and enter the target callsign in **Call**. Your own callsign is optional. |
 | Different JTDX/Hybrid results across runs or machines | CallDB hash, SWL/AGC, logical partitions, context, FFT backend and build profile |
 | Device change fails | Reported capture error; the previous working input remains active |
 | WSJT-X comparison is empty | Incoming host/port, port conflicts and new UDP reports for the selected mode; outgoing port 2238 is a separate setting |
@@ -481,7 +499,9 @@ On Windows, the current diagnostic log is
 `%LOCALAPPDATA%\ft8rs\logs\ft8rs-gui.log`. The previous session is saved as
 `ft8rs-gui.previous.log`. If the preferred log directory is unwritable, the
 GUI tries `logs` beside the executable and then `ft8rs/logs` in the system
-temporary directory. Input capture begins when you start monitoring.
+temporary directory. The diagnostic log records startup, shutdown, warnings
+and failures. Routine audio device listings and per-slot Hybrid diagnostics
+are omitted. Input capture begins when you start monitoring.
 
 ### GUI real-time deadline and comparison ordering
 

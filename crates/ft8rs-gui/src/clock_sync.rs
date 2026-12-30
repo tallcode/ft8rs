@@ -176,14 +176,9 @@ async fn query_peer(host: &'static str, peer: SocketAddr) -> Option<Sample> {
     // The library's std timestamp source expects a representable Unix time.
     wall.duration_since(SystemTime::UNIX_EPOCH).ok()?;
     let monotonic = Instant::now();
-    let sample =
-        match sntpc::get_time(peer, &socket, NtpContext::new(StdTimestampGen::default())).await {
-            Ok(sample) => sample,
-            Err(error) => {
-                log::debug!("SNTP {host} ({peer}): {error:?}");
-                return None;
-            }
-        };
+    let sample = sntpc::get_time(peer, &socket, NtpContext::new(StdTimestampGen::default()))
+        .await
+        .ok()?;
     let elapsed = SystemTime::now().duration_since(wall).ok()?;
     if elapsed.abs_diff(monotonic.elapsed()) > Duration::from_millis(50) {
         return None;

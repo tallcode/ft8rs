@@ -197,7 +197,7 @@ pub(super) fn event(response: Response) -> Result<Option<EngineEvent>, String> {
         Response::Dx(dx) => EngineEvent::DxContext(dx),
         Response::Error(error) => EngineEvent::Error(error),
         Response::Log(message) => {
-            log::info!(target: "ft8rs_engine::worker", "decoder worker: {message}");
+            log::warn!(target: "ft8rs_engine::worker", "decoder worker: {message}");
             return Ok(None);
         }
         Response::Done(_) => return Ok(None),

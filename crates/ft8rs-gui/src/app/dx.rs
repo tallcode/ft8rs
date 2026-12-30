@@ -6,6 +6,8 @@ use ft8rs::stream::profile::{DxSignal, DxStatus, DxUpdate};
 use ft8rs::stream::session::{DecodeProfile, StreamDecodeConfig};
 use ft8rs::SlotTimestamp;
 
+mod path;
+pub(super) use path::GridPath;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -73,7 +75,9 @@ impl Row {
 pub(super) struct DxLog {
     target: String,
     operator: String,
+    manual_grid: Option<String>,
     grid: Option<String>,
+    grid_from_slot: i64,
     minimum_slot: i64,
     round: Option<i64>,
     last_decode: Option<i64>,
@@ -93,11 +97,21 @@ impl DxLog {
         Some(Self {
             target: config.hiscall.clone()?,
             operator: config.mycall.clone().unwrap_or_default(),
-            grid: config.hisgrid.clone(),
+            manual_grid: config.hisgrid.clone(),
             minimum_slot: chrono::Utc::now().timestamp().div_euclid(15),
             changes: Changes::fresh(),
             ..Self::default()
         })
+    }
+
+    // A grid edit doesn't reset the tracks. On clearing an override, an
+    // in-flight slot can still echo the old grid until the next boundary.
+    pub(super) fn set_manual_grid(&mut self, grid: Option<String>) {
+        if grid != self.manual_grid {
+            self.manual_grid = grid;
+            self.grid = None;
+            self.grid_from_slot = chrono::Utc::now().timestamp().div_euclid(15) + 1;
+        }
     }
 
     pub(super) fn accept(
@@ -118,7 +132,9 @@ impl DxLog {
             return;
         }
         self.minimum_slot = slot;
-        self.grid = update.grid;
+        if self.manual_grid.is_none() && slot >= self.grid_from_slot {
+            self.grid = update.grid;
+        }
         let row = update.signal.map(|signal| {
             // Preserve the first displayed band even when a weak row is revised.
             let band = match self.rows.back() {

@@ -138,6 +138,97 @@ fn mode_menu_updates_title_and_blocks_ft4_dx() {
 }
 
 #[test]
+fn dx_grid_preview_follows_both_inputs_without_replacing_the_log() {
+    use serde_json::json;
+    let mut app = headless_app();
+    app.preferences.profile = DecodeProfile::Dx;
+    app.edit(&json!({"hiscall":"3B8FF","hisgrid":"lg89"}));
+    assert!(app.table_update(true).unwrap()["context"]["side"]["path"].is_null());
+    app.edit(&json!({"mygrid":"pm00"}));
+    let delta = app.table_update(false).unwrap();
+    assert!(delta["patch"].is_null());
+    assert_eq!(
+        delta["context"]["side"]["path"],
+        json!({"from":"PM00","to":"LG89","km":8869,"azimuth":239})
+    );
+    assert!(app.table_update(false).is_none());
+    app.edit(&json!({"mygrid":"PM0"}));
+    assert!(app.table_update(false).unwrap()["context"]["side"]["path"].is_null());
+    app.edit(&json!({"mygrid":"PM00","hisgrid":"PM01"}));
+    assert_eq!(
+        app.table_update(false).unwrap()["context"]["side"]["path"]["azimuth"],
+        0
+    );
+    app.edit(&json!({"hiscall":"ZL7AA"}));
+    let delta = app.table_update(false).unwrap();
+    assert!(delta["context"]["side"]["grid"].is_null());
+    assert!(delta["context"]["side"]["path"].is_null());
+}
+
+#[test]
+fn learned_dx_grid_drives_the_path_without_filling_in_the_manual_field() {
+    use ft8rs::stream::profile::DxUpdate;
+    use ft8rs::stream::session::StreamDecodeConfig;
+    use ft8rs::SlotTimestamp;
+    use serde_json::json;
+    let mut app = headless_app();
+    app.preferences.profile = DecodeProfile::Dx;
+    app.edit(&json!({"mycall":"K8VAR","hiscall":"3B8FF","mygrid":"PM00"}));
+    app.dx = dx::DxLog::for_config(&StreamDecodeConfig {
+        profile: DecodeProfile::Dx,
+        mycall: Some("K8VAR".into()),
+        hiscall: Some("3B8FF".into()),
+        ..Default::default()
+    });
+    let initial = app.table_update(true).unwrap();
+    assert_eq!(initial["context"]["preview"], false);
+    assert!(initial["context"]["side"]["path"].is_null());
+    let update = DxUpdate {
+        target: "3B8FF".into(),
+        mycall: "K8VAR".into(),
+        grid: Some("LG89".into()),
+        tx_parity: None,
+        signal: None,
+    };
+    let now = chrono::Utc::now().timestamp();
+    let time = SlotTimestamp::from_unix_seconds_utc(now);
+    app.dx
+        .as_mut()
+        .unwrap()
+        .accept(&time, update.clone(), |_| None);
+    let learned = app.table_update(false).unwrap();
+    assert!(learned["patch"].is_null());
+    assert_eq!(learned["context"]["side"]["path"]["azimuth"], 239);
+    assert!(app.preferences.hisgrid.is_empty());
+    // An old slot cannot undo the override or resurrect it after clearing.
+    app.edit(&json!({"hisgrid":"PM01"}));
+    app.dx
+        .as_mut()
+        .unwrap()
+        .accept(&time, update.clone(), |_| None);
+    let pinned = app.table_update(false).unwrap();
+    assert_eq!(pinned["context"]["side"]["grid"], "PM01");
+    assert_eq!(pinned["context"]["side"]["path"]["azimuth"], 0);
+    app.edit(&json!({"hisgrid":""}));
+    app.dx
+        .as_mut()
+        .unwrap()
+        .accept(&time, update.clone(), |_| None);
+    assert!(app.table_update(false).unwrap()["context"]["side"]["path"].is_null());
+    let next = SlotTimestamp::from_unix_seconds_utc(now + 30);
+    app.dx.as_mut().unwrap().accept(&next, update, |_| None);
+    assert_eq!(
+        app.table_update(false).unwrap()["context"]["side"]["path"]["azimuth"],
+        239
+    );
+    app.monitor.status = EngineStatus::Monitoring;
+    app.edit(&json!({"hiscall":"ZL7AA","hisgrid":"AE16"}));
+    let pending = app.table_update(true).unwrap();
+    assert_eq!(pending["context"]["target"], "3B8FF");
+    assert_eq!(pending["context"]["side"]["grid"], "LG89");
+}
+
+#[test]
 fn callsign_edits_filter_characters_before_checking_for_a_target_change() {
     let mut app = headless_app();
     app.edit(&serde_json::json!({"mycall":" b#g5_@a中tßv! ", "hiscall":"<ea8/dl1abc/p>"}));
@@ -150,6 +241,17 @@ fn callsign_edits_filter_characters_before_checking_for_a_target_change() {
     assert!(app.preferences.hiscall.is_empty());
     assert!(app.preferences.hisgrid.is_empty());
     assert!(app.preferences.mycall.is_empty());
+}
+
+#[test]
+fn fullscreen_is_only_reported_to_the_main_toolbar() {
+    let mut app = headless_app();
+    assert_eq!(app.snapshot("main")["fullscreen"], false);
+    app.fullscreen = true;
+    assert_eq!(app.snapshot("main")["fullscreen"], true);
+    for page in ["settings", "about", "copyright"] {
+        assert!(app.snapshot(page).get("fullscreen").is_none());
+    }
 }
 
 #[test]
@@ -171,6 +273,45 @@ fn toolbar_debug_commands_follow_callsign_changes() {
     app.sync_debug_access();
     assert!(!app.debug_info.active());
     assert!(app.snapshot("main").get("developer").is_none());
+}
+
+#[test]
+fn snapshots_only_send_auxiliary_data_to_its_consumer() {
+    use SettingsTab::*;
+    let mut app = headless_app();
+    let main = app.snapshot("main");
+    assert!(main.get("devices").is_none());
+    assert!(main["prefs"].get("language").is_none());
+    for tab in [
+        General, Audio, Decode, Frequency, Output, Compare, Advanced, Updates,
+    ] {
+        app.tab = tab;
+        let page = app.snapshot("settings");
+        assert!(
+            page.get("update").is_some(),
+            "every page draws the update dot"
+        );
+        assert!(page["prefs"].get("hisgrid").is_none());
+        for (field, owner) in [
+            ("devices", Audio),
+            ("input_peak", Audio),
+            ("capture_xruns", Audio),
+            ("clock", General),
+            ("nn", Decode),
+            ("version", Updates),
+        ] {
+            assert_eq!(page.get(field).is_some(), tab == owner, "{tab:?} {field}");
+        }
+    }
+    let credits = app.snapshot("about");
+    assert!(credits["about"]["attributions"].is_array());
+    assert!(credits["about"].get("notice").is_none());
+    let copyright = app.snapshot("copyright");
+    assert_eq!(
+        copyright["about"]["notice"],
+        ft8rs::about::WSJTX_COPYRIGHT_NOTICE
+    );
+    assert!(copyright["about"].get("attributions").is_none());
 }
 
 #[test]

@@ -12,9 +12,7 @@ struct FileLogger(Option<Mutex<File>>, Arc<Recorder>);
 impl log::Log for FileLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         metadata.level() <= log::Level::Warn
-            || ["ft8rs", "tauri", "wry", "tao"]
-                .iter()
-                .any(|prefix| metadata.target().starts_with(prefix))
+            || (metadata.level() == log::Level::Info && metadata.target() == "ft8rs")
     }
 
     fn log(&self, record: &log::Record<'_>) {
@@ -135,25 +133,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn normal_logs_keep_app_lifecycle_and_warnings_without_library_chatter() {
+        use log::{Level, Log, Metadata};
+        let logger = FileLogger(None, Arc::new(Recorder::default()));
+        let enabled = |target, level| {
+            logger.enabled(&Metadata::builder().target(target).level(level).build())
+        };
+        assert!(enabled("ft8rs", Level::Info));
+        assert!(!enabled("ft8rs", Level::Debug));
+        for target in ["ft8rs_engine::worker", "tauri", "wry", "tao"] {
+            assert!(!enabled(target, Level::Info));
+            assert!(enabled(target, Level::Warn));
+            assert!(enabled(target, Level::Error));
+        }
+    }
+
+    #[test]
     fn restarting_preserves_the_failed_session_log() {
-        let dir = std::env::temp_dir().join(format!(
-            "ft8rs-startup-log-test-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        let (mut file, path) = open_log(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (mut file, path) = open_log(dir.path()).unwrap();
         writeln!(file, "graphics initialization failed").unwrap();
         drop(file);
-        let (file, _) = open_log(&dir).unwrap();
+        let (_file, _) = open_log(dir.path()).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
         assert_eq!(
-            std::fs::read_to_string(dir.join("ft8rs-gui.previous.log")).unwrap(),
+            std::fs::read_to_string(dir.path().join("ft8rs-gui.previous.log")).unwrap(),
             "graphics initialization failed\n"
         );
-        drop(file);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

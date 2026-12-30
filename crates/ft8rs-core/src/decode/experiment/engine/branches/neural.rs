@@ -3,7 +3,8 @@
 use super::supplement::{Input, Session, Supplement};
 use crate::plan::{Execution, Task};
 use crate::{
-    decode::experiment::neural::Receiver, DecodeProfile, StreamDecodeConfig, StreamDecodedMessage,
+    decode::experiment::neural::{Frame, Receiver},
+    DecodeProfile, StreamDecodeConfig, StreamDecodedMessage,
 };
 use std::{
     path::{Path, PathBuf},
@@ -133,20 +134,19 @@ impl Session for Neural {
             )
         });
         let dx = input.dx.take();
-        let result = receiver.receive_traced(
-            audio,
-            &self.cfg,
-            utc,
+        let frame = Frame {
+            samples: audio,
+            config: &self.cfg,
+            time: utc,
             deadline,
-            trace.as_mut(),
-            dx.as_ref(),
-            |row| {
-                if self.execution.enabled(Task::HintRetry) {
-                    blind.push(row.clone());
-                }
-                input.emit(row)
-            },
-        );
+            dx: dx.as_ref(),
+        };
+        let result = receiver.receive_traced(frame, trace.as_mut(), |row| {
+            if self.execution.enabled(Task::HintRetry) {
+                blind.push(row.clone());
+            }
+            input.emit(row)
+        });
         #[cfg(any(test, feature = "receiver-lab"))]
         if let Some(record) = trace {
             record.attach(&mut input.trace);

@@ -148,8 +148,8 @@ impl Slot<'_> {
                     dx.ordinary(
                         self.sic_calls,
                         p.iter()
-                            .zip(y.chunks_exact(174))
-                            .map(|(peak, row)| (peak.f.into(), peak.dt.into(), row)),
+                            .zip(y.as_chunks::<174>().0)
+                            .map(|(peak, row)| (peak.f.into(), peak.dt.into(), row.as_slice())),
                     );
                 }
                 self.consume(&p, &x, stage, &y, &ids, &mut winners)?;

@@ -12,8 +12,44 @@ button, select { cursor:pointer; }
 button:hover:not(:disabled) { background-color:var(--hover); }
 button.primary { border-color:transparent; background:var(--accent); color:var(--accent-fg); font-weight:600; }
 button.primary:hover:not(:disabled) { background-color:var(--accent); filter:brightness(1.12); }
-:focus-visible { outline:2px solid var(--focus); outline-offset:1px; }
-input:focus { outline:2px solid var(--focus); outline-offset:-1px; }
+:focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
+input:not([type=checkbox]), .picker select { border-radius:5px; }
+input:not([type=checkbox]) { caret-color:var(--focus); }
+input:not([type=checkbox]):enabled:hover:not(:focus),
+.picker select:enabled:hover:not(:focus) { border-color:var(--field-hover); }
+input:not([type=checkbox]):focus {
+  outline:none;
+  border-bottom-color:var(--focus);
+  border-bottom-left-radius:3px;
+  border-bottom-right-radius:3px;
+}
+
+/* Keep the native select as the hit target and put the focus cue on its arrows. */
+.picker { position:relative; }
+.picker select { -webkit-appearance:none; appearance:none; outline:none; }
+.picker::before, .picker::after {
+  content:""; position:absolute; top:50%; transform:translateY(-50%);
+  right:6px; width:17px; height:20px; border-radius:4px;
+  z-index:1; pointer-events:none;
+}
+.picker::after {
+  background:var(--sub);
+  -webkit-mask:var(--picker-icon) center / 12px 16px no-repeat;
+  mask:var(--picker-icon) center / 12px 16px no-repeat;
+}
+.picker:has(> select:enabled:hover)::before { background:var(--picker-hover); }
+.picker:has(> select:enabled:is(:focus-visible,:active,:open))::before { background:var(--focus); }
+.picker:has(> select:enabled:is(:focus-visible,:active,:open))::after { background:var(--accent-fg); }
+.picker:has(> select:disabled)::after { opacity:.48; }
+@supports not selector(:has(select)) {
+  .picker:focus-within::before { background:var(--focus); }
+  .picker:focus-within::after { background:var(--accent-fg); }
+}
+@media (forced-colors:active) {
+  input:not([type=checkbox]):focus, .picker:focus-within { outline:1px solid Highlight; }
+  .picker::before { display:none; }
+  .picker::after { forced-color-adjust:none; background:ButtonText !important; }
+}
 #startup-error { position:fixed; inset:12px; background:var(--error-bg); color:var(--error); padding:16px; white-space:pre-wrap; overflow:auto; z-index:10; user-select:text; }
 .loading { display:flex; height:100%; align-items:center; justify-content:center; color:var(--sub); background:var(--soft); }
 dialog {

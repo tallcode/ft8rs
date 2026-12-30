@@ -10,6 +10,7 @@ pub(crate) mod reference;
 mod signal;
 use kit::{infer, Ports, Resources};
 pub(crate) use kit::{read_model, Clock, Stack};
+pub(crate) use lanes::Frame;
 use signal::ghost;
 pub(crate) mod channel;
 mod hypotheses;
@@ -106,18 +107,24 @@ impl Receiver {
         deadline: Instant,
         emit: impl FnMut(StreamDecodedMessage),
     ) -> Result<(), String> {
-        self.receive_traced(samples, config, time, deadline, None, None, emit)
+        let frame = Frame {
+            samples,
+            config,
+            time,
+            deadline,
+            dx: None,
+        };
+        self.receive_traced(frame, None, emit)
     }
     pub(crate) fn receive_traced(
         &mut self,
-        samples: &[f32],
-        config: &StreamDecodeConfig,
-        time: &SlotTimestamp,
-        deadline: Instant,
+        frame: Frame<'_>,
         trace: Option<&mut crate::lineage::Trace>,
-        dx: Option<&crate::decode::experiment::pursuit::Tap>,
         mut emit: impl FnMut(StreamDecodedMessage),
     ) -> Result<(), String> {
+        let Frame {
+            samples, config, ..
+        } = frame;
         crate::stream::validation::validate_frequency_range(config.nfa, config.nfb)?;
         self.repair(config);
         // Truncate/pad only when there is an active full-slot consumer.
@@ -132,12 +139,9 @@ impl Receiver {
         if window.is_some() && !input.iter().all(|x| x.is_finite()) {
             return Ok(());
         }
-        let frame = lanes::Frame {
-            dx,
+        let frame = Frame {
             samples: input,
-            config,
-            time,
-            deadline,
+            ..frame
         };
         let exchange = self.exchange.take();
         if let Some(ex) = &exchange {

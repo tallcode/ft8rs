@@ -101,9 +101,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let runtime = app::Bridge::spawn(window.clone(), store.clone(), recorder)?;
             app.manage(runtime);
             app.manage(store.clone());
+            // macOS keeps the traffic lights when zoomed, but moves them off
+            // the toolbar in native fullscreen. Include restored windows.
+            #[cfg(target_os = "macos")]
+            let sync_fullscreen = {
+                use std::sync::atomic::{AtomicBool, Ordering};
+                let last = AtomicBool::new(false);
+                let sync = move |window: &WebviewWindow| {
+                    if let Ok(fullscreen) = window.is_fullscreen() {
+                        if last.swap(fullscreen, Ordering::Relaxed) != fullscreen {
+                            let _ = window
+                                .state::<app::Bridge>()
+                                .send(app::Input::Fullscreen(fullscreen));
+                        }
+                    }
+                };
+                sync(&window);
+                sync
+            };
             let main = window.clone();
             window.on_window_event(move |event| {
                 match event {
+                    #[cfg(target_os = "macos")]
+                    tauri::WindowEvent::Resized(_) => sync_fullscreen(&main),
                     tauri::WindowEvent::CloseRequested { .. } => {
                         store.lock().unwrap().save_window(&main);
                     }

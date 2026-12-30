@@ -473,7 +473,7 @@ impl IQ {
         }
         let mut z = [[C::default(); 8]; 79];
         let mut floor = Vec::with_capacity(632);
-        for k in 0..79 {
+        for (k, bins) in z.iter_mut().enumerate() {
             let a = timing + k as i32 * 48;
             if !(0..=4452).contains(&a) {
                 continue;
@@ -491,7 +491,7 @@ impl IQ {
                 q *= step;
             }
             self.fft.process_with_scratch(&mut v, &mut scratch);
-            z[k].copy_from_slice(&v[..8]);
+            bins.copy_from_slice(&v[..8]);
             floor.extend(v[..8].iter().map(C::norm_sqr));
         }
         floor.sort_unstable_by(f32::total_cmp);

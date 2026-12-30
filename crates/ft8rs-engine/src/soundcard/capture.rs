@@ -255,11 +255,9 @@ fn input_devices_with_info() -> Result<Vec<(cpal::Device, SoundcardDeviceInfo)>,
     let mut rows = Vec::new();
 
     for host_id in cpal::available_hosts() {
-        log::info!(target: "ft8rs_engine::soundcard", "Opening audio host {host_id:?}");
         let host = cpal::host_from_id(host_id)
             .map_err(|err| format!("failed to open audio host {host_id:?}: {err}"))?;
         let host_name = format!("{host_id:?}");
-        log::info!(target: "ft8rs_engine::soundcard", "Querying default input on {host_name}");
         let default_input = host
             .default_input_device()
             .and_then(|device| device.id().ok().map(|id| id.to_string()));
@@ -272,12 +270,10 @@ fn input_devices_with_info() -> Result<Vec<(cpal::Device, SoundcardDeviceInfo)>,
                 .description()
                 .map(|d| d.name().to_string())
                 .unwrap_or_else(|_| "<unknown device>".to_string());
-            log::info!(target: "ft8rs_engine::soundcard", "Querying input format: {host_name} / {name}");
             let Some(input) = default_input_config(&device) else {
                 log::warn!(target: "ft8rs_engine::soundcard", "Skipping input without a default format: {host_name} / {name}");
                 continue;
             };
-            log::info!(target: "ft8rs_engine::soundcard", "Audio input: {host_name} / {name}: {input:?}");
 
             let id = match device.id() {
                 Ok(id) => id.to_string(),
@@ -298,10 +294,6 @@ fn input_devices_with_info() -> Result<Vec<(cpal::Device, SoundcardDeviceInfo)>,
             };
             rows.push((device, info));
         }
-    }
-
-    for (index, (_, info)) in rows.iter_mut().enumerate() {
-        info.index = index;
     }
 
     Ok(rows)

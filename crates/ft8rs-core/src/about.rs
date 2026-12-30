@@ -85,6 +85,7 @@ pub const ATTRIBUTIONS: &[Attribution] = &[
 pub const LIBRARIES: &[(&str, &str)] = &[
     ("RustFFT", "FFT engine"),
     ("libm", "error function for FT4 signal subtraction"),
+    ("geographiclib-rs", "DX distance and true bearing"),
     ("Tauri", "desktop application and native menus"),
     ("Preact", "user interface"),
     ("htm", "interface templates"),

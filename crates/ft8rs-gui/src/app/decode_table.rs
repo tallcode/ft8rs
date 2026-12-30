@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use super::decode_log::{
     call_candidate, fill_target_context, slot_label, DecodeLog, DecodeSource, DisplayItem,
 };
-use super::{norm, Ft8rsApp};
+use super::{dx::GridPath, norm, Ft8rsApp};
 use crate::i18n::Locale;
 use ft8rs::DecodeProfile;
 
@@ -48,6 +48,7 @@ impl Changes {
 pub(super) struct TableState {
     revision: u64,
     context: Value,
+    path: Option<GridPath>,
 }
 
 // Identify roles once for the whole message. Line wrapping and later changes
@@ -162,7 +163,7 @@ impl Ft8rsApp {
         let preview = dx && active.is_none();
         let reset =
             reset || self.table.context["dx"] != dx || self.table.context["preview"] != preview;
-        let (patch, side) = if let Some(log) = active {
+        let (patch, mut side) = if let Some(log) = active {
             (target, own) = log.identity();
             (log.patch(reset), log.side())
         } else if dx {
@@ -174,6 +175,14 @@ impl Ft8rsApp {
         } else {
             (ordinary_patch(&mut self.decode_log, reset), Value::Null)
         };
+        if dx {
+            GridPath::update(
+                &mut self.table.path,
+                &self.preferences.mygrid.trim().to_ascii_uppercase(),
+                side["grid"].as_str().unwrap_or_default(),
+            );
+            side["path"] = json!(self.table.path);
+        }
         let context = json!({
             "zh":self.locale==Locale::Chinese, "dx":dx,"preview":preview,
             "own":own,"target":target,"compare":!dx && self.preferences.udp_in_on,

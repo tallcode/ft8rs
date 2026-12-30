@@ -91,6 +91,7 @@ pub struct Ft8rsApp {
     pending_confirm: Option<EngineState>,
 
     dialog: Option<&'static str>,
+    fullscreen: bool,
     table: decode_table::TableState,
     tab: SettingsTab,
     update_check: updates::Check,
@@ -130,6 +131,7 @@ impl Ft8rsApp {
             dx: None,
             pending_confirm: None,
             dialog: None,
+            fullscreen: false,
             table: Default::default(),
             tab: SettingsTab::General,
             update_check: Default::default(),
@@ -216,6 +218,14 @@ impl Ft8rsApp {
     /// A change that discards DX intel (target switch) is deferred to a confirm
     /// dialog instead of applied immediately.
     fn apply_if_changed(&mut self) {
+        // The retained DX view also needs grid edits while stopped. Never
+        // attach a pending target's locator to the current station.
+        if let Some(log) = &mut self.dx {
+            let p = &self.preferences;
+            if log.matches(&p.hiscall, &p.mycall) {
+                log.set_manual_grid(norm(&p.hisgrid));
+            }
+        }
         if self.preferences.invalid_monitor_settings_page().is_some() {
             return;
         }

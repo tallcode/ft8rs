@@ -178,7 +178,6 @@ impl Ft8rsApp {
             }
             "sync_clock" if self.clock_sync.is_none() => self.calibrate(),
             "download_nn" => self.nn_download.start(&self.preferences.nn_path),
-            "check_nn" => self.check_models(),
             "check_updates" => self.update_check.retry(),
             "link" => {
                 if let Some(link) = arg.as_str().and_then(|s| external_link(s, self.locale)) {
@@ -276,7 +275,7 @@ fn sanitize_grid(input: &str) -> String {
 
 fn external_link(id: &str, locale: Locale) -> Option<String> {
     let target = match id {
-        "homepage" | "project" => about::HOMEPAGE,
+        "homepage" => about::HOMEPAGE,
         "source" => about::SOURCE_REPOSITORY,
         "license" => about::LICENSE_URL,
         "nn" => nn_models::REPOSITORY,
