@@ -7,8 +7,13 @@ in the [README](../README.md) and [development guide](DEVELOPMENT.md).
 
 ## GUI workflow
 
-Open **Settings** from the menu or in-window control. Settings is a resizable
-window with eight pages:
+Use the gear in the upper right to open **Settings** and click the ft8.rs logo
+to open **About**. Drag an empty part of the top bar to move the window.
+On Windows the minimize and close buttons are at the upper right. Press
+`Ctrl+,` to open **Settings**. macOS keeps its standard window buttons
+and application menu. **Settings**, **About** and the **WSJT-X
+copyright notice** each open in a separate native window when selected.
+The interface uses a light theme and system fonts. Settings has eight pages.
 
 | Page | Controls and information |
 |---|---|
@@ -48,6 +53,8 @@ outgoing decode reports remain available.
 
 The main-window **Callsign**, **Grid** and **RX** fields describe the target and
 focused receive frequency. They are separate from your own station settings.
+Both callsign fields keep only ASCII letters, digits and `/` when typing or
+pasting. Letters are converted to uppercase, so `ea8/dl1abc/p` becomes `EA8/DL1ABC/P`.
 Double-clicking a decoded row fills target context and frequency. In DX, a target
 call is required before monitoring can start; changing a running DX target asks
 to discard its collected target information. Entering a new target call clears
@@ -138,7 +145,7 @@ Time-only `HHMMSS` input wraps at midnight without attaching a date.
 
 Choose **Mode → FT4** or **Settings → Decode → Mode**. The GUI remembers
 the choice. During monitoring it changes modes at a slot boundary and starts
-a fresh decoder session. The menus and settings disable **FT4** while **DX**
+a fresh decoder session. The toolbar and settings disable **FT4** while **DX**
 is selected and disable **DX** in **FT4**. To switch from DX to FT4, first
 select a compatible profile such as Hybrid. To return to DX, select FT8 first.
 The CLI accepts `--mode ft4` with both `file` and `monitor`. Omitting it selects FT8.
@@ -451,7 +458,7 @@ Display comparison is not an independent truth label.
 
 | Symptom | Check |
 |---|---|
-| GUI exits before showing a window, while CLI works | Windows defaults to DX12, avoiding automatic Vulkan enumeration. An affected Windows 11 / i5-9600T machine could launch 0.0.24 after setting `WGPU_BACKEND=dx12`. Read `%LOCALAPPDATA%\ft8rs\logs\ft8rs-gui.log` on newer builds. Returned startup graphics errors retry with OpenGL before the app starts; set `FT8RS_RENDERER=glow` to bypass wgpu, including when a driver crashes before it can return an error. The previous session is saved as `ft8rs-gui.previous.log`. |
+| GUI exits before showing a window, while CLI works | Check that the Microsoft Edge WebView2 Runtime is installed on Windows or WebKitGTK 4.1 is available on Linux. Check the GUI diagnostic log for startup errors. |
 | No GUI diagnostic log is created | If the executable cannot reach `main` (e.g. a missing imported DLL or a native loader failure), inspect Windows Event Viewer → Windows Logs → Application for the failed executable, module and exception code. |
 | No messages and input peak stays silent | Correct receive endpoint, channel selection, microphone/input permission |
 | Audio is present but unexpectedly weak | Mono/Left/Right selection, single-sided source mixed down, opposite-phase channels, receiver levels |
@@ -469,22 +476,12 @@ In either mode the `exp` suffix identifies the source of a result. See
 mode preserves the local suffix even if the matching UDP row arrived
 first. The suffix stays out of the message body and UDP message field.
 
-Windows uses only the DX12 wgpu backend by default. An explicit `WGPU_BACKEND`
-still overrides it; other platforms keep their existing backend defaults.
-To force the OpenGL renderer for one launch in Windows PowerShell:
-
-```powershell
-$env:FT8RS_RENDERER = "glow"
-.\ft8rs.exe
-```
-
-Use `Remove-Item Env:FT8RS_RENDERER` to restore the default renderer for subsequent
-launches from that shell. Normal Windows builds use the OS graphics stack and do
-not require FFTW. Startup logs distinguish graphics initialization, application
-creation and audio device enumeration; the input stream opens only when
-monitoring starts. If the preferred log directory is unwritable, the GUI tries
-`logs` beside the executable and then `ft8rs/logs` in the system temporary directory.
-
+The desktop app uses the system WebView. Its interface is bundled locally.
+On Windows, the current diagnostic log is
+`%LOCALAPPDATA%\ft8rs\logs\ft8rs-gui.log`. The previous session is saved as
+`ft8rs-gui.previous.log`. If the preferred log directory is unwritable, the
+GUI tries `logs` beside the executable and then `ft8rs/logs` in the system
+temporary directory. Input capture begins when you start monitoring.
 
 ### GUI real-time deadline and comparison ordering
 
@@ -512,11 +509,11 @@ only their latest values. Errors and device-selection rollbacks remain queued.
 At most 1024 decoded rows wait for the GUI; additional rows are counted and
 logged when the GUI resumes. A warning also appears if no other error is active.
 The mailbox does not wait for the GUI to consume events. The display processes
-incoming messages in batches, keeping at most 20,000 history rows. An input
-frame targets about 2 ms of message consumption; remaining events stay queued
-and request another frame. History compaction runs once after the batch, so
-this is a cooperative budget, not a hard frame-time guarantee. Late rows retain
-their original slot and local measurements/provenance still win on merge.
+incoming messages in batches, keeping at most 20,000 history rows. Each pass
+targets about 2 ms of message consumption. Remaining events stay queued for
+the next pass. History compaction runs once after the batch and can take
+additional time. Late rows retain their original slot. Local measurements
+and provenance still win on merge.
 
 UDP send errors leave decoding running
 and enter the diagnostic log at most once per 30 seconds, with a cumulative

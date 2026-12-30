@@ -9,6 +9,17 @@ use super::decode_log::DisplayFilters;
 use super::nn_models::{self, Status as ModelStatus};
 use super::norm;
 use crate::i18n::Language;
+use crate::storage::Store;
+
+pub(super) fn callsign_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '/'
+}
+
+pub(super) fn sanitize_callsign(text: &str) -> String {
+    let mut call = text.to_ascii_uppercase();
+    call.retain(callsign_char);
+    call
+}
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(super) enum SettingsTab {
@@ -102,7 +113,7 @@ impl Preferences {
         true
     }
 
-    pub(super) fn load(storage: Option<&dyn eframe::Storage>) -> Self {
+    pub(super) fn load(storage: Option<&Store>) -> Self {
         // Restore IDs; legacy names migrate after enumeration only if unique.
         // Missing or ambiguous selections are reported instead of falling back.
         let load = |key: &str, default: &str| -> String {
@@ -124,13 +135,11 @@ impl Preferences {
         if !mode.supports(profile) {
             profile = DecodeProfile::Hybrid;
         }
-        let mycall = load("mycall", "");
-
         let default_model = nn_models::legacy_path();
         let mut prefs = Self {
             language,
-            mycall,
-            hiscall: load("hiscall", ""),
+            mycall: sanitize_callsign(&load("mycall", "")),
+            hiscall: sanitize_callsign(&load("hiscall", "")),
             hisgrid: load("hisgrid", ""),
             nfqso: load("nfqso", "0"),
             profile,
@@ -216,7 +225,7 @@ impl Preferences {
         }
     }
 
-    pub(super) fn save(&self, storage: &mut dyn eframe::Storage) {
+    pub(super) fn save(&self, storage: &mut Store) {
         let bs = |value: bool| if value { "1" } else { "0" }.to_string();
         storage.set_string("language", self.language.as_str().to_owned());
         storage.set_string("mycall", self.mycall.clone());
@@ -365,6 +374,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stored_callsigns_follow_the_same_rules_as_edits() {
+        let mut storage = Store::default();
+        storage.set_string("mycall", " <k8var/p> ".into());
+        storage.set_string("hiscall", "3b8ff!?".into());
+        let prefs = Preferences::load(Some(&storage));
+        assert_eq!(prefs.mycall, "K8VAR/P");
+        assert_eq!(prefs.hiscall, "3B8FF");
+    }
+
+    #[test]
     fn incompatible_selections_preserve_both_mode_and_profile() {
         use ft8rs::DecodeMode::{Ft4, Ft8};
         use DecodeProfile::{Dx, Hybrid};
@@ -387,22 +406,8 @@ mod tests {
     #[test]
     fn mode_round_trip_and_legacy_dx_selection() {
         use ft8rs::DecodeMode;
-        #[derive(Default)]
-        struct Storage(std::collections::HashMap<String, String>);
-        impl eframe::Storage for Storage {
-            fn get_string(&self, key: &str) -> Option<String> {
-                self.0.get(key).cloned()
-            }
-            fn set_string(&mut self, key: &str, value: String) {
-                self.0.insert(key.into(), value);
-            }
-            fn remove_string(&mut self, key: &str) {
-                self.0.remove(key);
-            }
-            fn flush(&mut self) {}
-        }
-        let mut storage = Storage::default();
-        storage.0.insert("profile".into(), "dx".into());
+        let mut storage = Store::default();
+        storage.set_string("profile", "dx".into());
         let mut preferences = Preferences::load(Some(&storage));
         assert_eq!(preferences.mode, DecodeMode::Ft8);
         assert_eq!(preferences.profile, DecodeProfile::Dx);
@@ -416,7 +421,10 @@ mod tests {
         preferences.hybrid_nn = true;
         preferences.nn_path = "missing-v5.onnx".into();
         preferences.save(&mut storage);
-        assert_eq!(storage.0["hybrid_callsign_filter"], "1");
+        assert_eq!(
+            storage.get_string("hybrid_callsign_filter").as_deref(),
+            Some("1")
+        );
         let restored = Preferences::load(Some(&storage));
         assert!(restored.prefix_table.checked.is_some());
         assert_eq!(restored.hybrid_callsign_filter, restored.prefix_table.ready);
@@ -436,7 +444,7 @@ mod tests {
         assert!(!restored.build_state(&[]).unwrap().config.hybrid_experiment);
         restored.select_mode(DecodeMode::Ft4);
         assert!(restored.build_state(&[]).unwrap().config.hybrid_experiment);
-        storage.0.insert("profile".into(), "dx".into());
+        storage.set_string("profile", "dx".into());
         assert_eq!(
             Preferences::load(Some(&storage)).profile,
             DecodeProfile::Hybrid

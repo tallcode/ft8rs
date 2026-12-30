@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ft8rs::stream::session::StreamDecodeProvenance;
 
-use super::norm;
+use super::{decode_table::Changes, norm};
 
 /// Hard cap on retained decode rows. Painting is virtualized; DecodeBatch
 /// applies this limit after each insertion and compacts once per input frame.
@@ -108,11 +108,14 @@ impl DisplayFilters {
 pub(super) struct DecodeLog {
     rows: Vec<Row>,
     items: Vec<DisplayItem>,
+    pub(super) changes: Changes,
 }
 
 impl DecodeLog {
     pub(super) fn batch(&mut self, tolerance: f64, filters: DisplayFilters) -> DecodeBatch<'_> {
-        DecodeBatch::new(&mut self.rows, &mut self.items, tolerance, filters)
+        let mut batch = DecodeBatch::new(&mut self.rows, &mut self.items, tolerance, filters);
+        batch.changes = Some(&mut self.changes);
+        batch
     }
 
     pub(super) fn display(&self) -> (&[Row], &[DisplayItem]) {
@@ -121,11 +124,13 @@ impl DecodeLog {
 
     pub(super) fn refilter(&mut self, filters: DisplayFilters) {
         self.items = display_items(&self.rows, filters);
+        self.changes.reset();
     }
 
     pub(super) fn clear(&mut self) {
         self.rows.clear();
         self.items.clear();
+        self.changes.reset();
     }
 }
 
@@ -380,6 +385,7 @@ fn external_decode_text(decode: &crate::wsjtx_udp::ExternalDecode) -> String {
 pub(super) struct DecodeBatch<'a> {
     rows: &'a mut Vec<Row>,
     display: &'a mut Vec<DisplayItem>,
+    changes: Option<&'a mut Changes>,
     prefix: usize,
     rebuild: bool,
     tolerance: f64,
@@ -396,6 +402,7 @@ impl<'a> DecodeBatch<'a> {
         Self {
             rows,
             display,
+            changes: None,
             prefix: 0,
             rebuild: false,
             tolerance,
@@ -410,6 +417,10 @@ impl<'a> DecodeBatch<'a> {
         let slot_rows = &mut live[low..high];
         let hidden = self.filters.hides(&incoming);
         if let Some(filterable_changed) = fold_decode_row(slot_rows, &incoming, self.tolerance) {
+            // A fold can replace a hash, provenance suffix or comparison colour.
+            if let Some(changes) = self.changes.as_deref_mut() {
+                changes.changed(self.prefix + low);
+            }
             self.rebuild |= filterable_changed && self.filters != DisplayFilters::NONE;
             return;
         }
@@ -417,6 +428,9 @@ impl<'a> DecodeBatch<'a> {
             incoming.slot_band = first.slot_band;
         }
         let index = self.prefix + high;
+        if let Some(changes) = self.changes.as_deref_mut() {
+            changes.changed(index);
+        }
         self.rebuild |= index != self.rows.len();
         self.rows.insert(index, incoming);
         if !self.rebuild && !hidden {
@@ -433,6 +447,13 @@ impl<'a> DecodeBatch<'a> {
 impl Drop for DecodeBatch<'_> {
     fn drop(&mut self) {
         if self.prefix != 0 {
+            if let Some(changes) = self.changes.as_deref_mut() {
+                let visible = self.rows[..self.prefix]
+                    .iter()
+                    .filter(|r| !self.filters.hides(r))
+                    .count();
+                changes.evict(self.prefix, visible);
+            }
             self.rows.drain(..self.prefix);
         }
         if self.rebuild {
@@ -674,7 +695,8 @@ fn dx_call_and_grid(tokens: &[String]) -> (Option<String>, Option<String>) {
 
 pub(super) fn fill_target_context(call: &mut String, grid: &mut String, tokens: &[String]) {
     let (new_call, new_grid) = dx_call_and_grid(tokens);
-    if let Some(new_call) = new_call {
+    // Do not turn a free-text token into a different callsign on double-click.
+    if let Some(new_call) = new_call.filter(|s| s.chars().all(super::preferences::callsign_char)) {
         if norm(call).as_ref() != Some(&new_call) {
             grid.clear();
         }

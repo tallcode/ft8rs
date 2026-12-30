@@ -12,7 +12,7 @@ struct FileLogger(Option<Mutex<File>>, Arc<Recorder>);
 impl log::Log for FileLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
         metadata.level() <= log::Level::Warn
-            || ["ft8rs", "eframe", "egui_wgpu", "wgpu"]
+            || ["ft8rs", "tauri", "wry", "tao"]
                 .iter()
                 .any(|prefix| metadata.target().starts_with(prefix))
     }

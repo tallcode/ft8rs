@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>ft8.rs</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="base.css">
+  <link rel="stylesheet" href="main.css">
+  <link rel="stylesheet" href="table.css">
+  <script src="boot.js" defer></script>
+  <script src="main.js" type="module"></script>
+</head>
+<body>
+<div id="app">
+  <header id="toolbar" data-tauri-drag-region="deep"><div class="brand"><img alt="" draggable="false" src="logo.png">ft8.rs</div></header>
+  <main id="decodes"><div class="boot-head">UTC      dB    DT   Freq    Message</div></main>
+  <div id="messages" role="status"></div>
+  <footer id="controls"></footer>
+</div>
+<div id="startup-error" role="alert" hidden></div>
+</body>
+</html>

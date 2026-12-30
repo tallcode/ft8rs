@@ -38,7 +38,7 @@ application" to distinguish them. Library and application versions are independe
 | `ft8rs` (`crates/ft8rs-core`) | Native FT8 and FT4 receivers, stream sessions, WAV input and orchestration | Rust library named `ft8rs` |
 | `ft8rs-engine` | Capture, UTC slot staging, decode actor, reconfiguration and UDP | Library shared by the frontends |
 | `ft8rs-cli` | File/monitor commands and console output | `ft8rs-cli` |
-| `ft8rs-gui` | egui live monitor, settings and external UDP comparison | `ft8rs` |
+| `ft8rs-gui` | Tauri 2 live monitor, settings and external UDP comparison | `ft8rs` |
 | `ft8rs-build` | Shared build-time Git/release version metadata | Build helper |
 
 The decoder builds with Rust and requires no Fortran compiler.
@@ -71,22 +71,64 @@ CLI builds require ALSA development headers and `pkg-config`:
 sudo apt-get install libasound2-dev pkg-config
 ```
 
-The GUI additionally needs the host desktop/window-system dependencies used by
-its eframe and menu backends. On Linux the GUI also needs OpenSSL development
-headers for native TLS (`libssl-dev` on Debian/Ubuntu). Release packaging currently builds Windows GUI +
-CLI and Linux CLI; macOS app packaging runs locally. The configured Windows MSVC
-and Linux GNU x86-64 targets use `target-cpu=x86-64-v3`; older CPUs need a separate
+The GUI uses Tauri 2 with the host's WebView. Windows needs the Microsoft
+Edge WebView2 Runtime. macOS provides WKWebView. Linux GUI builds and
+workspace-wide checks also need GTK 3, WebKitGTK 4.1, D-Bus and the OpenSSL
+development headers for native TLS. On Debian or Ubuntu, in addition to
+the audio dependencies above, install the GUI packages with
+
+```sh
+sudo apt-get install libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev libssl-dev
+```
+
+Release packaging currently builds Windows GUI + CLI and Linux CLI.
+macOS app packaging runs locally. The configured Windows MSVC and Linux GNU
+x86-64 targets use `target-cpu=x86-64-v3`. Older CPUs need a separate
 build configuration and validation.
+
+## Desktop frontend
+
+Cargo embeds [the local UI](../crates/ft8rs-gui/ui/) in the application.
+`cargo gui` works without Node.js, a JavaScript build step or a development
+server. The checked-in [vendor directory](../crates/ft8rs-gui/ui/vendor/)
+contains the minified Preact, Preact hooks and htm modules and their licenses.
+When updating these dependencies, update the manifest and lockfile, then
+regenerate the vendored files from the locked versions.
+
+```sh
+cd crates/ft8rs-gui
+npm ci --ignore-scripts && npm run vendor
+```
+
+Run `npm test` in the same directory for desktop component, list and styling checks.
+Keep color values in the [shared light-theme palette](../crates/ft8rs-gui/ui/tokens.css). Components should use
+CSS custom properties named for their roles, such as a control surface,
+an operator callsign or a weak candidate. The system WebView handles font
+fallback.
+
+Tauri creates separate native `WebviewWindow` instances for Settings, About
+and the WSJT-X copyright notice on demand. Preact renders each window's
+content. Opening the main window does not require initializing those views.
+Only the main window overlays the macOS title bar and uses a frameless
+window on Windows. Its draggable toolbar leaves room for the macOS traffic
+lights. Windows uses toolbar controls instead of an application menu.
+Keep window-control permissions scoped to `main` in `tauri.conf.json`.
+Developer controls use the same Rust eligibility check as the native menu.
+
+The existing `ft8rs` user directory holds `app.ron`, the instance lock and
+user-installed models. The preferences store preserves unknown keys, reads
+the old window geometry and records the new frame separately. The application
+continues to use the same bundle identifier and executable name.
 
 ## GUI event and comparison lifecycle
 
-The UI consumes local events before external comparison rows with a shared
+The Rust controller consumes local events before external comparison rows with a shared
 2 ms input budget. If it yields, the unconsumed events remain in their mailboxes
-and it requests another frame. `DecodeBatch` limits deduplication to the same
+for the next processing pass. `DecodeBatch` limits deduplication to the same
 UTC slot within the same clock segment and uses a logical evicted prefix to
 preserve the sequential 20,000-row history limit. Physical compaction and
-display-index rebuilding run once when the batch leaves scope. Neither the consumption budget nor the
-subsequent compaction is a hard real-time guarantee.
+display-index rebuilding run once when the batch leaves scope. Compaction can
+add time beyond the input budget.
 
 The comparison listener has one persistent worker owning socket binding,
 hostname resolution, receiving and closure. UI configuration requests are

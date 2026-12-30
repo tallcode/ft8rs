@@ -1,0 +1,53 @@
+import {strict as assert} from 'node:assert'
+import {test} from 'node:test'
+import {Toolbar} from '../ui/toolbar.js'
+
+function mount(platform, developer) {
+  const sent=[], items=[]
+  function visit(node) {
+    if(Array.isArray(node)) return node.forEach(visit)
+    if(!node?.props) return
+    if(typeof node.type==='function') return visit(node.type(node.props))
+    items.push(node.props)
+    visit(node.props.children)
+  }
+  visit(Toolbar({
+    platform, developer, prefs:{mode:'FT8',profile:'dx',mycall:'K8VAR'},
+    win:{close:()=>sent.push('close'),minimize:()=>sent.push('minimize')},
+    send:(...args)=>sent.push(args)
+  }))
+  return {sent, classes:items.map(item=>item.class), byClass:name=>items.find(item=>item.class===name),
+    byText:text=>items.find(item=>item.children===text)}
+}
+
+test('Windows has two caption controls and retains About and Settings without a menu bar',()=>{
+  const {sent,byClass}=mount('windows')
+  for(const name of ['minimize','brand','gear','close']) byClass(name).onClick()
+  assert.deepEqual(sent,['minimize',['dialog','about'],['dialog','settings'],'close'])
+  assert.equal(byClass('developer'),undefined)
+  assert.equal(mount('macos').byClass('caption'),undefined)
+})
+
+test('right-hand controls follow the callsign, with Windows close at the far edge',()=>{
+  const right=['station-id','developer','gear','minimize','close']
+  for(const platform of ['macos','windows']) {
+    const {classes}=mount(platform,{active:false,can_save:false})
+    assert.deepEqual(classes.filter(name=>right.includes(name)),
+      platform==='windows'?right:right.slice(0,3))
+  }
+})
+
+test('developer dropdown follows the same collection and save state on both platforms',()=>{
+  for(const platform of ['windows','macos']) {
+    for(const active of [false,true]) {
+      const view=mount(platform,{active,can_save:active})
+      assert.equal(view.byClass('developer')['data-tauri-drag-region'],'false')
+      assert.equal(view.byText('Collect Debug Information')['aria-pressed'],active)
+      assert.equal(view.byText('Save Debug Information').disabled,!active)
+      const menu={open:true,querySelector:()=>({focus(){}})}
+      view.byText('Collect Debug Information').onClick({currentTarget:{closest:()=>menu}})
+      assert.equal(menu.open,false)
+      assert.deepEqual(view.sent,[['debug:collect']])
+    }
+  }
+})

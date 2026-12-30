@@ -9,7 +9,8 @@ use ft8rs::SlotTimestamp;
 #[cfg(test)]
 mod tests;
 mod view;
-pub(super) use view::paint_status;
+use super::decode_log::SlotKey;
+use super::decode_table::Changes;
 
 const MAX_ROWS: usize = 20_000;
 // Presentation-only association windows. Keep them well below the spacing
@@ -81,7 +82,7 @@ pub(super) struct DxLog {
     // This prevents a superseded weak candidate from leaving a ghost carrier.
     prior: Vec<Track>,
     tracks: Vec<Track>,
-    layout: view::Layout,
+    pub(super) changes: Changes,
 }
 
 impl DxLog {
@@ -94,6 +95,7 @@ impl DxLog {
             operator: config.mycall.clone().unwrap_or_default(),
             grid: config.hisgrid.clone(),
             minimum_slot: chrono::Utc::now().timestamp().div_euclid(15),
+            changes: Changes::fresh(),
             ..Self::default()
         })
     }
@@ -187,10 +189,10 @@ impl DxLog {
         } else {
             self.rows.push_back(row);
         }
-        self.layout.invalidate(first);
+        self.changes.changed(first);
         if self.rows.len() > MAX_ROWS {
             self.rows.pop_front();
-            self.layout = view::Layout::default();
+            self.changes.evict(1, 1);
         }
         if self.round != Some(slot) {
             return;
@@ -239,9 +241,9 @@ impl DxLog {
         self.tracks.sort_by(|a, b| a.freq.total_cmp(&b.freq));
     }
 
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.rows.clear();
-        self.layout = view::Layout::default();
+        self.changes.reset();
         // Clearing the list must not clear target tracking.
         self.prior.clone_from(&self.tracks);
     }

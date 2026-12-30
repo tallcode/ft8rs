@@ -1,0 +1,249 @@
+/* Settings, About and the license notice each occupy a native window. */
+.dlg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--body);
+  background: var(--page);
+  font-size: 13px;
+  line-height: 1.5;
+  accent-color: var(--accent);
+}
+
+.dlg :is(h3, p, ul) { margin: 0; }
+.dlg h3 {
+  margin-bottom: 14px;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--primary);
+}
+.dlg :is(p, li) { overflow-wrap: anywhere; }
+.dlg p { margin-top: 12px; white-space: pre-line; }
+.dlg ul { padding-left: 18px; }
+.dlg li + li { margin-top: 4px; }
+.dlg :is(input, select, button) { font: inherit; }
+.dlg button { min-height: 30px; padding: 4px 12px; border-radius: 6px; }
+.dlg .danger { color: var(--error); }
+.dlg .warning { color: var(--warning); }
+.dlg .success { color: var(--success); }
+.dlg-detail { font-size: 12px; color: var(--sub); }
+.dlg-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.dlg .dlg-link {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+  text-align: left;
+  cursor: pointer;
+}
+.dlg .dlg-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+
+/* Width depends only on available space and locale, never on a tab's fields. */
+.dlg-settings {
+  display: grid;
+  grid-template-columns: 192px minmax(0, 1fr);
+  height: 100%;
+}
+.dlg-settings:lang(zh) { grid-template-columns: 144px minmax(0, 1fr); }
+.dlg-settings > nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 16px 9px;
+  border-right: 1px solid var(--line);
+  background: var(--soft);
+  overflow: auto;
+  min-width: 0;
+}
+.dlg-settings [role="tab"] {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 0;
+  background: none;
+  color: var(--sub);
+  white-space: nowrap;
+  text-align: left;
+  cursor: pointer;
+}
+.dlg-settings [role="tab"]:hover { background: var(--hover); }
+.dlg-settings [role="tab"][aria-selected="true"] {
+  color: var(--accent);
+  background: var(--tint);
+  font-weight: 600;
+}
+.dlg-settings [role="tab"] svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.dlg-dot {
+  flex: 0 0 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-left: auto;
+  background: var(--error);
+}
+.dlg-settings > [role="tabpanel"] {
+  padding: 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+}
+.dlg-settings h3:not(:first-child) {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--rule);
+}
+.dlg-fields { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.dlg-fields + :is(button, p), .dlg-result, .dlg-level + ul { margin-top: 18px; }
+.dlg-row {
+  display: grid;
+  grid-template-columns: 39% minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  line-height: 1.4;
+}
+.dlg-row > span:first-child { color: var(--sub); }
+.dlg-row input:not([type="checkbox"]), .dlg-row select {
+  height: 32px;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  padding: 0 8px;
+  color: var(--primary);
+  background-color: var(--page);
+}
+.dlg-row input:not([type="checkbox"]) {
+  font-family: var(--mono);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.dlg-row select {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.dlg-row input[type="checkbox"] {
+  justify-self: start;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.dlg-toggle { cursor: pointer; }
+.dlg-toggle:has(:disabled) { color: var(--muted); cursor: default; }
+.dlg-mode {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+}
+.dlg-mode button {
+  min-height: 24px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--sub);
+  font-weight: 600;
+}
+.dlg-mode button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.dlg-level {
+  display: grid;
+  gap: 6px;
+  color: var(--sub);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.dlg-level meter {
+  width: 100%;
+  height: 8px;
+  border-radius: 4px;
+  border: 0;
+  background: var(--slot);
+  overflow: hidden;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.dlg-level meter::-webkit-meter-bar { border: 0; background: var(--slot); }
+.dlg-level meter::-webkit-meter-optimum-value { background: currentColor; }
+.dlg-level meter::-moz-meter-bar { background: currentColor; }
+.dlg .dlg-legend {
+  display: flex;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+  list-style: none;
+  padding: 0;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.dlg .dlg-legend li { display: flex; align-items: center; gap: 6px; margin: 0; }
+.dlg-legend li::before {
+  content: "";
+  height: 9px;
+  width: 9px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.dlg-local { color: var(--compare-local); }
+.dlg-external { color: var(--compare-external); }
+
+/* Selectable text lets operators copy version and license information. */
+.dlg-credits {
+  height: 100%;
+  padding: 20px 24px 24px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.dlg-credits h3 { margin: 20px 0 8px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.dlg-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  color: var(--sub);
+}
+.dlg-brand strong { font-size: 20px; color: var(--primary); }
+.dlg-brand .dlg-inline { justify-content: center; margin: 6px 0; }
+.dlg-credit { margin-bottom: 12px; }
+.dlg-credit .dlg-detail { margin-top: 4px; }
+.dlg-credits > p:first-child { margin-top: 0; }
+.dlg-notice { margin-top: 12px; white-space: pre-line; }
+
+@media (max-width: 555px) {
+  .dlg-settings { grid-template-columns: 152px minmax(0, 1fr); }
+  .dlg-settings:lang(zh) { grid-template-columns: 110px minmax(0, 1fr); }
+  .dlg-settings > nav { padding: 12px 6px; }
+  .dlg-settings [role="tab"] { font-size: 12px; gap: 5px; }
+  .dlg-settings [role="tab"] svg { display: none; }
+  .dlg-settings > [role="tabpanel"] { padding: 18px 16px; }
+  .dlg-row { gap: 6px; }
+}
+@media (max-height: 370px) {
+  .dlg-settings [role="tab"] { min-height: 31px; padding-block: 4px; }
+}

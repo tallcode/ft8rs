@@ -51,6 +51,8 @@ fn grid4_is_structural_but_extraction_excludes_the_rr73_ack() {
 fn new_target_does_not_inherit_the_previous_grid() {
     let mut call = "W1AW".to_string();
     let mut grid = "FN31".to_string();
+    fill_target_context(&mut call, &mut grid, &norm_tokens("CQ AB1?C EN82"));
+    assert_eq!((call.as_str(), grid.as_str()), ("W1AW", "FN31"));
     fill_target_context(&mut call, &mut grid, &norm_tokens("K1ABC W1AW RR73"));
     assert_eq!(grid, "FN31");
     fill_target_context(&mut call, &mut grid, &norm_tokens("K1ABC F5BZB RR73"));

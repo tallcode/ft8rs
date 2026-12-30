@@ -70,17 +70,22 @@ improvements ported here are credited to its authors.
 Other open-source components
 ================================================================================
 
-ft8.rs also links the following third-party Rust crates, used under their own
-(permissive) licenses; see each crate for its terms:
+ft8.rs also uses these open-source components under their respective licenses.
 
     RustFFT          fast Fourier transform engine
     RTen             local ONNX graph loading, tensors and CPU inference
     sha2             local model integrity checks
     libm             error function for FT4 signal subtraction
-    egui / eframe    graphical user interface
+    Tauri            desktop shell and WebView integration
+    Preact           user interface and hooks (MIT)
+    htm              interface templates (Apache-2.0)
     cpal             cross-platform audio capture
-    image            icon/logo decoding
+    image            Windows icon generation
     muda             native menu bar
+
+The GUI includes Preact and htm license texts in its embedded vendor directory.
+The source files are crates/ft8rs-gui/ui/vendor/preact.LICENSE.txt and
+crates/ft8rs-gui/ui/vendor/htm.LICENSE.txt.
 
 This NOTICE file is informational; the governing terms are those of version 3
 of the GNU General Public License in the LICENSE file.

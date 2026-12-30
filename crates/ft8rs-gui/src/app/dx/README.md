@@ -1,9 +1,11 @@
 # DX reception view in ft8.rs
 
-The [application event loop](../../app.rs) consumes DX updates in its background
-logic pass. The [display model](../dx.rs) owns one monitoring target and operator.
-The [DX view](view.rs) supplies that model to the [shared decode table](../decode_table.rs).
-Other profiles supply the ordinary receive log to the same table.
+The [application controller](../../app.rs) consumes receiver events in Rust.
+The [display model](../dx.rs) owns one monitoring target and operator.
+The [DX projection](view.rs) supplies that model to the [shared table
+bridge](../decode_table.rs). Other profiles supply the ordinary receive log.
+The [WebView renderer](../../../ui/table.js) owns the virtual list, scrolling,
+wrapping and [styles](../../../ui/table.css) for both views.
 
 ## Event boundaries
 
@@ -39,14 +41,21 @@ These tolerances affect presentation only.
 
 ## Rendering and interaction
 
-The shared table owns the header, slot and band dividers, row metrics, scrolling,
-callsign highlighting and hit testing. DX supplies a wrapped line index and a
-single icon under **Confidence** for each message. The same icons appear in
-the history. Trace rows hide all measurements and message text. Source suffixes
-remain separate from the received text. Both addressed fields of a compound FT8
-reply can highlight the local callsign in yellow. Leave the target unhighlighted
-in DX because the view already selects the sender. Double-click a formal row to
-load the target and receive frequency. Right-click a row to clear the display.
+Each incremental patch drops evicted messages, keeps the unchanged prefix
+and replaces the affected slots. A label on the new first row restores the
+divider after a partial slot eviction. A metadata-only update can advance the
+history without resending a message. The controller sends a full snapshot on
+connection or when switching logs. Input actions include the snapshot revision
+and Rust looks up the selected row in its own visible log.
+
+DX supplies a single icon under **Confidence** for each message. The same
+icons appear in the history. The projection removes all measurements, text and
+source from trace rows. Source suffixes remain separate from the received
+text. Both addressed fields of a compound FT8 reply can highlight the local
+callsign. Leave the target unhighlighted in DX because the view already
+selects the sender. Double-click a formal row to load the target and receive
+frequency. Click a tracked frequency to select RX. Right-click the log to
+clear the display.
 
 The history uses filled, half-filled, hollow and dashed circles for formal,
 weak, trace and absent rounds. At widths up to 726 logical pixels the history
@@ -54,5 +63,6 @@ moves below the log. Both areas scroll independently. The log virtualizes
 wrapped lines and preserves the source suffix beside the final message field.
 
 The [model tests](tests.rs) cover the three-round history, upgrades, silence,
-target changes and UTC midnight. Rendering tests alongside the renderer check
-both layouts, role highlighting, column alignment and wrapped messages.
+target changes and UTC midnight. Tests alongside the projection check field
+redaction and incremental updates. The [WebView tests](../../../ui/table.test.mjs)
+cover callsign roles, wrapping and virtual scrolling at the retention limit.

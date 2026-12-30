@@ -61,8 +61,11 @@ cargo build --release -p ft8rs-cli
 target/release/ft8rs-cli --help
 ```
 
-On Windows the executables have an `.exe` suffix. Linux CLI builds need ALSA
-headers and `pkg-config` (`libasound2-dev` and `pkg-config` on Debian/Ubuntu).
+On Windows the executables have an `.exe` suffix. The Tauri 2 GUI uses the
+Microsoft Edge WebView2 Runtime on Windows, system WebKit on macOS and
+WebKitGTK 4.1 on Linux. Cargo embeds the interface, so building and running
+the GUI requires no Node.js installation. Linux CLI builds need ALSA headers
+and `pkg-config` (`libasound2-dev` and `pkg-config` on Debian/Ubuntu).
 The repository's Windows/Linux x86-64 target configuration requires x86-64-v3.
 See [build and development](docs/DEVELOPMENT.md) for the workspace, the optional
 FFTW backend, GUI development and macOS app packaging.
@@ -204,8 +207,8 @@ decoder.decode_with_callback(slot, audio, |batch| {
 ## ft8.rs graphical live monitor
 
 1. Open **Settings → Audio**, select the receiver's audio input and channel.
-2. Select **FT8** or **FT4** and a profile in **Settings → Decode** or the
-   **Mode** and **Profile** menus.
+2. Select **FT8** or **FT4** and a profile in the top toolbar or in
+   **Settings → Decode**.
 3. Fill in **My Station** under **Settings → General** if needed. DX also
    requires the target **Callsign** in the main window.
 4. Press the play button to monitor; press stop to finish. Capture is aligned
@@ -213,18 +216,14 @@ decoder.decode_with_callback(slot, audio, |batch| {
 
 ![The ft8.rs main window lists decoded messages with their UTC time, signal strength, time offset and frequency.](site/gui-screenshot.png)
 
-*ft8.rs running in Hybrid mode on Windows.*
+*Hybrid mode on Windows in an earlier release of ft8.rs.*
 
-The interface defaults to **Automatic (System)**: Chinese for a Chinese system
-language, English otherwise. Switch instantly through **Language** in the menu
-or **Settings → General → Language**; the choice is saved. Menus, settings and
-the bottom controls are translated; WSJT-X standard decode columns/messages
-and the contents of About retain their original text. Latin and Chinese system
-fonts are selected separately by family name through Fontique, which handles
-platform discovery and font matching. Each OS has two named Chinese sans-serif
-candidates followed by the system sans-serif fallback. Serif faces identified by
-OpenType metadata are rejected, and glyphs are validated before use. If no Chinese
-font works, the GUI shows English with a notice. No additional fonts are bundled.
+The interface uses a light theme and the system's fonts. **Automatic (System)**
+selects Chinese for a Chinese system language and English otherwise. Switch
+languages in **Settings → General → Language** or the macOS **Language** menu.
+The application saves your choice. WSJT-X decode columns and messages keep
+their standard format. **Settings**, **About** and the **WSJT-X copyright
+notice** each open in a separate native window on demand.
 
 The GUI runs one instance per user; launching it again restores the existing
 window. Private decode worker processes remain independent.

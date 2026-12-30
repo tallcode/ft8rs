@@ -160,10 +160,12 @@ class PackageReleaseTests(unittest.TestCase):
                 self.assertIn("DX requires FT8", readme)
                 if platform == "windows":
                     self.assertIn("Double-click ft8rs.exe", readme)
+                    self.assertIn("WebView2 Runtime", readme)
                     self.assertIn(r".\ft8rs-cli.exe monitor", readme)
                 else:
                     self.assertIn("./ft8rs-cli monitor", readme)
                     self.assertNotIn("ft8rs.exe", readme)
+                    self.assertNotIn("WebView2", readme)
                 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
                 self.assertEqual(Path(str(archive) + ".sha256").read_text(), f"{digest}  {archive.name}\n")
 

@@ -78,7 +78,7 @@ fn has_screener(main: &Path) -> bool {
 }
 
 pub(super) fn legacy_path() -> PathBuf {
-    eframe::storage_dir(crate::APP_ID)
+    crate::storage::storage_dir(crate::APP_ID)
         .unwrap_or_default()
         .join("models")
         .join(MAIN.name)
@@ -90,7 +90,7 @@ fn directories() -> impl Iterator<Item = PathBuf> {
         .and_then(|p| p.parent().map(Path::to_owned));
     program
         .into_iter()
-        .chain(eframe::storage_dir(crate::APP_ID))
+        .chain(crate::storage::storage_dir(crate::APP_ID))
         .map(|p| p.join("models/ft8-nn/v5"))
 }
 

@@ -1,0 +1,29 @@
+{
+  "productName": "ft8.rs",
+  "identifier": "io.github.tallcode.ft8rs",
+  "build": {"frontendDist":"ui"},
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "label":"main","title":"ft8.rs","width":820,"height":760,
+      "minWidth":480,"minHeight":440,"center":true,
+      "titleBarStyle":"Overlay","hiddenTitle":true,
+      "trafficLightPosition":{"x":14,"y":26},
+      "create":false,"visible":false,"theme":"Light"
+    }],
+    "security": {
+      "capabilities": [
+        {
+          "identifier":"main-toolbar","windows":["main"],
+          "permissions":["core:window:allow-start-dragging","core:window:allow-internal-toggle-maximize"]
+        },
+        {
+          "identifier":"windows-controls","platforms":["windows"],"windows":["main"],
+          "permissions":["core:window:allow-close","core:window:allow-minimize"]
+        }
+      ],
+      "csp":"default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'"
+    }
+  },
+  "bundle":{"active":false, "icon":["assets/ft8rs.png"]}
+}

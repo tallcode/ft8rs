@@ -1,0 +1,13 @@
+{
+  "name": "ft8rs-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "vendor": "node vendor.mjs",
+    "test": "node --test ui-tests/*.test.mjs"
+  },
+  "dependencies": {
+    "htm": "3.1.1",
+    "preact": "10.27.2"
+  }
+}

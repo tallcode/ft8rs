@@ -81,11 +81,13 @@ pub const ATTRIBUTIONS: &[Attribution] = &[
     },
 ];
 
-/// Other (permissively licensed) third-party crates, credited for goodwill.
+/// Other third-party libraries used by the application.
 pub const LIBRARIES: &[(&str, &str)] = &[
     ("RustFFT", "FFT engine"),
     ("libm", "error function for FT4 signal subtraction"),
-    ("egui / eframe", "user interface"),
+    ("Tauri", "desktop application and native menus"),
+    ("Preact", "user interface"),
+    ("htm", "interface templates"),
     ("cpal", "audio capture"),
 ];
 

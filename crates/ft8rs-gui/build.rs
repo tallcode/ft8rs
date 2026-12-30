@@ -1,30 +1,21 @@
 fn main() {
     ft8rs_build::emit_version();
     #[cfg(windows)]
-    embed_windows_icon();
+    let attrs = tauri_build::Attributes::new()
+        .windows_attributes(tauri_build::WindowsAttributes::new().window_icon_path(windows_icon()));
+    #[cfg(not(windows))]
+    let attrs = tauri_build::Attributes::new();
+    tauri_build::try_build(attrs).expect("build ft8.rs application resources");
 }
 
-/// Embed the app icon into the Windows executable so it shows in Explorer and
-/// the taskbar pin. The multi-size `.ico` is generated from `assets/ft8rs.png`
-/// at build time (no binary committed). Best-effort: a failure only warns, so a
-/// build environment without the resource compiler still succeeds.
+// Supply Tauri's resource compiler with the multi-resolution product icon.
 #[cfg(windows)]
-fn embed_windows_icon() {
-    use std::fs::File;
+fn windows_icon() -> std::path::PathBuf {
     use std::path::PathBuf;
-
     println!("cargo:rerun-if-changed=assets/ft8rs.png");
-    let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    let png_path = PathBuf::from(&manifest).join("assets/ft8rs.png");
-    let Ok(png) = std::fs::read(&png_path) else {
-        println!("cargo:warning=ft8rs.png not found; skipping Windows icon embed");
-        return;
-    };
-    let Ok(decoded) = image::load_from_memory(&png) else {
-        return;
-    };
-    let rgba = decoded.to_rgba8();
-
+    let rgba = image::open("assets/ft8rs.png")
+        .expect("read application icon")
+        .to_rgba8();
     let mut dir = ico::IconDir::new(ico::ResourceType::Icon);
     for size in [16u32, 24, 32, 48, 64, 128, 256] {
         let resized =
@@ -36,18 +27,7 @@ fn embed_windows_icon() {
     }
 
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("ft8rs.ico");
-    let Ok(file) = File::create(&out) else {
-        return;
-    };
-    if dir.write(file).is_err() {
-        return;
-    }
-
-    let mut res = winresource::WindowsResource::new();
-    res.set_icon(out.to_str().unwrap());
-    res.set("ProductName", "ft8.rs");
-    res.set("FileDescription", "ft8.rs FT8 decoder");
-    if let Err(err) = res.compile() {
-        println!("cargo:warning=failed to embed Windows icon: {err}");
-    }
+    dir.write(std::fs::File::create(&out).expect("create icon"))
+        .expect("write icon");
+    out
 }

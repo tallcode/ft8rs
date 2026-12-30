@@ -1,0 +1,54 @@
+/* All color decisions live here. Components consume roles, never a palette. */
+:root {
+  color-scheme: light;
+  --page: #ffffff;
+  --soft: #f6f8fa;
+  --slot: #e9eef2;
+  --hover: #edf4f7;
+  --line: #dce3e8;
+  --rule: #e7edf1;
+  --primary: #1c2939;
+  --body: #263441;
+  --sub: #526779;
+  --muted: #6d8194;
+  --accent: #006f61;
+  --accent-fg: #ffffff;
+  --tint: #e7f4ef;
+  --focus: var(--accent);
+  --success: #087555;
+  --warning: #996100;
+  --error: #aa2e20;
+  --error-bg: #fff1eb;
+  --backdrop: rgb(19 33 47 / 28%);
+  --shadow: 0 8px 40px rgb(23 42 58 / 18%);
+
+  /* Window controls */
+  --caption-fg: var(--primary);
+  --caption-inactive: var(--muted);
+  --caption-hover: rgb(0 0 0 / 8%);
+  --caption-pressed: rgb(0 0 0 / 14%);
+  --caption-close-hover: #c42b1c;
+  --caption-close-pressed: #a62418;
+  --caption-close-fg: #ffffff;
+
+  /* Receiver controls */
+  --start-monitor: var(--accent);
+  --receiver-aligning: #b56b00;
+  --receiver-live: #128248;
+  --receiver-idle: var(--muted);
+  --receiver-symbol: var(--accent-fg);
+  /* Decode log */
+  --compare-local: #881337;
+  --compare-external: #0c4a6e;
+  --own: #ffdf4a;
+  --own-fg: #151a1e;
+  --target: #dc2626;
+  --target-fg: #ffffff;
+  --formal: #078063;
+  --weak: #af7000;
+  --trace: #ce5617;
+  --empty: #8191a0;
+
+  --mono: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif;
+}

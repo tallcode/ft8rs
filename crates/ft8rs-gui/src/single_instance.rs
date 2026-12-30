@@ -12,42 +12,60 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use eframe::egui;
+use tauri::WebviewWindow;
 
 const ENDPOINT: &str = "gui-instance.endpoint";
 const TIMEOUT: Duration = Duration::from_millis(100);
 
+type Wake = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Default)]
-pub struct Activation {
-    requested: AtomicBool,
-    context: Mutex<Option<egui::Context>>,
+struct ActivationState {
+    pending: bool,
+    wake: Option<Wake>,
 }
 
+#[derive(Default)]
+pub struct Activation(Mutex<ActivationState>);
+
 impl Activation {
-    pub fn attach(&self, context: &egui::Context) {
-        *self.context.lock().unwrap() = Some(context.clone());
-        if self.requested.load(Ordering::Acquire) {
-            self.request();
+    pub fn attach(&self, window: &WebviewWindow) {
+        let window = window.clone();
+        self.install(Arc::new(move || {
+            // Never make the UDP listener wait on the event loop. On shutdown
+            // the event loop may itself be joining the listener.
+            let main = window.clone();
+            if let Err(err) = window.run_on_main_thread(move || {
+                let _ = main.show();
+                let _ = main.unminimize();
+                let _ = main.set_focus();
+            }) {
+                log::warn!("Cannot activate the main window: {err}");
+            }
+        }));
+    }
+
+    fn install(&self, wake: Wake) {
+        let pending = {
+            let mut state = self.0.lock().unwrap();
+            state.wake = Some(wake.clone());
+            std::mem::take(&mut state.pending)
+        };
+        if pending {
+            wake();
         }
     }
 
     fn request(&self) {
-        self.requested.store(true, Ordering::Release);
-        if let Some(context) = self.context.lock().unwrap().clone() {
-            // Wake and restore even when the root viewport was minimized.
-            context
-                .send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Visible(true));
-            context.send_viewport_cmd_to(
-                egui::ViewportId::ROOT,
-                egui::ViewportCommand::Minimized(false),
-            );
-            context.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
-            context.request_repaint_of(egui::ViewportId::ROOT);
-        }
-    }
-
-    pub fn take_request(&self) -> bool {
-        self.requested.swap(false, Ordering::AcqRel)
+        let wake = {
+            let mut state = self.0.lock().unwrap();
+            let Some(wake) = state.wake.clone() else {
+                state.pending = true;
+                return;
+            };
+            wake
+        };
+        wake();
     }
 }
 
@@ -76,7 +94,7 @@ impl Drop for PrimaryInstance {
 }
 
 pub fn acquire() -> io::Result<Startup> {
-    let directory = eframe::storage_dir(crate::APP_ID)
+    let directory = crate::storage::storage_dir(crate::APP_ID)
         .ok_or_else(|| io::Error::other("Cannot locate the ft8.rs user data directory"))?;
     acquire_in(&directory)
 }
@@ -266,7 +284,7 @@ mod tests {
         assert_eq!(result(&mut secondary), "INSTANCE:SECONDARY");
         assert!(secondary.wait().unwrap().success());
         assert!(
-            primary.activation.take_request(),
+            primary.activation.0.lock().unwrap().pending,
             "secondary must request focus"
         );
         drop(primary);
@@ -306,20 +324,21 @@ mod tests {
     }
 
     #[test]
-    fn activation_before_graphics_start_is_delivered_when_context_attaches() {
-        let activation = Activation::default();
+    fn early_requests_coalesce_and_each_later_request_wakes_without_holding_the_lock() {
+        let activation = Arc::new(Activation::default());
         activation.request();
-        let context = egui::Context::default();
-        activation.attach(&context);
-        assert!(activation.take_request());
-        assert!(!activation.take_request());
-        let output = context.run_ui(egui::RawInput::default(), |_| {});
-        let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
-        assert!(commands
-            .iter()
-            .any(|command| matches!(command, egui::ViewportCommand::Minimized(false))));
-        assert!(commands
-            .iter()
-            .any(|command| matches!(command, egui::ViewportCommand::Focus)));
+        activation.request();
+        let weak = Arc::downgrade(&activation);
+        let (tx, rx) = std::sync::mpsc::channel();
+        activation.install(Arc::new(move || {
+            assert!(weak.upgrade().unwrap().0.try_lock().is_ok());
+            tx.send(()).unwrap();
+        }));
+        assert!(rx.try_recv().is_ok());
+        assert!(rx.try_recv().is_err());
+        activation.request();
+        assert!(rx.try_recv().is_ok());
+        activation.request();
+        assert!(rx.try_recv().is_ok());
     }
 }

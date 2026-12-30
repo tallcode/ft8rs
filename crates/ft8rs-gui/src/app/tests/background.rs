@@ -1,84 +1,18 @@
-//! Exercise the real App::logic hook with no UI passes, as eframe does for
-//! minimized/occluded windows. No audio device, socket, or native menu is opened.
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use eframe::App;
-
+//! The presentation thread must drain its mailboxes without any WebView.
 use super::super::*;
 use crate::wsjtx_udp::{ExternalDecode, UdpIn};
-
+use std::sync::mpsc;
+use std::time::{SystemTime, UNIX_EPOCH};
 fn headless_app() -> Ft8rsApp {
     let mut preferences = Preferences::load(None);
     preferences.language = Language::English;
-    let menu_synced = (
-        preferences.profile,
-        preferences.language,
-        Locale::English,
-        preferences.mode,
-    );
-    Ft8rsApp {
-        debug_info: DebugInfo::new(Arc::new(Recorder::default())),
-        debug_result: None,
-        engine: EngineHandle::spawn(),
-        clock_sync: None,
-        clock_status: None,
-        clock_segment: 0,
-        clock_boundary: None,
-        activation: Arc::default(),
-        main_focus: DialogFocus::default(),
-        preferences,
-        locale: Locale::English,
-        requested_locale: Locale::English,
-        font_support: FontSupport { chinese: false },
-        locale_checked_at: Instant::now(),
-        devices: Vec::new(),
-        input_peak: None,
-        capture_xruns: 0,
-        monitor: MonitorRun {
-            id: 0,
-            status: EngineStatus::Idle,
-            submitted_state: None,
-        },
-        decode_log: DecodeLog::default(),
-        error: None,
-        dx: None,
-        pending_confirm: None,
-        settings_open: false,
-        settings_focus: DialogFocus::default(),
-        about_focus: DialogFocus::default(),
-        copyright_focus: DialogFocus::default(),
-        about_open: false,
-        copyright_open: false,
-        tab: SettingsTab::General,
-        update_check: Default::default(),
-        nn_download: Default::default(),
-        menu_events: mpsc::channel().1,
-        native_menu: NativeMenu::default(),
-        menu_synced,
-        styled_theme: egui::Theme::Dark,
-        last_title: String::new(),
-        logo: None,
-        udp_in: None,
-        udp_in_dirty: false,
-        current_band: CurrentBand::default(),
-    }
+    let mut app = Ft8rsApp::new(preferences, Arc::new(Recorder::default()));
+    app.udp_in_dirty = false;
+    app
 }
 
 #[test]
-fn hidden_window_keeps_receiving_and_scheduling_without_ui_passes() {
-    let ctx = egui::Context::default();
-    let scheduled = Arc::new(AtomicBool::new(false));
-    ctx.set_request_repaint_callback({
-        let scheduled = Arc::clone(&scheduled);
-        move |info| {
-            if info.delay <= Duration::from_millis(150) {
-                scheduled.store(true, Ordering::Relaxed);
-            }
-        }
-    });
-    let mut frame = eframe::Frame::_new_kittest();
+fn hidden_window_keeps_receiving_without_any_frontend() {
     let mut app = headless_app();
     let (udp, sender) = UdpIn::test_mailbox();
     app.udp_in = Some(udp);
@@ -111,16 +45,8 @@ fn hidden_window_keeps_receiving_and_scheduling_without_ui_passes() {
                 .expect("hidden-window reception must not fill the mailbox");
         }
         let expected = ((tick as usize + 1) * PER_TICK).min(RETAINED);
-        let mut input = egui::RawInput::default();
-        let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
-        viewport.minimized = Some(tick < TICKS / 2);
-        viewport.occluded = Some(tick >= TICKS / 2);
-        // The 2 ms cooperative budget may need more than one tick on a loaded
-        // machine. Every logic-only tick must still request its successor.
         for attempt in 0..100 {
-            scheduled.store(false, Ordering::Relaxed);
-            let _ = ctx.run_logic(&input, |ctx| app.logic(ctx, &mut frame));
-            assert!(scheduled.load(Ordering::Relaxed), "background wakeup lost");
+            app.tick();
             let rows = app.decode_log.display().0;
             if rows.len() == expected
                 && rows
@@ -139,26 +65,17 @@ fn hidden_window_keeps_receiving_and_scheduling_without_ui_passes() {
     assert_eq!(rows.first().unwrap().slot.utc_slot, current_slot - 200);
     assert_eq!(rows.last().unwrap().slot.utc_slot, current_slot - 1);
 
-    // Restoring the window paints the existing log without replaying the feed.
-    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-        app.logic(ui.ctx(), &mut frame);
-        app.ui(ui, &mut frame);
-    });
+    // A reconnected window receives the entire retained history once.
+    let patch = app.table_update(true).unwrap();
+    assert_eq!(patch["patch"]["rows"].as_array().unwrap().len(), RETAINED);
+    assert!(app.table_update(false).is_none());
     assert_eq!(app.decode_log.display().0.len(), RETAINED);
     assert!(app.error.is_none());
 }
 
 #[test]
 fn hidden_window_processes_engine_and_clock_worker_updates() {
-    let ctx = egui::Context::default();
     let mut app = headless_app();
-    let mut frame = eframe::Frame::_new_kittest();
-    let mut input = egui::RawInput::default();
-    input
-        .viewports
-        .get_mut(&egui::ViewportId::ROOT)
-        .unwrap()
-        .minimized = Some(true);
     let (updates, receiver) = mpsc::channel();
     app.clock_sync = Some(receiver);
     updates
@@ -176,7 +93,7 @@ fn hidden_window_processes_engine_and_clock_worker_updates() {
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
-        let _ = ctx.run_logic(&input, |ctx| app.logic(ctx, &mut frame));
+        app.tick();
         if app.clock_segment == 1 && app.clock_sync.is_none() {
             break;
         }
@@ -194,9 +111,6 @@ fn hidden_window_processes_engine_and_clock_worker_updates() {
 #[test]
 fn mode_menu_updates_title_and_blocks_ft4_dx() {
     let mut app = headless_app();
-    let ctx = egui::Context::default();
-    let (tx, rx) = mpsc::channel();
-    app.menu_events = rx;
     for (id, mode, profile) in [
         (
             "profile:hybrid",
@@ -215,90 +129,79 @@ fn mode_menu_updates_title_and_blocks_ft4_dx() {
         ),
         ("mode:FT4", ft8rs::DecodeMode::Ft4, DecodeProfile::Hybrid),
     ] {
-        tx.send(muda::MenuEvent { id: id.into() }).unwrap();
-        app.pump_menu();
-        app.sync_title(&ctx);
+        app.menu_action(id);
         assert_eq!(app.preferences.mode, mode);
         assert_eq!(app.preferences.profile, profile);
-        assert!(app.last_title.contains(mode.as_str()));
-        assert_eq!(app.menu_synced.0, profile);
-        assert_eq!(app.menu_synced.3, mode);
+        assert!(app.title().contains(mode.as_str()));
+        assert_eq!(app.snapshot("main")["prefs"]["profile"], profile.as_str());
     }
 }
 
 #[test]
-fn decode_settings_manage_models_without_exposing_a_path() {
-    use nn_models::Status::{Invalid, MainOnly, Missing, Ready};
-
+fn callsign_edits_filter_characters_before_checking_for_a_target_change() {
     let mut app = headless_app();
-    app.tab = SettingsTab::Decode;
+    app.edit(&serde_json::json!({"mycall":" b#g5_@a中tßv! ", "hiscall":"<ea8/dl1abc/p>"}));
+    assert_eq!(app.preferences.mycall, "BG5ATV");
+    assert_eq!(app.preferences.hiscall, "EA8/DL1ABC/P");
+    app.preferences.hisgrid = "IL18".into();
+    app.edit(&serde_json::json!({"hiscall":"ea8/dl1abc/p!"}));
+    assert_eq!(app.preferences.hisgrid, "IL18");
+    app.edit(&serde_json::json!({"hiscall":"..?Ａ９", "mycall":""}));
+    assert!(app.preferences.hiscall.is_empty());
+    assert!(app.preferences.hisgrid.is_empty());
+    assert!(app.preferences.mycall.is_empty());
+}
+
+#[test]
+fn toolbar_debug_commands_follow_callsign_changes() {
+    let mut app = headless_app();
+    app.preferences.mycall = "K8VAR".into();
+    app.action("debug:collect", &serde_json::Value::Null);
+    assert!(!app.debug_info.active());
+    assert!(app.snapshot("main").get("developer").is_none());
+
+    app.preferences.mycall = "BG5ATV".into();
+    assert_eq!(app.snapshot("main")["developer"]["active"], false);
+    assert!(app.snapshot("settings").get("developer").is_none());
+    app.action("debug:collect", &serde_json::Value::Null);
+    let state = app.snapshot("main");
+    assert_eq!(state["developer"]["active"], true);
+    assert_eq!(state["developer"]["can_save"], false);
+    app.preferences.mycall = "BG5ATV/P".into();
+    app.sync_debug_access();
+    assert!(!app.debug_info.active());
+    assert!(app.snapshot("main").get("developer").is_none());
+}
+
+#[test]
+fn settings_and_about_have_separate_views_of_shared_state() {
+    let mut app = headless_app();
     app.preferences.nn_path = "never-show-a-file-path.onnx".into();
-    let ctx = egui::Context::default();
-    apply_style(&ctx, egui::Theme::Light);
-    let mut render = |mode, profile, status, locale| {
-        app.preferences.mode = mode;
-        app.preferences.profile = profile;
-        app.preferences.nn_status = Some(status);
-        app.locale = locale;
-        let draw = |app: &mut Ft8rsApp| {
-            ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(320.0, 450.0),
-                    )),
-                    ..Default::default()
-                },
-                |ui| {
-                    app.settings_tab_ui(ui);
-                },
-            )
-        };
-        draw(&mut app);
-        let out = draw(&mut app);
-        let labels = out
-            .shapes
-            .iter()
-            .filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(!labels.contains(".onnx"));
-        assert!(!labels.contains("Recheck") && !labels.contains("重新检查"));
-        assert!(!app.nn_download.busy());
-        assert!(!app.preferences.hybrid_nn);
-        labels
-    };
-    use ft8rs::DecodeMode::{Ft4, Ft8};
-    use DecodeProfile::{Hybrid, Wsjtx};
-    for (status, label) in [
-        (Missing, "Download models"),
-        (Invalid, "Repair models"),
-        (MainOnly, "Repair models"),
-        (Ready, "ft8-nn v5 verified"),
+    app.tab = SettingsTab::Decode;
+    for status in [
+        nn_models::Status::Invalid,
+        nn_models::Status::Missing,
+        nn_models::Status::MainOnly,
+        nn_models::Status::Ready,
     ] {
-        let labels = render(Ft8, Hybrid, status, Locale::English);
-        assert!(labels.contains(label), "{labels}");
-        assert!(labels.contains("jasiek/ft8-nn"));
-        assert_eq!(
-            labels.contains("Screener missing or damaged"),
-            status == MainOnly
-        );
-        assert!(!labels.contains("NN model"));
+        app.preferences.nn_status = Some(status);
+        for page in ["main", "settings", "about", "copyright"] {
+            let snapshot = app.snapshot(page);
+            assert!(!snapshot.to_string().contains("never-show-a-file-path"));
+            assert_eq!(
+                snapshot.get("about").is_some(),
+                matches!(page, "about" | "copyright")
+            );
+            assert_eq!(snapshot.get("nn").is_some(), page == "settings");
+        }
     }
-    let missing = render(Ft8, Hybrid, Missing, Locale::Chinese);
-    assert!(missing.contains("下载模型"));
-    assert!(!missing.contains("尚未安装"));
-    for status in [Invalid, MainOnly] {
-        let labels = render(Ft8, Hybrid, status, Locale::Chinese);
-        assert!(labels.contains("修复模型"), "{labels}");
-        assert!(!labels.contains("下载模型"));
-        assert_eq!(labels.contains("筛选模型缺失或损坏"), status == MainOnly);
-    }
-    for (mode, profile) in [(Ft4, Hybrid), (Ft8, Wsjtx)] {
-        let labels = render(mode, profile, Missing, Locale::English);
-        assert!(!labels.contains("ft8-nn") && !labels.contains("Download models"));
-    }
+    app.edit(
+        &serde_json::json!({"language":"zh","mycall":"bg5xyz","hiscall":"3b8ff","hisgrid":"lg89"}),
+    );
+    assert_eq!(app.locale, Locale::Chinese);
+    assert_eq!(app.snapshot("settings")["prefs"]["mycall"], "BG5XYZ");
+    assert_eq!(app.snapshot("main")["prefs"]["hisgrid"], "LG89");
+    app.edit(&serde_json::json!({"hiscall":"4u1a"}));
+    assert_eq!(app.preferences.hisgrid, "");
+    assert!(!app.nn_download.busy());
 }
