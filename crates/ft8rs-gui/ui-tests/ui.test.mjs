@@ -32,8 +32,60 @@ test('components reference defined semantic color roles, all literals live in to
     if (!role.startsWith('--rx-'))
       assert.ok(tokens.includes(`${role}:`), role)
   }
-  assert.doesNotMatch(css + tokens, /prefers-color-scheme|color-scheme:\s*dark/)
+  assert.match(tokens, /:root\s*\{\s*color-scheme:\s*light/)
+  assert.match(tokens, /:root\[data-theme="dark"\]\s*\{\s*color-scheme:\s*dark/)
 })
+
+test('the shared window bridge follows the system only in automatic mode', async (t) => {
+  const systemDark = new EventTarget()
+  systemDark.matches = true
+  const root = { dataset: {} }
+  let channel
+  globalThis.document = { documentElement: root }
+  globalThis.window = {
+    __TAURI__: {
+      core: {
+        Channel: class {},
+        invoke(kind, args) {
+          if (kind === 'connect')
+            channel = args.onChange
+        },
+      },
+    },
+    dispatchEvent() {},
+    matchMedia(query) {
+      assert.equal(query, '(prefers-color-scheme: dark)')
+      return systemDark
+    },
+  }
+  t.after(() => {
+    delete globalThis.window
+    delete globalThis.document
+  })
+  const { connect } = await import('../ui/bridge.js')
+  assert.equal(root.dataset.theme, 'dark')
+  const rendered = []
+  await connect(() => rendered.push(root.dataset.theme))
+  const set = theme => channel.onmessage({
+    state: { theme },
+  })
+  const changeSystem = (dark) => {
+    systemDark.matches = dark
+    systemDark.dispatchEvent(new Event('change'))
+  }
+  set('dark')
+  changeSystem(false)
+  assert.equal(root.dataset.theme, 'dark')
+  set('light')
+  changeSystem(true)
+  assert.equal(root.dataset.theme, 'light')
+  set('auto')
+  assert.equal(root.dataset.theme, 'dark')
+  changeSystem(false)
+  channel.onmessage({ table: {} })
+  assert.deepEqual(rendered, ['dark', 'light', 'dark', 'light'])
+})
+
 test('the main window loads no settings, credits or remote assets', () => {
   assert.doesNotMatch(source('index.html') + source('main.js'), /dialogs\.(js|css)|https?:\/\//)
   for (const file of ['index.html', 'panel.html']) {

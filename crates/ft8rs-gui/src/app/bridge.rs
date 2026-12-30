@@ -73,6 +73,7 @@ fn run(
 ) {
     let handle = window.app_handle().clone();
     let prefs = Preferences::load(Some(&store.lock().unwrap()));
+    let mut last_theme = prefs.theme;
     let mut app = Ft8rsApp::new(prefs, recorder);
     let _ = app.engine.send(EngineCommand::RefreshDevices);
     let mut clients = HashMap::<String, Client>::new();
@@ -133,6 +134,7 @@ fn run(
                     last_menu = None;
                 }
                 Input::Quit => {
+                    app.auto_start_pending = false;
                     quit = true;
                     break;
                 }
@@ -151,6 +153,11 @@ fn run(
         }
         if quit {
             break;
+        }
+        let theme = app.preferences.theme;
+        if last_theme != theme {
+            handle.set_theme(theme.native());
+            last_theme = theme;
         }
         if let Some(panel) = app.dialog.take() {
             open_panel(&handle, panel, app.locale);
@@ -193,7 +200,13 @@ fn run(
                 return true;
             }
             let reset = client.last.is_none();
-            if !reset && matches!(label.as_str(), "copyright" | "about") {
+            // Static credits only need a new snapshot when their appearance changes.
+            if matches!(label.as_str(), "copyright" | "about")
+                && client
+                    .last
+                    .as_ref()
+                    .is_some_and(|s| s["theme"] == theme.as_str())
+            {
                 return true;
             }
             let table = if label == "main" {
@@ -257,14 +270,13 @@ fn open_panel(handle: &AppHandle, label: &'static str, locale: Locale) {
             return;
         }
         let (title, w, h, min_w, min_h) = match label {
-            "settings" => (locale.text("Settings"), 620., 476., 460., 360.),
+            "settings" => (locale.text("Settings"), 620., 520., 460., 360.),
             "about" => ("About ft8.rs", 470., 535., 360., 320.),
             "copyright" => ("WSJT-X Copyright Notice", 475., 275., 340., 230.),
             _ => return,
         };
         let window = WebviewWindowBuilder::new(&app, label, WebviewUrl::App("panel.html".into()))
             .title(title)
-            .theme(Some(tauri::Theme::Light))
             .inner_size(w, h)
             .min_inner_size(min_w, min_h)
             .maximizable(false)

@@ -5,10 +5,9 @@ use serde_json::{json, Value};
 
 impl Ft8rsApp {
     pub(super) fn snapshot(&self, page: &str) -> Value {
-        let zh = self.locale == Locale::Chinese;
-        match page {
-            "main" => self.main_snapshot(zh),
-            "settings" => self.settings_snapshot(zh),
+        let mut data = match page {
+            "main" => self.main_snapshot(),
+            "settings" => self.settings_snapshot(),
             "about" => {
                 use ft8rs::about::*;
                 let credits = ATTRIBUTIONS
@@ -20,7 +19,7 @@ impl Ft8rsApp {
                         })
                     })
                     .collect::<Vec<_>>();
-                json!({"dialog": page, "zh": zh, "about": {
+                json!({"dialog": page, "about": {
                     "version": env!("FT8RS_VERSION"), "fft": ft8rs::fft_engine_name(),
                     "copyright": COPYRIGHT, "license": LICENSE,
                     "warranty": WARRANTY_NOTICE, "license_url": LICENSE_URL,
@@ -28,11 +27,14 @@ impl Ft8rsApp {
                 }})
             }
             "copyright" => json!({
-                "dialog": page, "zh": zh,
+                "dialog": page,
                 "about": {"notice": ft8rs::about::WSJTX_COPYRIGHT_NOTICE},
             }),
-            _ => Value::Null,
-        }
+            _ => return Value::Null,
+        };
+        data["zh"] = json!(self.locale == Locale::Chinese);
+        data["theme"] = json!(self.preferences.theme.as_str());
+        data
     }
 
     fn monitor_status(&self) -> &'static str {
@@ -44,16 +46,17 @@ impl Ft8rsApp {
         }
     }
 
-    fn main_snapshot(&self, zh: bool) -> Value {
+    fn main_snapshot(&self) -> Value {
         let p = &self.preferences;
         let mut data = json!({
-            "zh": zh, "status": self.monitor_status(),
+            "status": self.monitor_status(),
             "platform": std::env::consts::OS, "fullscreen": self.fullscreen,
             "pending_confirm": self.pending_confirm.is_some(),
             "error": self.error.as_deref().map(|e| self.locale.text(e)),
             "prefs": {
                 "mycall": p.mycall, "hiscall": p.hiscall, "hisgrid": p.hisgrid,
                 "nfqso": p.nfqso, "mode": p.mode.as_str(), "profile": p.profile.as_str(),
+                "dx_needs_call": p.live_dx_needs_call(self.is_monitoring()),
             },
         });
         if let EngineStatus::Error(reason) = &self.monitor.status {
@@ -75,16 +78,18 @@ impl Ft8rsApp {
         data
     }
 
-    fn settings_snapshot(&self, zh: bool) -> Value {
+    fn settings_snapshot(&self) -> Value {
         let p = &self.preferences;
         let latest = self.update_check.latest();
         let mut data = json!({
-            "zh": zh, "dialog": "settings", "pending_confirm": self.pending_confirm.is_some(),
+            "dialog": "settings", "pending_confirm": self.pending_confirm.is_some(),
             "tab": format!("{:?}", self.tab).to_ascii_lowercase(),
             "validation": p.settings_validation_error(self.tab).map(|e| self.locale.text(&e).to_owned()),
             "prefs": {
                 "mycall": p.mycall, "mygrid": p.mygrid, "language": p.language.as_str(),
+                "theme": p.theme.as_str(), "auto_start_monitor": p.auto_start_monitor,
                 "mode": p.mode.as_str(), "profile": p.profile.as_str(),
+                "dx_needs_call": p.live_dx_needs_call(self.is_monitoring()),
                 "nfa": p.nfa, "nfb": p.nfb, "swl": p.swl,
                 "hybrid_experiment": p.hybrid_experiment, "hybrid_nn": p.hybrid_nn,
                 "hybrid_callsign_filter": p.hybrid_callsign_filter,

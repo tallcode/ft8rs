@@ -2,21 +2,19 @@
 html, body, #app { width:100%; height:100%; margin:0; padding:0; overflow:hidden; }
 body { font:13px/1.4 var(--ui); color:var(--body); background:var(--page); -webkit-user-select:none; user-select:none; }
 [hidden] { display:none !important; }
-input, button, select {
+input, button {
   font:inherit; color:inherit; border:1px solid var(--line); border-radius:6px;
   background:var(--page); padding:5px 8px; min-width:0; accent-color:var(--accent);
 }
 input { -webkit-user-select:text; user-select:text; }
-button, select { cursor:pointer; }
-:is(button,select,input):disabled { cursor:default; opacity:.48; }
+button { cursor:pointer; }
+:is(button,input):disabled { cursor:default; opacity:.48; }
 button:hover:not(:disabled) { background-color:var(--hover); }
 button.primary { border-color:transparent; background:var(--accent); color:var(--accent-fg); font-weight:600; }
 button.primary:hover:not(:disabled) { background-color:var(--accent); filter:brightness(1.12); }
 :focus-visible { outline:1px solid var(--focus); outline-offset:1px; }
-input:not([type=checkbox]), .picker select { border-radius:5px; }
-input:not([type=checkbox]) { caret-color:var(--focus); }
-input:not([type=checkbox]):enabled:hover:not(:focus),
-.picker select:enabled:hover:not(:focus) { border-color:var(--field-hover); }
+input:not([type=checkbox]) { border-radius:5px; caret-color:var(--focus); }
+input:not([type=checkbox]):enabled:hover:not(:focus) { border-color:var(--field-hover); }
 input:not([type=checkbox]):focus {
   outline:none;
   border-bottom-color:var(--focus);
@@ -24,9 +22,14 @@ input:not([type=checkbox]):focus {
   border-bottom-right-radius:3px;
 }
 
-/* Keep the native select as the hit target and put the focus cue on its arrows. */
-.picker { position:relative; }
-.picker select { -webkit-appearance:none; appearance:none; outline:none; }
+/* Shared toolbar and settings pickers. */
+.picker-field { min-width:0; }
+button.picker {
+  position:relative; display:flex; align-items:center; justify-content:flex-start;
+  -webkit-appearance:none; appearance:none; text-align:left; color:var(--primary); background:var(--page);
+}
+button.picker > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+button.picker:hover { background:var(--hover); }
 .picker::before, .picker::after {
   content:""; position:absolute; top:50%; transform:translateY(-50%);
   right:6px; width:17px; height:20px; border-radius:4px;
@@ -37,18 +40,42 @@ input:not([type=checkbox]):focus {
   -webkit-mask:var(--picker-icon) center / 12px 16px no-repeat;
   mask:var(--picker-icon) center / 12px 16px no-repeat;
 }
-.picker:has(> select:enabled:hover)::before { background:var(--picker-hover); }
-.picker:has(> select:enabled:is(:focus-visible,:active,:open))::before { background:var(--focus); }
-.picker:has(> select:enabled:is(:focus-visible,:active,:open))::after { background:var(--accent-fg); }
-.picker:has(> select:disabled)::after { opacity:.48; }
-@supports not selector(:has(select)) {
-  .picker:focus-within::before { background:var(--focus); }
-  .picker:focus-within::after { background:var(--accent-fg); }
-}
+button.picker:hover::before { background:var(--picker-hover); }
+button.picker:is(:focus-visible,[aria-expanded=true])::before { background:var(--focus); }
+button.picker:is(:focus-visible,[aria-expanded=true])::after { background:var(--accent-fg); }
 @media (forced-colors:active) {
   input:not([type=checkbox]):focus, .picker:focus-within { outline:1px solid Highlight; }
   .picker::before { display:none; }
   .picker::after { forced-color-adjust:none; background:ButtonText !important; }
+}
+.picker-popup {
+  display:grid; gap:2px;
+  position:fixed; z-index:5; margin:0; padding:4px; width:max-content; max-width:calc(100vw - 12px);
+  border:1px solid var(--line); border-radius:9px; overflow:auto; overscroll-behavior:contain;
+  background:var(--page); color:var(--body); box-shadow:var(--shadow);
+  white-space:normal; font:13px/18px var(--ui);
+}
+.mode-picker + div.picker-popup { width:90px; }
+.picker-popup > * {
+  padding:7px 28px 7px 10px; overflow-wrap:anywhere; text-align:left;
+  position:relative; border-radius:5px; cursor:pointer;
+}
+.picker-popup dt { font-weight:600; }
+.picker-popup dd { margin:1px 0 0; color:var(--sub); font-size:12px; line-height:17px; }
+.picker-popup > :is([aria-selected=true],[aria-pressed=true])::after {
+  content:"✓"; position:absolute; top:50%; right:10px; transform:translateY(-50%);
+  color:var(--accent); font-weight:600;
+}
+.picker-popup > :is(.active[aria-disabled=false],[aria-pressed=true]) { background:var(--tint); color:var(--accent); }
+.picker-popup > :is([aria-disabled=false],button:enabled):hover { background:var(--hover); }
+.picker-popup > :is(.active[aria-disabled=false],[aria-pressed=true]):hover { background:color-mix(in srgb, var(--accent) 10%, var(--tint)); }
+.picker-popup > :is([aria-disabled=true],button:disabled) { color:var(--muted); cursor:default; opacity:1; }
+.picker-popup [aria-disabled=true] dd { color:inherit; }
+@media (max-height:400px) {
+  dl.picker-popup [role=option] { padding-block:2px; }
+}
+@media (forced-colors:active) {
+  .picker-popup .active, .picker-popup > :is([aria-disabled=false],button:enabled):hover { outline:1px solid Highlight; }
 }
 #startup-error { position:fixed; inset:12px; background:var(--error-bg); color:var(--error); padding:16px; white-space:pre-wrap; overflow:auto; z-index:10; user-select:text; }
 .loading { display:flex; height:100%; align-items:center; justify-content:center; color:var(--sub); background:var(--soft); }

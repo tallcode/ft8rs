@@ -1,11 +1,3 @@
-export const profiles = [
-  ['wsjtx', 'WSJT-X'],
-  ['wsjtx-plus', 'WSJT-X+'],
-  ['jtdx', 'JTDX'],
-  ['hybrid', 'Hybrid'],
-  ['dx', 'DX'],
-]
-
 export function clean(name, text) {
   if (name === 'hiscall' || name === 'mycall') {
     // Filter before case conversion so non-ASCII letters cannot expand into a call.

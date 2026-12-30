@@ -80,6 +80,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .setup(move |app| {
+            // Set the native appearance before creating the first WebView.
+            let store = storage::Store::open();
+            app.set_theme(app::ThemePreference::load(Some(&store)).native());
             let config = &app.config().app.windows[0];
             let builder = WebviewWindowBuilder::from_config(app, config)?;
             // macOS overlays its native traffic lights on the toolbar. On
@@ -94,7 +97,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     )
                 })
                 .build()?;
-            let store = storage::Store::open();
             store.restore_window(&window);
             let store = Arc::new(Mutex::new(store));
             activation.attach(&window);

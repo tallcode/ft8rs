@@ -12,6 +12,111 @@ fn headless_app() -> Ft8rsApp {
 }
 
 #[test]
+fn theme_defaults_to_auto_and_preserves_each_choice_across_windows_and_restarts() {
+    use crate::storage::Store;
+    use serde_json::json;
+
+    let mut store = Store::default();
+    let mut app = headless_app();
+    assert_eq!(app.snapshot("settings")["prefs"]["theme"], "auto");
+    assert_eq!(ThemePreference::load(Some(&store)).native(), None);
+    assert_eq!(Preferences::load(Some(&store)).theme.as_str(), "auto");
+    store.set_string("theme", "unknown".into());
+    assert_eq!(Preferences::load(Some(&store)).theme.as_str(), "auto");
+
+    // A display edit must leave the receiver and its notices untouched.
+    app.error = Some("receiver notice".into());
+    for theme in ["dark", "auto", "light"] {
+        app.edit(&json!({"theme": theme}));
+        for page in ["main", "settings", "about", "copyright"] {
+            assert_eq!(app.snapshot(page)["theme"], theme);
+        }
+        assert_eq!(app.snapshot("settings")["prefs"]["theme"], theme);
+        assert_eq!(app.error.as_deref(), Some("receiver notice"));
+        app.edit(&json!({"theme": "unknown"}));
+        assert_eq!(app.preferences.theme.as_str(), theme);
+        app.preferences.save(&mut store);
+        assert_eq!(Preferences::load(Some(&store)).theme.as_str(), theme);
+    }
+}
+
+#[test]
+fn auto_start_is_opt_in_and_runs_once_after_device_discovery() {
+    use crate::storage::Store;
+    use serde_json::json;
+
+    let mut store = Store::default();
+    // Exercise command submission without ever opening a real audio input.
+    store.set_string("device", "id:ft8rs-missing-test-input".into());
+    let launch = |store: &Store| {
+        Ft8rsApp::new(
+            Preferences::load(Some(store)),
+            Arc::new(Recorder::default()),
+        )
+    };
+    let mut app = launch(&store);
+    assert_eq!(
+        app.snapshot("settings")["prefs"]["auto_start_monitor"],
+        false
+    );
+    app.edit(&json!({"auto_start_monitor": true}));
+    app.devices_refreshed(vec![]);
+    assert_eq!(app.monitor.status, EngineStatus::Idle);
+    app.preferences.save(&mut store);
+
+    let mut app = launch(&store);
+    assert_eq!(
+        app.snapshot("settings")["prefs"]["auto_start_monitor"],
+        true
+    );
+    assert_eq!(app.monitor.status, EngineStatus::Idle);
+    app.devices_refreshed(vec![]);
+    assert_eq!(app.monitor.status, EngineStatus::Aligning);
+    let submitted = app.monitor.submitted_state.as_ref().unwrap();
+    assert_eq!(
+        submitted.device.as_deref(),
+        Some("id:ft8rs-missing-test-input")
+    );
+    app.action("monitor", &json!(null));
+    app.devices_refreshed(vec![]);
+    assert_eq!(app.monitor.status, EngineStatus::Idle);
+    assert!(app.preferences.auto_start_monitor);
+
+    app.edit(&json!({"auto_start_monitor": false}));
+    app.preferences.save(&mut store);
+    assert!(!Preferences::load(Some(&store)).auto_start_monitor);
+}
+
+#[test]
+fn auto_start_validates_once_and_respects_early_manual_actions() {
+    use serde_json::json;
+
+    let launch = || {
+        let mut prefs = Preferences::load(None);
+        prefs.auto_start_monitor = true;
+        prefs.nfa = "invalid".into();
+        Ft8rsApp::new(prefs, Arc::new(Recorder::default()))
+    };
+    let mut app = launch();
+    app.devices_refreshed(vec![]);
+    assert_eq!(app.dialog.take(), Some("settings"));
+    assert_eq!(app.tab, SettingsTab::Frequency);
+    app.devices_refreshed(vec![]);
+    assert!(app.dialog.is_none());
+
+    let mut app = launch();
+    app.action("monitor", &json!(null));
+    assert_eq!(app.dialog.take(), Some("settings"));
+    app.devices_refreshed(vec![]);
+    assert!(app.dialog.is_none());
+
+    let mut app = launch();
+    app.edit(&json!({"auto_start_monitor": false}));
+    app.devices_refreshed(vec![]);
+    assert!(app.dialog.is_none());
+}
+
+#[test]
 fn hidden_window_keeps_receiving_without_any_frontend() {
     let mut app = headless_app();
     let (udp, sender) = UdpIn::test_mailbox();
@@ -135,6 +240,50 @@ fn mode_menu_updates_title_and_blocks_ft4_dx() {
         assert!(app.title().contains(mode.as_str()));
         assert_eq!(app.snapshot("main")["prefs"]["profile"], profile.as_str());
     }
+}
+
+#[test]
+fn live_dx_needs_a_target_before_switching_from_either_menu() {
+    use serde_json::json;
+
+    let mut app = headless_app();
+    app.preferences.profile = DecodeProfile::Hybrid;
+    app.preferences.hiscall.clear();
+    app.tab = SettingsTab::Decode;
+    let idle_menu = app.menu_state();
+    app.monitor.submitted_state = Some(app.preferences.build_state(&[]).unwrap());
+    for status in [EngineStatus::Aligning, EngineStatus::Monitoring] {
+        app.monitor.status = status.clone();
+        assert!(app.menu_state() != idle_menu);
+        for page in ["main", "settings"] {
+            assert_eq!(app.snapshot(page)["prefs"]["dx_needs_call"], true);
+        }
+        app.edit(&json!({"profile": "dx"}));
+        app.menu_action("profile:dx");
+        assert_eq!(app.preferences.profile, DecodeProfile::Hybrid);
+        assert_eq!(app.monitor.status, status);
+        let state = app.monitor.submitted_state.as_ref().unwrap();
+        assert_eq!(state.config.profile, DecodeProfile::Hybrid);
+        assert!(app.pending_confirm.is_none());
+        assert!(app.error.is_none());
+    }
+
+    app.edit(&json!({"hiscall": "JA1ABC"}));
+    for page in ["main", "settings"] {
+        assert_eq!(app.snapshot(page)["prefs"]["dx_needs_call"], false);
+    }
+    assert!(app.menu_state() == idle_menu);
+    app.menu_action("profile:dx");
+    assert_eq!(app.preferences.profile, DecodeProfile::Dx);
+    assert_eq!(
+        app.monitor.submitted_state.as_ref().unwrap().config.profile,
+        DecodeProfile::Dx
+    );
+    app.edit(&json!({"hiscall": "   "}));
+    assert_eq!(app.preferences.hiscall, "JA1ABC");
+    assert!(app.pending_confirm.is_none());
+    app.edit(&json!({"hiscall": "K8VAR"}));
+    assert!(app.pending_confirm.is_some());
 }
 
 #[test]

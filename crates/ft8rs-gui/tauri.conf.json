@@ -9,7 +9,7 @@
       "minWidth":480,"minHeight":440,"center":true,
       "titleBarStyle":"Overlay","hiddenTitle":true,
       "trafficLightPosition":{"x":14,"y":26},
-      "create":false,"visible":false,"theme":"Light"
+      "create":false,"visible":false
     }],
     "security": {
       "capabilities": [

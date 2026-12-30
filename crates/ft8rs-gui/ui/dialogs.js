@@ -1,6 +1,8 @@
 // Lazy settings and credits. The Rust controller owns committed preferences,
 // device IDs, validation, downloads and the list of trusted external links.
-import { clean, profiles } from './fields.js'
+import { DecoderPicker } from './decoder-picker.js'
+import { clean } from './fields.js'
+import { Picker } from './picker.js'
 import { html, useEffect, useState } from './vendor.js'
 
 const tabs = [
@@ -238,6 +240,40 @@ function Neural({ state, send, t, toggle }) {
   `
 }
 
+function ThemePicker({ value, edit, t }) {
+  const choices = [
+    [
+      'light',
+      t('Light', '亮'),
+      'M16 10a6 6 0 1 1-12 0 6 6 0 1 1 12 0M10 1v1m0 16v1M1 10h1m16 0h1M3.6 3.6l.8.8m11.2 11.2.8.8m0-12.8-.8.8M4.4 15.6l-.8.8',
+    ],
+    [
+      'dark',
+      t('Dark', '暗'),
+      'M17.8 12.2A8 8 0 0 1 7.8 2.2a8 8 0 1 0 10 10Z',
+    ],
+    [
+      'auto',
+      t('Auto', '自动'),
+      'M2 4h16v11H2zM7 18h6m-3-3v3',
+    ],
+  ]
+  return html`<div class="dlg-row">
+    <span id="dlg-theme">${t('Theme', '主题')}</span>
+    <div role="group" aria-labelledby="dlg-theme" class="dlg-segments">
+      ${choices.map(([id, label, icon]) => html`
+        <button key=${id} type="button" value=${id} aria-pressed=${value === id}
+          title=${id === 'auto'
+            ? t('Follow system appearance', '跟随系统外观')
+            : label}
+          onClick=${() => edit('theme', id)}>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d=${icon}/></svg>
+          ${label}
+        </button>`)}
+    </div>
+  </div>`
+}
+
 function SettingsPage({ state, send, t }) {
   const { prefs, tab, clock, nn } = state
   const edit = (key, value) => send('edit', { [key]: value })
@@ -250,18 +286,13 @@ function SettingsPage({ state, send, t }) {
         onChange=${e => edit(key, e.currentTarget.checked)} />
     </label>`
   }
-  function select(key, label, choices) {
-    const refresh = key === 'selected_device'
+  function select(name, label, options) {
+    const choices = options.map(([id, label, disabled, title]) => ({ id, label, disabled, title }))
+    const refresh = name === 'selected_device'
       ? () => send('refresh_devices')
       : null
-    return html`<label class="dlg-row picker">
-      <span>${label}</span>
-      <select name=${key} value=${prefs[key]} title=${choices.find(([id]) => id === prefs[key])?.[1]}
-        onPointerDown=${refresh} onChange=${e => edit(key, e.currentTarget.value)}>
-        ${choices.map(([id, text, disabled, title]) => html`
-          <option key=${id} value=${id} title=${title} disabled=${disabled}>${text}</option>`)}
-      </select>
-    </label>`
+    return html`<${Picker} name=${name} value=${prefs[name]} label=${label}
+      choices=${choices} send=${send} onOpen=${refresh} />`
   }
   const dx = prefs.profile === 'dx'
   const hybrid = prefs.profile === 'hybrid'
@@ -283,6 +314,11 @@ function SettingsPage({ state, send, t }) {
             ['en', 'English'],
             ['zh', '中文'],
           ])}
+          <${ThemePicker} value=${prefs.theme} edit=${edit} t=${t} />
+        </div>
+        <h3>${t('Startup', '启动')}</h3>
+        <div class="dlg-fields">
+          ${toggle('auto_start_monitor', t('Monitor on startup', '自动开始监听'), false, t('Start monitoring when ft8.rs opens.', '启动 ft8.rs 时自动开始监听。'))}
         </div>
         <h3>${t('Calibrate system time', '校准系统时间')}</h3>
         <button disabled=${clock.busy} onClick=${() => send('sync_clock')}>
@@ -345,13 +381,13 @@ function SettingsPage({ state, send, t }) {
         <div class="dlg-fields">
           <div class="dlg-row">
             <span id="dlg-mode">${t('Mode', '解码模式')}</span>
-            <div role="group" aria-labelledby="dlg-mode" class="dlg-mode">
+            <div role="group" aria-labelledby="dlg-mode" class="dlg-segments">
               ${['FT8', 'FT4'].map(mode => html`<button key=${mode}
                 disabled=${dx && mode === 'FT4'} aria-pressed=${prefs.mode === mode}
                 onClick=${() => edit('mode', mode)}>${mode}</button>`)}
             </div>
           </div>
-          ${select('profile', t('Profile', '解码方案'), profiles.map(([id, label]) => [id, label, id === 'dx' && prefs.mode === 'FT4']))}
+          <${DecoderPicker} name="profile" prefs=${prefs} zh=${state.zh} send=${send} />
           ${(hybrid || prefs.profile === 'jtdx') && toggle('swl', 'SWL', false, t('Controls both JTDX paths in Hybrid.', '控制 Hybrid 中的两条 JTDX 路径。'))}
           ${hybrid && toggle('hybrid_callsign_filter', t('Callsign check', '呼号校验'), !nn.callsign_ready, t('FT8 and FT4 Hybrid share this callsign format and prefix check. It may hide some special callsigns.', 'FT8 和 FT4 的 Hybrid 共用此开关。校验呼号格式和前缀时，可能过滤部分特殊呼号。'))}
           ${hybrid && !nn.callsign_ready && html`<span class="warning">${t('cty.dat missing or invalid', 'cty.dat 缺失或损坏')}</span>`}

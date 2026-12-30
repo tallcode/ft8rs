@@ -21,6 +21,48 @@ pub(super) fn sanitize_callsign(text: &str) -> String {
     call
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ThemePreference {
+    Light,
+    Dark,
+    #[default]
+    Auto,
+}
+
+impl ThemePreference {
+    pub(crate) fn load(storage: Option<&Store>) -> Self {
+        storage
+            .and_then(|s| s.get_string("theme"))
+            .and_then(|value| Self::parse(&value))
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn native(self) -> Option<tauri::Theme> {
+        match self {
+            Self::Light => Some(tauri::Theme::Light),
+            Self::Dark => Some(tauri::Theme::Dark),
+            Self::Auto => None,
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "light" => Some(Self::Light),
+            "dark" => Some(Self::Dark),
+            "auto" => Some(Self::Auto),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::Auto => "auto",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(super) enum SettingsTab {
     General,
@@ -67,6 +109,8 @@ pub(super) struct Preferences {
     pub(super) hisgrid: String,
     pub(super) nfqso: String,
     pub(super) language: Language,
+    pub(super) theme: ThemePreference,
+    pub(super) auto_start_monitor: bool,
     pub(super) mode: ft8rs::DecodeMode,
     pub(super) profile: DecodeProfile,
     pub(super) swl: bool,
@@ -95,6 +139,11 @@ pub(super) struct Preferences {
 }
 
 impl Preferences {
+    // While idle the user can select DX first and enter a target before starting.
+    pub(super) fn live_dx_needs_call(&self, monitoring: bool) -> bool {
+        monitoring && self.hiscall.trim().is_empty()
+    }
+
     // Native menu events can arrive after the other selection has changed.
     // Reject incompatible choices here, even when the UI has disabled them.
     pub(super) fn select_mode(&mut self, mode: ft8rs::DecodeMode) -> bool {
@@ -138,6 +187,8 @@ impl Preferences {
         let default_model = nn_models::legacy_path();
         let mut prefs = Self {
             language,
+            theme: ThemePreference::load(storage),
+            auto_start_monitor: load_bool("auto_start_monitor", false),
             mycall: sanitize_callsign(&load("mycall", "")),
             hiscall: sanitize_callsign(&load("hiscall", "")),
             hisgrid: load("hisgrid", ""),
@@ -228,6 +279,8 @@ impl Preferences {
     pub(super) fn save(&self, storage: &mut Store) {
         let bs = |value: bool| if value { "1" } else { "0" }.to_string();
         storage.set_string("language", self.language.as_str().to_owned());
+        storage.set_string("theme", self.theme.as_str().to_owned());
+        storage.set_string("auto_start_monitor", bs(self.auto_start_monitor));
         storage.set_string("mycall", self.mycall.clone());
         storage.set_string("hiscall", self.hiscall.clone());
         storage.set_string("hisgrid", self.hisgrid.clone());

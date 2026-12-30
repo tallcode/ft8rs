@@ -22,7 +22,7 @@
   --backdrop: rgb(19 33 47 / 28%);
   --shadow: 0 8px 40px rgb(23 42 58 / 18%);
 
-  /* Text fields and native select indicators */
+  /* Text fields and picker indicators */
   --field-hover: color-mix(in srgb, var(--sub) 42%, var(--line));
   --picker-hover: var(--slot);
   --picker-shadow: 0 1px 1.5px rgb(25 37 44 / 7%);
@@ -39,6 +39,8 @@
 
   /* Receiver controls */
   --start-monitor: var(--accent);
+  --stop-monitor: #dc2626;
+  --stop-monitor-fg: #ffffff;
   --receiver-aligning: #b56b00;
   --receiver-live: #128248;
   --receiver-idle: var(--muted);
@@ -59,4 +61,43 @@
 
   --mono: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", system-ui, sans-serif;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #111820;
+  --soft: #19232d;
+  --slot: #283643;
+  --hover: #22323f;
+  --line: #354551;
+  --rule: #293641;
+  --primary: #eff5f8;
+  --body: #d4dfe7;
+  --sub: #adbfcd;
+  --muted: #90a6b7;
+  --accent: #5cdec2;
+  --accent-fg: #062b26;
+  --tint: #173c3b;
+  --success: #69d8a8;
+  --warning: #ffca73;
+  --error: #ffa694;
+  --error-bg: #41252a;
+  --backdrop: rgb(0 5 10 / 58%);
+  --shadow: 0 12px 44px rgb(0 0 0 / 45%);
+  --picker-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+  --caption-hover: rgb(255 255 255 / 10%);
+  --caption-pressed: rgb(255 255 255 / 17%);
+  --receiver-aligning: #f0b65c;
+  --receiver-live: #54d294;
+
+  --slot-divider: #293947;
+  --compare-local: #ffa4b9;
+  --compare-external: #85ccff;
+  --own: #f5d466;
+  --target: #ff807c;
+  --target-fg: #2c1116;
+  --formal: #54d7aa;
+  --weak: #f0bd62;
+  --trace: #ff9369;
+  --empty: #859bad;
 }

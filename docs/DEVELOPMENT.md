@@ -111,10 +111,12 @@ After a Preact or htm upgrade, refresh the lockfile and run `npm run vendor`.
 Check in the regenerated files. ESLint skips generated files in `ui/vendor/`
 and Tauri schemas in `gen/`.
 
-Keep color values in the [shared light-theme palette](../crates/ft8rs-gui/ui/tokens.css). Components should use
-CSS custom properties named for their roles, such as a control surface,
-an operator callsign or a weak candidate. The system WebView handles font
-fallback.
+Keep both palettes in [tokens.css](../crates/ft8rs-gui/ui/tokens.css).
+Components use CSS custom properties named for their roles, such as a
+control surface, an operator callsign or a weak candidate. Set the native
+theme at the application level so new windows inherit it. For **Auto**,
+release the native override and let each WebView follow the system color
+scheme. Save the user's choice even when the system appearance changes.
 
 Tauri creates separate native `WebviewWindow` instances for Settings, About
 and the WSJT-X copyright notice on demand. Preact renders each window's

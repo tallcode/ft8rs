@@ -215,15 +215,20 @@ decoder.decode_with_callback(slot, audio, |batch| {
    enter the target callsign in the main window.
 4. Press Play to monitor and Stop to finish. Capture is aligned
    to UTC slot boundaries for the selected mode, and decoded messages appear as they arrive.
+   To start listening automatically each time you open ft8.rs, enable
+   **Settings → General → Startup → Monitor on startup**. It is off by default.
 
 ![The ft8.rs main window lists decoded messages with their UTC time, signal strength, time offset and frequency.](site/gui-screenshot.png)
 
 *Hybrid mode on Windows in an earlier release of ft8.rs.*
 
-The interface uses a light theme and the system's fonts. **Automatic (System)**
-selects Chinese for a Chinese system language and English otherwise. Switch
-languages in **Settings → General → Language** or the macOS **Language** menu.
-The application saves your choice. WSJT-X decode columns and messages keep
+By default, **Theme** is set to **Auto** and follows the system appearance.
+Choose **Light** or **Dark** in **Settings → General → Display** to keep a
+fixed theme. Changes apply immediately to all windows.
+Under **Language**, **Automatic (System)** selects Chinese
+for a Chinese system language and English otherwise. You can also switch
+languages from the macOS **Language** menu. The application saves both choices.
+WSJT-X decode columns and messages keep
 their standard format. **Settings**, **About** and the **WSJT-X copyright
 notice** each open in a separate native window on demand.
 

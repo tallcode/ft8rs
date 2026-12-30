@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { Picker, pickerView } from '../ui/picker.js'
 import { Toolbar } from '../ui/toolbar.js'
 
 function mount(platform, developer) {
@@ -10,6 +11,8 @@ function mount(platform, developer) {
       return node.forEach(visit)
     if (!node?.props)
       return
+    if (node.type === Picker)
+      return visit(pickerView(node.props, null))
     if (typeof node.type === 'function')
       return visit(node.type(node.props))
     items.push(node.props)

@@ -4,7 +4,7 @@ import { mountTable } from './table.js'
 import { Toolbar } from './toolbar.js'
 import { html, render, useLayoutEffect, useRef } from './vendor.js'
 
-function Editor({ name, value, label, zh }) {
+function Editor({ name, value, label, zh, required }) {
   const field = useRef(null)
   const drag = useRef(null)
   const rx = name === 'nfqso'
@@ -16,6 +16,8 @@ function Editor({ name, value, label, zh }) {
     el.value = rx
       ? frequency(el.value)
       : clean(name, el.value)
+    if (required && !el.value)
+      el.value = value
     if (el.value !== value)
       send('edit', { [name]: el.value })
   }
@@ -103,7 +105,8 @@ function Controls({ zh, prefs: p, status }) {
         error: 'Stopped',
       }
   return html`
-    <${Editor} name="hiscall" value=${p.hiscall} label=${zh ? '呼号' : 'Call'} zh=${zh}/>
+    <${Editor} name="hiscall" value=${p.hiscall} label=${zh ? '呼号' : 'Call'} zh=${zh}
+      required=${active && p.profile === 'dx'}/>
     <${Editor} name="hisgrid" value=${p.hisgrid} label=${zh ? '网格' : 'Grid'} zh=${zh}/>
     <${Editor} name="nfqso" value=${p.nfqso} label=${zh ? '接收频率' : 'RX'} zh=${zh}/>
     <span class=${`status ${status}`}>${names[status]}</span>

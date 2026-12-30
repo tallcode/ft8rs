@@ -1,15 +1,5 @@
-import { profiles } from './fields.js'
+import { DecoderPicker } from './decoder-picker.js'
 import { html } from './vendor.js'
-
-function Picker({ name, value, choices, label, disabled, send }) {
-  return html`<label class="picker mode-picker">
-    ${choices.find(([key]) => key === value)?.[1]}
-    <select aria-label=${label} name=${name} value=${value}
-        onChange=${e => send('edit', { [name]: e.currentTarget.value })}>
-      ${choices.map(([id, title]) => html`<option key=${id} value=${id} disabled=${id === disabled}>${title}</option>`)}
-    </select>
-  </label>`
-}
 
 function WindowButtons({ win, zh }) {
   const close = zh ? '关闭' : 'Close'
@@ -26,19 +16,39 @@ function WindowButtons({ win, zh }) {
 
 function Developer({ developer, zh, send }) {
   const title = zh ? '开发者模式' : 'Developer Mode'
+  function navigate(event) {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key))
+      return
+    event.preventDefault()
+    const menu = event.currentTarget
+    menu.open = true
+    const actions = [
+      ...menu.querySelectorAll('button:enabled'),
+    ]
+    const index = actions.indexOf(event.target)
+    const next = {
+      Home: 0,
+      End: actions.length - 1,
+      ArrowDown: Math.min(actions.length - 1, index + 1),
+      ArrowUp: index < 0
+        ? actions.length - 1
+        : Math.max(0, index - 1),
+    }[event.key]
+    actions[next].focus()
+  }
   const run = (event, kind) => {
     const menu = event.currentTarget.closest('details')
     menu.open = false
     menu.querySelector('summary').focus()
     send(kind)
   }
-  return html`<details class="developer" data-tauri-drag-region="false">
+  return html`<details class="developer" data-tauri-drag-region="false" onKeyDown=${navigate}>
     <summary title=${title} aria-label=${title} class=${developer.active ? 'collecting' : ''}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/>
       </svg>
     </summary>
-    <div class="developer-actions">
+    <div class="developer-actions picker-popup">
       <button aria-pressed=${developer.active} onClick=${e => run(e, 'debug:collect')}>
         ${zh ? '搜集调试信息' : 'Collect Debug Information'}
       </button>
@@ -59,19 +69,9 @@ export function Toolbar({ prefs: p, zh, developer, platform, send, win }) {
     <button class="brand" title=${about} aria-label=${about} onClick=${() => send('dialog', 'about')}>
       <img src="logo.png" draggable="false" alt=""/><span>ft8.rs</span>
     </button>
-    <span class="divider"></span>
     <div class="modes">
-      <${Picker} send=${send} name="mode" label=${zh ? '解码模式' : 'Mode'} choices=${[
-        ['FT8', 'FT8'],
-        ['FT4', 'FT4'],
-      ]}
-        value=${p.mode} disabled=${p.profile === 'dx'
-          ? 'FT4'
-          : ''}/>
-      <${Picker} send=${send} name="profile" label=${zh ? '解码方案' : 'Profile'} choices=${profiles}
-        value=${p.profile} disabled=${p.mode === 'FT4'
-          ? 'dx'
-          : ''}/>
+      <${DecoderPicker} name="mode" prefs=${p} zh=${zh} send=${send} toolbar />
+      <${DecoderPicker} name="profile" prefs=${p} zh=${zh} send=${send} toolbar />
     </div>
     <span class="station-id" title=${zh ? '本台呼号' : 'My callsign'}>${p.mycall}</span>
     ${developer && html`<${Developer} developer=${developer} zh=${zh} send=${send}/>`}

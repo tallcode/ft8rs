@@ -40,6 +40,7 @@ impl Ft8rsApp {
         if self.pending_confirm.is_some() {
             return;
         }
+        let monitoring = self.is_monitoring();
         let p = &mut self.preferences;
         let mut selection = false;
         let mut commit = false;
@@ -54,6 +55,9 @@ impl Ft8rsApp {
                 }
                 "profile" => {
                     if let Ok(profile) = DecodeProfile::parse(text) {
+                        if profile == DecodeProfile::Dx && p.live_dx_needs_call(monitoring) {
+                            continue;
+                        }
                         selection |= p.select_profile(profile);
                     }
                     continue;
@@ -63,9 +67,25 @@ impl Ft8rsApp {
                     self.locale = p.language.resolve_system();
                     continue;
                 }
+                "theme" => {
+                    if let Some(theme) = ThemePreference::parse(text) {
+                        p.theme = theme;
+                    }
+                    continue;
+                }
+                "auto_start_monitor" => {
+                    p.auto_start_monitor = v.as_bool().unwrap_or(p.auto_start_monitor);
+                    if !p.auto_start_monitor {
+                        self.auto_start_pending = false;
+                    }
+                    continue;
+                }
                 "mycall" => p.mycall = sanitize_callsign(text),
                 "hiscall" => {
                     let call = sanitize_callsign(text);
+                    if monitoring && p.profile == DecodeProfile::Dx && call.is_empty() {
+                        continue;
+                    }
                     if call != p.hiscall {
                         p.hisgrid.clear();
                         p.hiscall = call;

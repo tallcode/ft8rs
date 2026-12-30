@@ -29,6 +29,7 @@ mod updates;
 
 use decode_log::{external_decode_row, local_decode_row, DecodeLog};
 use menu::profile_label;
+pub(crate) use preferences::ThemePreference;
 use preferences::{parse_port, Preferences, SettingsTab};
 
 fn https_agent(timeout: Duration) -> ureq::Agent {
@@ -84,6 +85,7 @@ pub struct Ft8rsApp {
     capture_xruns: u64,
 
     // Runtime.
+    auto_start_pending: bool,
     monitor: MonitorRun,
     decode_log: DecodeLog,
     error: Option<String>,
@@ -115,6 +117,7 @@ impl Ft8rsApp {
             clock_status: None,
             clock_segment: 0,
             clock_boundary: None,
+            auto_start_pending: preferences.auto_start_monitor,
             preferences,
             locale,
             locale_checked_at: Instant::now(),
@@ -167,7 +170,22 @@ impl Ft8rsApp {
         self.preferences.profile == DecodeProfile::Dx && norm(&self.preferences.hiscall).is_none()
     }
 
+    fn devices_refreshed(&mut self, devices: Vec<SoundcardDeviceInfo>) {
+        if let Some(selected) = self.preferences.selected_device.as_deref() {
+            match ft8rs_engine::soundcard::migrate_device_name(selected, &devices) {
+                Ok(id) => self.preferences.selected_device = Some(id),
+                Err(err) => self.error = Some(err),
+            }
+        }
+        self.devices = devices;
+        // Only the initial device scan may start capture, after legacy names resolve.
+        if std::mem::take(&mut self.auto_start_pending) {
+            self.start_monitor();
+        }
+    }
+
     fn toggle_monitor(&mut self) {
+        self.auto_start_pending = false;
         if self.is_monitoring() {
             let _ = self.engine.send(EngineCommand::StopMonitor);
             self.monitor.id += 1;
@@ -176,8 +194,13 @@ impl Ft8rsApp {
             self.pending_confirm = None;
             self.input_peak = None;
             self.capture_xruns = 0;
-            return;
+        } else {
+            self.error = None;
+            self.start_monitor();
         }
+    }
+
+    fn start_monitor(&mut self) {
         if self.dx_needs_hiscall() {
             self.error = Some("DX requires a target callsign.".to_string());
             return;
@@ -195,7 +218,6 @@ impl Ft8rsApp {
                 return;
             }
         };
-        self.error = None;
         self.dx = None;
         self.input_peak = None;
         self.capture_xruns = 0;
@@ -285,6 +307,7 @@ impl Ft8rsApp {
             };
             self.current_band.observe(status);
         }
+        let mut refreshed_devices = None;
         let mut batch = self.decode_log.batch(
             self.preferences.udp_in_tol,
             self.preferences.display_filters,
@@ -303,15 +326,7 @@ impl Ft8rsApp {
                         self.capture_xruns = 0;
                     }
                 }
-                EngineEvent::DevicesRefreshed(devices) => {
-                    if let Some(selected) = self.preferences.selected_device.as_deref() {
-                        match ft8rs_engine::soundcard::migrate_device_name(selected, &devices) {
-                            Ok(id) => self.preferences.selected_device = Some(id),
-                            Err(err) => self.error = Some(err),
-                        }
-                    }
-                    self.devices = devices;
-                }
+                EngineEvent::DevicesRefreshed(devices) => refreshed_devices = Some(devices),
                 EngineEvent::InputLevel(peak) => self.input_peak = Some(peak),
                 EngineEvent::CaptureStarted { .. } => {
                     self.input_peak = None;
@@ -384,7 +399,11 @@ impl Ft8rsApp {
                         });
                     }
                 }
-                EngineEvent::Error(err) => self.error = Some(err),
+                EngineEvent::Error(err) => {
+                    // A failed initial scan must not turn a later refresh into a start.
+                    self.auto_start_pending = false;
+                    self.error = Some(err);
+                }
                 EngineEvent::DecodeRowsDropped(count) => {
                     let message = format!("GUI backlog full: {count} decoded rows were dropped");
                     log::warn!("{message}");
@@ -413,6 +432,10 @@ impl Ft8rsApp {
             );
             row.slot.clock_segment = self.clock_segment;
             batch.insert(row);
+        }
+        drop(batch);
+        if let Some(devices) = refreshed_devices {
+            self.devices_refreshed(devices);
         }
         clock.elapsed() >= EVENT_BUDGET
     }

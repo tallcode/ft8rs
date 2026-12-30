@@ -13,11 +13,11 @@ On Windows the minimize and close buttons are at the upper right. Press
 `Ctrl+,` to open **Settings**. macOS keeps its standard window buttons
 and application menu. **Settings**, **About** and the **WSJT-X
 copyright notice** each open in a separate native window when selected.
-The interface uses a light theme and system fonts. Settings has eight pages.
+The interface uses system fonts. Settings has eight pages.
 
 | Page | Controls and information |
 |---|---|
-| General | My Station (Callsign and Grid), Display (Language), system time calibration |
+| General | My Station (Callsign and Grid), Display (Language and Theme), Startup (Monitor on startup), system time calibration |
 | Audio | Input device, channel, input level and capture discontinuity count |
 | Decode | Mode, profile, SWL, Hybrid callsign check, FT4 experimental decoder and FT8 NN recovery |
 | Frequency | Lower and upper audio-frequency bounds |
@@ -33,6 +33,21 @@ audio frequency and message. An unlabelled column shows decoder tags such as
 `a7`, `exp` and `NN` separately from the message. It stays blank for untagged
 rows. New rows appear without waiting for every worker.
 Right-click the list to clear it.
+
+The toolbar has separate menus for mode (FT8 or FT4) and decoder profile.
+Open the profile menu here or in **Settings → Decode** to see a short
+description under each name. Use the arrow keys to move through the menu,
+Enter to choose, or Escape to cancel.
+
+**Settings → General → Display → Theme** defaults to **Auto**, which follows
+the system appearance even while ft8.rs is running. Choose **Light** or
+**Dark** to keep a fixed theme. The choice applies immediately to all
+windows and is saved for the next launch.
+
+**Settings → General → Startup → Monitor on startup** is off by default. Turn it on
+to start monitoring with your saved input and decoder settings each time
+ft8.rs opens. Changing this option leaves the current session alone.
+Pressing Stop keeps monitoring off until you press Play or restart ft8.rs.
 
 Opening **Settings** checks [ft8.rs](https://ft8.rs/latest.json) for a stable
 release in the background. A red dot beside **Check for updates** means an
@@ -278,6 +293,8 @@ ft8rs-cli file recording.wav --start-time 120000 --profile hybrid --hybrid-nn-mo
 For a deeper search near a target station's RX audio frequency, select **FT8**
 and **DX** in the toolbar or in **Settings → Decode**. Enter the target in the
 main window's **Call** field and set **RX** to its audio frequency in Hz if known.
+While aligning or monitoring, enter a target callsign before selecting **DX**.
+To clear the target while listening in DX, switch profiles or stop monitoring first.
 Double-clicking a regular decode can fill both fields. To enable the focused
 search, enter your own callsign in **Callsign** under **Settings → General → My Station**.
 DX can also learn the target's frequency as it listens.

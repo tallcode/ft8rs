@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { DecoderPicker } from '../ui/decoder-picker.js'
 import { audioLevel, Credits, deviceChoices, modelActions, Settings } from '../ui/dialogs.js'
 import { clean } from '../ui/fields.js'
+import { Picker, pickerView } from '../ui/picker.js'
 import { Toolbar } from '../ui/toolbar.js'
 
 // Inspect the same Preact nodes used in the WebView, stopping at the editor
@@ -14,6 +16,12 @@ function nodes(tree) {
   if (typeof tree === 'string' || typeof tree === 'number') {
     return [
       String(tree),
+    ]
+  }
+  if (tree.type === Picker) {
+    return [
+      tree,
+      ...nodes(pickerView(tree.props, null)),
     ]
   }
   if (typeof tree.type === 'function' && tree.type.name !== 'Editor')
@@ -43,7 +51,8 @@ function renderPage(tab, prefs = {}, changes = {}) {
   return {
     sent,
     text: view.filter(x => typeof x === 'string').join(' '),
-    fields: view.filter(x => x.props?.name).map(x => x.props.name),
+    picker: name => view.find(x => x.type === Picker && x.props.name === name)?.props,
+    fields: view.filter(x => x.type !== Picker && x.props?.name).map(x => x.props.name),
     find: props => view.find(el => Object.entries(props).every(([k, v]) => el.props?.[k] === v))?.props,
     tabs: view.filter(x => x.props?.role === 'tab'),
   }
@@ -56,7 +65,7 @@ test('station editors preserve portable callsign syntax and filter each grid pos
   assert.equal(clean('udp_host', 'my.Host'), 'my.Host')
 })
 
-test('toolbar and settings use the same indicator on labelled native selects', () => {
+test('toolbar and settings use the same labelled combobox for every dropdown', () => {
   const prefs = {
     mode: 'FT8',
     profile: 'hybrid',
@@ -82,14 +91,12 @@ test('toolbar and settings use the same indicator on labelled native selects', (
     })),
   ]
   const view = nodes(parts)
-  const labels = view.filter(el => el.type === 'label' && el.props.class?.split(' ').includes('picker'))
-  const selects = labels.map((label) => {
-    const children = [label.props.children].flat()
-    const select = children.find(child => child?.type === 'select')
-    assert.ok(select?.props['aria-label'] || children.some(child => child?.type === 'span'))
-    return select.props
-  })
-  assert.equal(selects.length, view.filter(el => el.type === 'select').length)
+  assert.ok(!view.some(el => el.type === 'select'))
+  const selects = view.filter(el => el.props?.role === 'combobox').map(el => el.props)
+  for (const select of selects) {
+    assert.ok(select['aria-label'])
+    assert.ok(select.class.split(' ').includes('picker'))
+  }
   assert.deepEqual(selects.map(s => s.name), [
     'mode',
     'profile',
@@ -98,16 +105,84 @@ test('toolbar and settings use the same indicator on labelled native selects', (
     'input_channel',
     'profile',
   ])
-  const device = selects.find(s => s.name === 'selected_device')
-  device.onPointerDown()
-  device.onChange({
-    currentTarget: { value: 'id:usb' },
-  })
-  assert.deepEqual(sent, [
+  assert.deepEqual(sent, [])
+})
+
+test('settings menus commit language and channel choices once and allow cancellation', () => {
+  for (const [tab, name, value, expected] of [
+    ['general', 'language', 'auto', 'en'],
+    [
+      'audio',
+      'input_channel',
+      'mono',
+      'left',
+    ],
+  ]) {
+    const page = renderPage(tab, { [name]: value })
+    const menu = menuFor(page.picker(name), page.sent)
+    menu.key('Enter')
+    menu.key('ArrowDown')
+    menu.key('Escape')
+    assert.deepEqual(page.sent, [])
+    menu.key(' ')
+    menu.key('ArrowDown')
+    menu.key('Enter')
+    assert.deepEqual(page.sent, [
+      [
+        'edit',
+        { [name]: expected },
+      ],
+    ])
+  }
+})
+
+test('device refresh preserves the highlighted ID across reordering and disconnection', () => {
+  const devices = [
+    {
+      id: 'usb 1',
+      name: 'USB',
+      host: 'Test',
+      index: 1,
+    },
+    {
+      id: 'other',
+      name: 'Other',
+      host: 'Test',
+      index: 2,
+    },
+  ]
+  const page = renderPage('audio', { selected_device: '' }, { devices })
+  const props = page.picker('selected_device')
+  const menu = menuFor(props, page.sent)
+  menu.key('Enter')
+  assert.equal(menu.option('')['aria-selected'], true)
+  menu.key('ArrowDown')
+  assert.equal(menu.option('id:usb 1').title, 'Test / usb 1')
+  props.choices.reverse()
+  menu.key('Enter')
+  assert.deepEqual(page.sent, [
     ['refresh_devices'],
     [
       'edit',
-      { selected_device: 'id:usb' },
+      { selected_device: 'id:usb 1' },
+    ],
+  ])
+  const missing = renderPage('audio', { selected_device: 'id:offline' }, { devices })
+  const other = menuFor(missing.picker('selected_device'), missing.sent)
+  other.click()
+  assert.equal(other.option('id:offline')['aria-selected'], true)
+  assert.equal(other.option('id:offline')['aria-disabled'], true)
+  other.option('id:offline').onClick()
+  other.key('Enter')
+  assert.deepEqual(missing.sent, [
+    ['refresh_devices'],
+  ])
+  other.option('').onClick()
+  assert.deepEqual(missing.sent, [
+    ['refresh_devices'],
+    [
+      'edit',
+      { selected_device: '' },
     ],
   ])
 })
@@ -178,9 +253,53 @@ test('the input meter follows the main window and clears late capture events aft
   }
 })
 
-test('all eight settings tabs expose the previous preference keys in both languages', () => {
+test('Display offers light, dark and automatic themes independently of language', () => {
+  for (const zh of [true, false]) {
+    const page = renderPage('general', { theme: 'dark', language: 'auto' }, { zh })
+    assert.match(page.text, zh ? /主题 亮 暗 自动/ : /Theme Light Dark Auto/)
+    for (const value of ['light', 'dark', 'auto']) {
+      const button = page.find({ type: 'button', value })
+      assert.equal(button['aria-pressed'], value === 'dark')
+      button.onClick()
+      assert.deepEqual(page.sent.pop(), [
+        'edit',
+        { theme: value },
+      ])
+    }
+  }
+})
+
+test('General separates display and startup settings above clock calibration in both languages', () => {
+  for (const zh of [true, false]) {
+    const page = renderPage('general', { auto_start_monitor: false }, { zh })
+    assert.match(page.text, zh
+      ? /显示 语言 .*启动 自动开始监听 校准系统时间/
+      : /Display Language .*Startup Monitor on startup Calibrate system time/)
+    const checkbox = page.find({ name: 'auto_start_monitor' })
+    assert.equal(checkbox.type, 'checkbox')
+    assert.equal(checkbox.checked, false)
+    checkbox.onChange({
+      currentTarget: { checked: true },
+    })
+    assert.deepEqual(page.sent, [
+      [
+        'edit',
+        { auto_start_monitor: true },
+      ],
+    ])
+    const saved = renderPage('general', { auto_start_monitor: true }, { zh })
+    assert.equal(saved.find({ name: 'auto_start_monitor' }).checked, true)
+  }
+})
+
+test('all eight settings tabs expose the expected preference keys in both languages', () => {
   const fields = {
-    general: ['mycall', 'mygrid', 'language'],
+    general: [
+      'mycall',
+      'mygrid',
+      'language',
+      'auto_start_monitor',
+    ],
     audio: ['selected_device', 'input_channel'],
     decode: [
       'profile',
@@ -215,13 +334,153 @@ test('all eight settings tabs expose the previous preference keys in both langua
   assert.match(renderPage('frequency', {}, { validation: 'Invalid range' }).text, /Invalid range/)
 })
 
+function pickerMenu(name, mode, zh, toolbar, profile = 'hybrid', dxNeedsCall = false) {
+  const sent = []
+  const props = {
+    name,
+    prefs: { mode, profile, dx_needs_call: dxNeedsCall },
+    zh,
+    toolbar,
+    send: (...args) => sent.push(args),
+  }
+  return menuFor(DecoderPicker(props).props, sent)
+}
+
+function menuFor(props, sent) {
+  let active = null
+  function find(key, value) {
+    const view = nodes(pickerView(props, active, i => active = i))
+    return view.find(el => el.props?.[key] === value)?.props
+  }
+  return {
+    sent,
+    click: () => find('role', 'combobox').onClick({
+      currentTarget: {
+        focus() {},
+      },
+    }),
+    option: id => find('id', `${props.name}-${encodeURIComponent(id)}`),
+    description: id => find('id', `desc-${id}`)?.children,
+    active: () => find('role', 'combobox')['aria-activedescendant'],
+    key: key => find('role', 'combobox').onKeyDown({
+      key,
+      preventDefault() {},
+      stopPropagation() {},
+    }),
+  }
+}
+
+test('toolbar mode options have just their name and respect the DX restriction', () => {
+  const menu = pickerMenu('mode', 'FT8', true, true)
+  menu.key(' ')
+  for (const id of ['FT8', 'FT4']) {
+    const option = menu.option(id)
+    assert.equal(option.children, id)
+    assert.equal(option['aria-describedby'], undefined)
+  }
+  menu.key('ArrowDown')
+  assert.equal(menu.active(), 'mode-FT4')
+  menu.key('Enter')
+  assert.deepEqual(menu.sent, [
+    [
+      'edit',
+      { mode: 'FT4' },
+    ],
+  ])
+  assert.equal(menu.option('FT4'), undefined)
+  const dx = pickerMenu('mode', 'FT8', false, true, 'dx')
+  dx.key('End')
+  assert.equal(dx.active(), 'mode-FT8')
+  assert.equal(dx.option('FT4')['aria-disabled'], true)
+  dx.option('FT4').onClick()
+  dx.key('Escape')
+  assert.deepEqual(dx.sent, [])
+})
+
+test('both profile menus show a localized description under every name when opened', () => {
+  for (const toolbar of [true, false]) {
+    for (const zh of [true, false]) {
+      const menu = pickerMenu('profile', 'FT8', zh, toolbar)
+      const ft4Menu = pickerMenu('profile', 'FT4', zh, toolbar)
+      menu.key('ArrowDown')
+      ft4Menu.key('ArrowDown')
+      const descriptions = new Set()
+      for (const [id, name] of Object.entries({
+        'wsjtx': 'WSJT-X',
+        'wsjtx-plus': 'WSJT-X+',
+        'jtdx': 'JTDX',
+        'hybrid': 'Hybrid',
+        'dx': 'DX',
+      })) {
+        const item = menu.option(id)
+        const parts = nodes(item.children).filter(el => el.type === 'dt' || el.type === 'dd')
+        assert.deepEqual(parts.map(el => el.type), ['dt', 'dd'])
+        assert.equal(parts[0].props.children, name)
+        const description = parts[1].props.children
+        if (id !== 'dx')
+          assert.equal(ft4Menu.description(id), description)
+        assert.match(description, zh ? /\p{Script=Han}/u : /[a-z]+ /)
+        descriptions.add(description)
+      }
+      assert.equal(menu.active(), 'profile-hybrid')
+      assert.equal(descriptions.size, 5)
+      assert.deepEqual(menu.sent, [])
+      menu.option('dx').onClick()
+      assert.deepEqual(menu.sent, [
+        [
+          'edit',
+          { profile: 'dx' },
+        ],
+      ])
+      assert.equal(menu.option('dx'), undefined)
+    }
+  }
+})
+
+test('live DX without a target is unavailable by mouse or keyboard in both windows', () => {
+  for (const toolbar of [true, false]) {
+    for (const zh of [true, false]) {
+      const menu = pickerMenu('profile', 'FT8', zh, toolbar, 'hybrid', true)
+      menu.key('End')
+      assert.equal(menu.active(), 'profile-hybrid')
+      assert.equal(menu.option('dx')['aria-disabled'], true)
+      assert.equal(menu.description('dx'), zh ? '请先输入目标呼号' : 'Enter a target callsign first')
+      menu.option('dx').onClick()
+      menu.key('ArrowDown')
+      assert.equal(menu.active(), 'profile-hybrid')
+      menu.key('Enter')
+      assert.deepEqual(menu.sent, [])
+      const ft4 = pickerMenu('profile', 'FT4', zh, toolbar, 'hybrid', true)
+      ft4.key('End')
+      assert.equal(ft4.description('dx'), zh ? '仅支持 FT8 模式' : 'FT8 only')
+    }
+  }
+})
+
 test('the mutually exclusive FT4 and DX choices are disabled in both directions', () => {
   const dx = renderPage('decode', { mode: 'FT8', profile: 'dx' })
   assert.equal(dx.find({ children: 'FT4' }).disabled, true)
   assert.deepEqual(dx.fields, ['profile'])
   const ft4 = renderPage('decode', { mode: 'FT4', profile: 'hybrid' })
-  assert.equal(ft4.find({ value: 'dx' }).disabled, true)
-  assert.equal(ft4.find({ value: 'wsjtx-plus' }).disabled, false)
+  const menu = pickerMenu('profile', 'FT4', false, false)
+  menu.key('End')
+  assert.equal(menu.option('dx')['aria-disabled'], true)
+  assert.equal(menu.active(), 'profile-hybrid')
+  assert.match(menu.description('dx'), /FT8 only/)
+  menu.option('dx').onClick()
+  menu.key('Escape')
+  assert.equal(menu.option('dx'), undefined)
+  assert.deepEqual(menu.sent, [])
+  menu.key('Home')
+  menu.key('ArrowDown')
+  assert.equal(menu.active(), 'profile-wsjtx-plus')
+  menu.key('Enter')
+  assert.deepEqual(menu.sent, [
+    [
+      'edit',
+      { profile: 'wsjtx-plus' },
+    ],
+  ])
   assert.ok(ft4.fields.includes('hybrid_experiment'))
   assert.ok(!ft4.fields.includes('hybrid_nn'))
   assert.equal(renderPage('advanced', { profile: 'dx' }).find({ name: 'hide_hash' }).disabled, true)

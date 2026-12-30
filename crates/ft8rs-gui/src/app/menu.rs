@@ -92,6 +92,7 @@ impl Ft8rsApp {
         MenuState {
             mode: self.preferences.mode,
             profile: self.preferences.profile,
+            dx_needs_call: self.preferences.live_dx_needs_call(self.is_monitoring()),
             language: self.preferences.language,
             locale: self.locale,
             developer: debug_info::eligible(&self.preferences.mycall),
@@ -105,6 +106,7 @@ impl Ft8rsApp {
 pub(super) struct MenuState {
     mode: DecodeMode,
     profile: DecodeProfile,
+    dx_needs_call: bool,
     language: Language,
     locale: Locale,
     developer: bool,
@@ -147,7 +149,7 @@ impl MenuState {
                 app,
                 format!("profile:{}", p.as_str()),
                 profile_label(p),
-                self.mode.supports(p),
+                self.mode.supports(p) && !(p == DecodeProfile::Dx && self.dx_needs_call),
                 self.profile == p,
                 None::<&str>,
             )?)?;
