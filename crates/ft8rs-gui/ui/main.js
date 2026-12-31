@@ -1,5 +1,5 @@
 import { connect, send } from './bridge.js'
-import { clean, frequency } from './fields.js'
+import { clean, committedGrid, frequency, gridHint, gridPattern } from './fields.js'
 import { SlotProgress } from './slot.js'
 import { mountTable } from './table.js'
 import { Toolbar } from './toolbar.js'
@@ -9,20 +9,31 @@ function Editor({ name, value, label, zh, required }) {
   const field = useRef(null)
   const drag = useRef(null)
   const rx = name === 'nfqso'
+  const grid = name === 'hisgrid'
   useLayoutEffect(() => {
     field.current.value = value
   }, [value])
   function commit() {
     const el = field.current
+    const draft = clean(name, el.value)
     el.value = rx
-      ? frequency(el.value)
-      : clean(name, el.value)
+      ? frequency(draft, value)
+      : grid
+        ? committedGrid(draft, value)
+        : draft
     if (required && !el.value)
       el.value = value
-    if (el.value !== value)
+    if (el.value !== value) {
       send('edit', { [name]: el.value })
+      // A rejected live DX edit may never produce a changed snapshot.
+      // Only show the proposed call once the backend accepts it for review.
+      if (required)
+        el.value = value
+    }
   }
   function typing(e) {
+    if (rx)
+      return
     const el = e.currentTarget
     const start = el.selectionStart
     const before = el.value
@@ -45,7 +56,7 @@ function Editor({ name, value, label, zh, required }) {
       const step = e.key === 'ArrowUp'
         ? 1
         : -1
-      e.currentTarget.value = frequency(Number(e.currentTarget.value) + step)
+      e.currentTarget.value = frequency(Number(frequency(e.currentTarget.value, value)) + step)
       commit()
     }
   }
@@ -53,16 +64,19 @@ function Editor({ name, value, label, zh, required }) {
     <label class="rx-input">${label}
       <input ref=${field} name=${name} autocomplete="off" spellcheck="false"
         inputmode=${rx ? 'numeric' : 'text'} onInput=${typing} onBlur=${commit} onKeyDown=${key}
+        pattern=${grid ? gridPattern : undefined}
         title=${rx
           ? (zh ? '拖动调整接收频率，或点击输入。' : 'Drag to adjust RX, or click to type.')
-          : label}
+          : grid
+            ? gridHint(zh)
+            : label}
         onPointerDown=${(e) => {
           if (!rx || e.button !== 0)
             return
           e.currentTarget.setPointerCapture(e.pointerId)
           drag.current = {
             x: e.clientX,
-            v: Number(e.currentTarget.value),
+            v: Number(frequency(e.currentTarget.value, value)),
           }
         }}
         onPointerMove=${(e) => {
@@ -194,7 +208,7 @@ document.addEventListener('keydown', (event) => {
     send('dialog', 'settings')
   }
 })
-connect((state, patch) => {
+connect((state, patch, recovering) => {
   if (state) {
     document.documentElement.lang = state.zh ? 'zh-CN' : 'en'
     if (!toolbar.dataset.platform) {
@@ -207,5 +221,5 @@ connect((state, patch) => {
     render(html`<${Notices} state=${state}/>`, messages)
   }
   if (patch)
-    table.update(patch)
+    table.update(patch, recovering)
 })

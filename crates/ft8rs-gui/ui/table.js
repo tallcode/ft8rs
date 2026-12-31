@@ -1,32 +1,14 @@
 // Rust owns comparisons, message-type filters, revisions and the three-turn history.
 // Keep WebView nodes only for the visible section of the shared decode log.
 import { mountFilter } from './call-filter.js'
+import { DecodeHistory, LINE, SLOT } from './decode-history.js'
+import { indicator, renderDxPanel } from './dx-panel.js'
+import { div, make, span } from './table-dom.js'
 
-const LINE = 21
-const SLOT = 23
-const names = {
-  formal: ['Decoded', '正式'],
-  weak: ['Weak candidate', '弱候选'],
-  trace: ['Trace', '疑似'],
-  miss: ['No decode', '无解码'],
-}
-function make(tag, cls, text) {
-  const el = document.createElement(tag)
-  el.className = cls
-  if (text != null)
-    el.textContent = text
-  return el
-}
-const div = (cls, text) => make('div', cls, text)
-const span = (cls = '', text) => make('span', cls, text)
-
-function indicator(status, zh) {
-  const name = status || 'miss'
-  const dot = span(`rx-dot rx-${name}`)
-  dot.title = names[name][zh ? 1 : 0]
-  dot.setAttribute('role', 'img')
-  dot.setAttribute('aria-label', dot.title)
-  return dot
+// Wheel and trackpad movements often end a few pixels short of the bottom.
+// A small upward movement should let the user pause immediately.
+export function followsLatest(previousTop, top, remaining) {
+  return remaining <= 0 || (top > previousTop && remaining <= LINE)
 }
 
 // Only complete calls identified by the Rust protocol model can be marked.
@@ -44,22 +26,6 @@ export function role(row, i, context) {
   if (!context.dx && row.sender === i && token === context.target)
     return 'rx-target'
   return ''
-}
-
-// Line starts index the original message words, preserving callsign roles.
-// The separate method column never changes wrapping.
-export function breaks(row, columns) {
-  const starts = [0]
-  let used = 0
-  for (let i = 0; i < row.words.length; i++) {
-    const length = row.words[i].length
-    if (used && used + length > columns) {
-      starts.push(i)
-      used = 0
-    }
-    used += length + 1
-  }
-  return starts
 }
 
 function renderMessage(row, context) {
@@ -112,8 +78,8 @@ export function rowOrigin(row, { compare, zh }) {
 
 function renderRow(row, context) {
   const item = div('rx-item')
-  if (row.slot)
-    item.append(div('rx-slot', row.slot))
+  if (row.dividerLabel)
+    item.append(div('rx-slot', row.dividerLabel))
   const origin = rowOrigin(row, context)
   const line = div(`rx-cols rx-line${origin.cls}`)
   // Keep rendered rows aligned with the virtual index.
@@ -139,252 +105,6 @@ function renderRow(row, context) {
   return item
 }
 
-// Offsets remain absolute as the 20,000-row cap retires old messages. Only a
-// changed suffix (or a change of column width) needs a new line index.
-export class History {
-  // Keep original indices for revision-checked double-clicks. The filtered
-  // view borrows the same rows and has its own first visible row per slot.
-  records = []
-  offset = 0
-  terms = []
-  rows = []
-  height = 0
-  columns = 0
-  get origin() { return this.rows[0]?.y || 0 }
-
-  setFilter(terms) {
-    if (terms.length === this.terms.length && terms.every((value, i) => value === this.terms[i]))
-      return false
-    this.terms = terms
-    this.rows = []
-    for (const row of this.records) this.include(row)
-    this.layout(this.columns)
-    return true
-  }
-
-  include(row) {
-    if (this.terms.length) {
-      const text = row.words.join(' ').toUpperCase()
-      if (!this.terms.some(term => text.includes(term)))
-        return
-    }
-    row.slot = this.rows.at(-1)?.group === row.group
-      ? null
-      : row.group
-    this.rows.push(row)
-  }
-
-  apply({ drop, keep, head, rows }) {
-    if (drop) {
-      this.records.splice(0, drop)
-      this.offset += drop
-      let count = 0
-      while (this.rows[count]?.position < this.offset) count++
-      this.rows.splice(0, count)
-    }
-    this.records.length = keep
-    while (this.rows.at(-1)?.position >= this.offset + keep) this.rows.pop()
-    if (head && keep)
-      this.records[0].group = head
-    if (drop && this.rows.length && !this.rows[0].slot) {
-      const first = this.rows[0]
-      this.rows[0] = {
-        ...first,
-        y: first.y - SLOT,
-        height: first.height + SLOT,
-        slot: first.group,
-      }
-      this.records[first.position - this.offset] = this.rows[0]
-    }
-    const from = this.rows.length
-    for (const row of rows) {
-      row.position = this.offset + this.records.length
-      row.group = row.slot || this.records.at(-1)?.group
-      this.records.push(row)
-      this.include(row)
-    }
-    this.layout(this.columns, from)
-  }
-
-  layout(columns, start = 0) {
-    this.columns = columns
-    const prior = this.rows[start - 1]
-    let y = prior
-      ? prior.y + prior.height
-      : 0
-    for (let i = start; i < this.rows.length; i++) {
-      const row = this.rows[i]
-      row.y = y
-      row.lines = breaks(row, columns)
-      row.height = LINE * row.lines.length + (row.slot ? SLOT : 0)
-      y += row.height
-    }
-    this.height = y - this.origin
-  }
-
-  visible(top, height) {
-    const y = top + this.origin
-    let lo = 0
-    let hi = this.rows.length
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1
-      if (this.rows[mid].y < y)
-        lo = mid + 1
-      else hi = mid
-    }
-    const start = Math.max(0, lo - 6)
-    while (lo < this.rows.length && this.rows[lo].y < y + height + LINE * 5) lo++
-    return this.rows.slice(start, lo)
-  }
-}
-
-export function pathLabels({ from, to, km, azimuth }, zh) {
-  const same = from === to
-  const distance = same
-    ? (zh ? '同一网格' : 'Same grid')
-    : `≈ ${km} km`
-  const bearing = azimuth == null
-    ? '—'
-    : `${String(azimuth).padStart(3, '0')}°`
-  const description = azimuth == null
-    ? (zh ? '网格中心重合或对跖，无法确定唯一方位。' : 'Coincident or antipodal grid centers have no unique bearing.')
-    : (zh
-        ? '按网格中心估算短路径，方位角从本台真北顺时针计算。'
-        : 'Short path between grid centers. Initial bearing clockwise from true north at your station.')
-  return { distance, bearing, title: `${from} → ${to}\n${description}` }
-}
-
-function renderPath(path, zh) {
-  const { distance, bearing, title } = pathLabels(path, zh)
-  const row = div('rx-path')
-  row.title = title
-  const direction = span('rx-bearing')
-  if (path.azimuth != null) {
-    const needle = span('rx-needle')
-    needle.setAttribute('aria-hidden', 'true')
-    needle.style.transform = `rotate(${path.azimuth}deg)`
-    direction.append(needle)
-  }
-  direction.append(bearing)
-  row.append(span('', distance), direction)
-  return row
-}
-
-export function databaseLabel(calls, zh) {
-  switch (calls?.state) {
-    case 'ready': return calls.date || (zh ? '就绪' : 'Ready')
-    case 'empty': return zh ? '空文件' : 'Empty'
-    case 'unreadable': return zh ? '无法读取' : 'Unreadable'
-    default: return zh ? '未找到' : 'Missing'
-  }
-}
-
-export function alertDeviceHint(state, zh) {
-  if (state === 'ready')
-    return ''
-  if (state === 'unavailable')
-    return zh ? '提示音设备不可用' : 'Alert output unavailable'
-  return zh ? '请先设置提示音设备' : 'Select an alert output'
-}
-
-function decodeInfo({ zh, own, side: { calls, nn_ready: nn, alert, alert_device: output } }, send) {
-  const info = div('rx-info')
-  info.append(div('rx-section', zh ? '解码信息' : 'Decoder information'))
-  const db = div('rx-resource')
-  db.title = calls?.date
-    ? `ALLCALL7.TXT · ${calls.date}`
-    : 'ALLCALL7.TXT'
-  db.append(span('rx-label', zh ? '呼号库' : 'Callsign DB'), span(calls?.state === 'ready'
-    ? 'rx-ready'
-    : '', databaseLabel(calls, zh)))
-  const model = div('rx-resource')
-  model.append(span('rx-label', zh ? 'NN 模型' : 'NN model'), span(nn ? 'rx-ready' : '', nn
-    ? (zh ? '就绪' : 'Ready')
-    : (zh ? '未就绪' : 'Not ready')))
-  const group = make('fieldset', 'rx-alert')
-  const hint = alertDeviceHint(output, zh)
-  group.append(make('legend', 'rx-section', zh ? '目标台呼叫本台时' : 'When the target calls me'))
-  for (const enabled of [false, true]) {
-    const label = make('label', '')
-    const radio = make('input', '')
-    radio.type = 'radio'
-    radio.name = 'dx-alert'
-    radio.value = String(enabled)
-    radio.checked = Boolean(alert) === enabled
-    radio.disabled = enabled && Boolean(hint)
-    radio.onchange = () => {
-      if (radio.checked)
-        send('edit', { dx_alert: enabled })
-    }
-    label.append(radio, enabled
-      ? (zh ? '提示音' : 'Beep')
-      : (zh ? '关闭' : 'Off'))
-    group.append(label)
-  }
-  if (hint) {
-    const link = make('button', 'rx-label rx-alert-settings', hint)
-    link.type = 'button'
-    link.title = zh ? '打开音频设置' : 'Open audio settings'
-    link.onclick = () => send('alert_settings')
-    group.append(link)
-  }
-  else if (alert && !own) {
-    group.append(div('rx-label', zh ? '请先在设置中填写本台呼号' : 'Set your call in Settings.'))
-  }
-  info.append(db, model, group)
-  return info
-}
-
-function renderSide(side, context, send) {
-  const { zh, target, rx, side: { grid, path, last, tracks } } = context
-  const title = div('rx-head rx-side-head', zh ? 'DX 信息' : 'DX information')
-  const content = div('rx-side-body')
-  const identity = div('rx-identity')
-  const station = div('rx-station')
-  const call = make('strong', 'rx-call', target || '—')
-  if (target.length > 6)
-    call.style.fontSize = `${Math.max(11, 135 / target.length)}px`
-  station.append(call, span('rx-label', zh ? '网格' : 'Grid'), span('', grid || '—'))
-  const time = div('rx-time')
-  time.append(span('rx-label', zh ? '上次解码' : 'Last decode'), span('', last
-    ? `${last} UTC`
-    : '—'))
-  identity.append(station)
-  if (path)
-    identity.append(renderPath(path, zh))
-  identity.append(time)
-  const positions = div('rx-tracks')
-  const labels = div('rx-track rx-track-labels')
-  for (const text of ['Hz', 'T-2', 'T-1', 'T']) labels.append(span('', text))
-  positions.append(labels)
-  if (!tracks.length)
-    positions.append(div('rx-tracks-empty', zh ? '暂未解码' : 'No decodes yet'))
-  tracks.forEach(({ freq, rounds }, index) => {
-    const button = make('button', 'rx-track')
-    button.type = 'button'
-    button.dataset.track = index
-    button.title = `RX ${freq} Hz`
-    button.setAttribute('aria-pressed', String(Number(freq) === Number(rx)))
-    const hz = span(rounds[2] ? '' : 'rx-absent', freq)
-    button.append(hz)
-    for (const status of rounds) {
-      const cell = span()
-      cell.append(indicator(status, zh))
-      button.append(cell)
-    }
-    positions.append(button)
-  })
-  content.append(identity, positions, decodeInfo(context, send))
-  const top = side.lastElementChild?.scrollTop || 0
-  const tracksTop = side.querySelector('.rx-tracks')?.scrollTop || 0
-  const focused = side.querySelector('input:focus')?.value
-  side.replaceChildren(title, content)
-  content.scrollTop = top
-  positions.scrollTop = tracksTop
-  if (focused)
-    side.querySelector(`input[value="${focused}"]`)?.focus({ preventScroll: true })
-}
-
 export function mountTable(container, send) {
   const root = div('rx-table')
   root.style.setProperty('--rx-line', `${LINE}px`)
@@ -402,10 +122,14 @@ export function mountTable(container, send) {
   heading.append(span('rx-method'), confidence)
   const scroll = div('rx-scroll')
   scroll.tabIndex = 0
+  // The original divider belongs to a virtual row that can scroll out of the DOM.
+  const pinned = div('rx-slot rx-pinned-slot')
+  pinned.setAttribute('aria-hidden', 'true')
+  pinned.hidden = true
   const surface = div('rx-surface')
   const lines = div('rx-lines')
   surface.append(lines)
-  scroll.append(surface)
+  scroll.append(pinned, surface)
   const latest = make('button', 'rx-latest')
   latest.hidden = true
   const clear = make('button', 'rx-clear')
@@ -413,8 +137,11 @@ export function mountTable(container, send) {
   const side = make('aside', 'rx-side')
   side.hidden = true
   const gauge = span('rx-gauge')
-  const history = new History()
+  const history = new DecodeHistory()
   let follow = true
+  let anchor = null
+  let paintedTop = 0
+  let paintedHeight = 0
   const holder = span('rx-search')
   const search = mountFilter(holder, (terms) => {
     if (history.setFilter(terms)) {
@@ -434,8 +161,24 @@ export function mountTable(container, send) {
   const action = (name, index) => send('table', { action: name, index, revision })
 
   function paint() {
-    latest.hidden = history.height - scroll.scrollTop - scroll.clientHeight < 4
-    const visible = history.visible(scroll.scrollTop, scroll.clientHeight)
+    const top = scroll.scrollTop
+    const height = scroll.clientHeight
+    paintedTop = top
+    paintedHeight = height
+    latest.hidden = follow
+    const visible = history.visible(top, height)
+    anchor = follow
+      ? null
+      : history.anchorAt(top, visible)
+    const slot = history.pinnedSlot(top, visible)
+    pinned.hidden = !slot
+    if (slot) {
+      if (pinned.textContent !== slot.label)
+        pinned.textContent = slot.label
+      pinned.style.transform = slot.offset
+        ? `translateY(${slot.offset}px)`
+        : ''
+    }
     const needed = new Set(visible)
     for (const el of Array.from(lines.children)) {
       if (!needed.has(el.row))
@@ -467,17 +210,30 @@ export function mountTable(container, send) {
       }
     }
     surface.style.height = `${history.height}px`
-    if (follow)
-      scroll.scrollTop = history.height
+    // Restore after publishing the new height, before the browser paints.
+    // The old scroll range can truncate a correction after a late insert.
+    const top = follow
+      ? history.height
+      : history.topFor(anchor)
+    if (scroll.scrollTop !== top)
+      scroll.scrollTop = top
     paint()
   }
   const observer = new ResizeObserver(reflow)
   observer.observe(scroll)
-  scroll.onscroll = () => {
-    follow = history.height - scroll.scrollTop - scroll.clientHeight < 4
+  function readScroll() {
+    // Layout, clamping and programmatic scrolling also emit scroll events.
+    // Only a user move should resume following the live tail.
+    if (scroll.scrollTop === paintedTop || scroll.clientHeight !== paintedHeight)
+      return
+    const remaining = history.height - scroll.scrollTop - scroll.clientHeight
+    follow = followsLatest(paintedTop, scroll.scrollTop, remaining)
+    if (follow && remaining > 0)
+      scroll.scrollTop = history.height
     clear.hidden = true
     paint()
   }
+  scroll.onscroll = readScroll
   latest.onclick = () => {
     follow = true
     scroll.scrollTop = history.height
@@ -495,7 +251,7 @@ export function mountTable(container, send) {
   }
   scroll.oncontextmenu = (e) => {
     e.preventDefault()
-    if (!history.rows.length)
+    if (!history.filteredRows.length)
       return
     clear.hidden = false
     const bounds = panel.getBoundingClientRect()
@@ -516,14 +272,19 @@ export function mountTable(container, send) {
   }
 
   return {
-    update(delta) {
+    update(delta, recovering = false) {
       if (!delta || delta.revision <= revision)
         return
+      // A wheel movement can reach the viewport before its scroll event.
+      // Apply an incoming patch against the position the user just chose.
+      if (!recovering)
+        readScroll()
       const old = context
       context = delta.context
       revision = delta.revision
-      const modeChanged = context.dx !== old.dx
-      if (modeChanged || context.zh !== old.zh) {
+      const dxViewChanged = context.dx !== old.dx
+      const rebuildView = recovering || dxViewChanged || context.zh !== old.zh
+      if (rebuildView) {
         root.classList.toggle('rx-dx', context.dx)
         confidence.hidden = side.hidden = !context.dx
         latest.textContent = context.zh ? '↓ 最新' : '↓ Latest'
@@ -531,22 +292,19 @@ export function mountTable(container, send) {
         scroll.setAttribute('aria-label', context.zh ? '解码列表' : 'Decodes')
         width = -1
       }
-      if (modeChanged || context.own !== old.own || context.target !== old.target
-        || context.compare !== old.compare || context.zh !== old.zh) {
+      if (rebuildView || context.own !== old.own || context.target !== old.target
+        || context.compare !== old.compare) {
         lines.replaceChildren()
         search.update(context)
       }
-      if (context.dx && (modeChanged || old.zh !== context.zh || context.target !== old.target || context.own !== old.own
+      if (context.dx && (rebuildView || context.target !== old.target || context.own !== old.own
         || context.rx !== old.rx || JSON.stringify(old.side) !== JSON.stringify(context.side))) {
-        renderSide(side, context, send)
+        renderDxPanel(side, context, send)
       }
       if (delta.patch) {
-        const anchor = history.origin + scroll.scrollTop
         history.apply(delta.patch)
-        if (modeChanged || !history.rows.length)
+        if (dxViewChanged || !history.sourceRows.length)
           follow = true
-        if (!follow && delta.patch.drop)
-          scroll.scrollTop = Math.max(0, anchor - history.origin)
       }
       reflow()
     },

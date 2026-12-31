@@ -107,6 +107,12 @@ Warnings fail the check. Run `npm run lint:fix` to apply automatic fixes.
 Tests use Node's built-in test runner. ESLint and its dependencies are
 development tools and stay outside the embedded UI.
 
+For layout and interaction tests, run `python3 -m http.server --bind 127.0.0.1 8080`
+from `crates/ft8rs-gui` and open [the browser checks](http://127.0.0.1:8080/ui-tests/browser.html).
+The [test page](../crates/ft8rs-gui/ui-tests/browser.mjs) exercises text inputs,
+the selected alert output, scrolling and resize behavior with simulated data.
+It sends no native commands and plays no sound.
+
 After a Preact or htm upgrade, refresh the lockfile and run `npm run vendor`.
 Check in the regenerated files. ESLint skips generated files in `ui/vendor/`
 and Tauri schemas in `gen/`.
@@ -138,10 +144,25 @@ continues to use the same bundle identifier and executable name.
 The Rust controller consumes local events before external comparison rows with a shared
 2 ms input budget. If it yields, the unconsumed events remain in their mailboxes
 for the next processing pass. `DecodeBatch` limits deduplication to the same
-UTC slot within the same clock segment and uses a logical evicted prefix to
-preserve the sequential 20,000-row history limit. Physical compaction and
-display-index rebuilding run once when the batch leaves scope. Compaction can
-add time beyond the input budget.
+UTC slot within the same clock segment. The [receive log](../crates/ft8rs-gui/src/app/decode_log.rs)
+keeps up to 20,000 structured rows in a deque. It evicts the oldest row
+immediately and maintains a visible count under the message-type filters.
+The [table projection](../crates/ft8rs-gui/src/app/decode_table.rs) formats
+the changed suffix. The [virtual list](../crates/ft8rs-gui/ui/decode-history.js)
+applies callsign filters locally and uses a stable message ID to preserve
+the reading position across late arrivals and line wrapping.
+
+Each window has at most one unacknowledged packet. The
+[WebView bridge](../crates/ft8rs-gui/ui/bridge.js) requests a full replacement
+if rendering fails. The [presentation thread](../crates/ft8rs-gui/src/app/bridge.rs)
+checks the window and serial number before accepting an acknowledgement
+or resync request. Two consecutive automatic retries are allowed before the
+window offers a manual reload.
+
+[Decoder resource checks](../crates/ft8rs-gui/src/app/decoder_resources.rs)
+run off the presentation thread. Equivalent requests share a scan. Changes
+to the selection or installed files supersede obsolete work. Monitoring
+uses verified resource results, and a pending start can be cancelled.
 
 The comparison listener has one persistent worker owning socket binding,
 hostname resolution, receiving and closure. UI configuration requests are
@@ -153,7 +174,7 @@ ending the worker after the current receive returns. No UI-thread join or
 per-change reaper thread is needed. Bind failures disable comparison and surface
 the error; successful delayed acknowledgements cannot clear a newer engine error.
 
-GUI regression tests compare complete rows and display indices against the
+GUI regression tests compare complete rows and visible order against the
 frozen sequential insertion operation across different batch boundaries,
 capacity limits, late input and hash enrichment. Loopback tests cover rebinding,
 stale failures, mailbox replacement and shutdown while the owner is blocked.

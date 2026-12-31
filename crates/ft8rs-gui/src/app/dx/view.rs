@@ -1,7 +1,7 @@
 //! Narrow display-only projection. Do not serialize raw signals, guesses,
 //! hidden trace positions or inferred station identities into the WebView.
 use super::{DxLog, DxStatus, Row, SlotKey};
-use crate::app::decode_log::{is_grid4, slot_label};
+use crate::app::decode_log::slot_label;
 use crate::app::decode_table::{message, row_patch, selected_rx};
 use serde_json::{json, Value};
 
@@ -32,13 +32,14 @@ impl Row {
     fn entry(&self) -> Value {
         let time = utc(self.slot, false);
         let mut value = if self.status == DxStatus::Trace {
-            message(&time, "—", "—", "—", &["—"], "")
+            message(self.view_id, &time, "—", "—", "—", &["—"], "")
         } else {
             let db = self
                 .snr
                 .map_or_else(|| "—".to_owned(), |n| format!("{n:.0}"));
             let words: Vec<_> = self.body.split_whitespace().collect();
             message(
+                self.view_id,
                 &time,
                 &db,
                 &format!("{:.1}", self.dt),
@@ -97,21 +98,11 @@ impl DxLog {
         self.tracks.get(index).map(|t| selected_rx(t.freq))
     }
 
-    pub(in crate::app) fn selection(
-        &self,
-        index: usize,
-    ) -> Option<(String, String, Option<String>)> {
+    // A DX row already belongs to the selected target. Its historical grid
+    // must never become a manual override when tuning to the signal.
+    pub(in crate::app) fn formal_frequency(&self, index: usize) -> Option<String> {
         let row = self.rows.get(index)?;
-        if row.status != DxStatus::Formal {
-            return None;
-        }
-        let grid = row
-            .body
-            .split_whitespace()
-            .next_back()
-            .filter(|s| *s != "RR73" && is_grid4(s))
-            .map(str::to_owned);
-        Some((self.target.clone(), selected_rx(row.freq), grid))
+        (row.status == DxStatus::Formal).then(|| selected_rx(row.freq))
     }
 }
 
@@ -124,7 +115,8 @@ mod tests {
         Row {
             slot: 1,
             slot_band: Some("20m"),
-            id: 1,
+            signal_id: 1,
+            view_id: crate::app::decode_log::next_view_id(),
             status,
             freq: 444.,
             dt: 0.2,
@@ -174,7 +166,7 @@ mod tests {
         assert_eq!(rows[1]["db"], "—");
         for (i, expected) in ["formal", "weak", "trace"].into_iter().enumerate() {
             assert_eq!(rows[i]["status"], expected);
-            assert_eq!(log.selection(i).is_some(), i == 0);
+            assert_eq!(log.formal_frequency(i).is_some(), i == 0);
         }
     }
 

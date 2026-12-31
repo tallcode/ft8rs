@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { audioLevel, deviceChoices } from '../ui/audio-settings.js'
 import { DecoderPicker } from '../ui/decoder-picker.js'
-import { audioLevel, Credits, deviceChoices, modelActions, Settings } from '../ui/dialogs.js'
+import { Credits, modelActions, Settings, SettingsEditor } from '../ui/dialogs.js'
 import { clean } from '../ui/fields.js'
 import { Picker, pickerView } from '../ui/picker.js'
 import { Toolbar } from '../ui/toolbar.js'
@@ -24,7 +25,7 @@ function nodes(tree) {
       ...nodes(pickerView(tree.props, null)),
     ]
   }
-  if (typeof tree.type === 'function' && tree.type.name !== 'Editor')
+  if (typeof tree.type === 'function' && tree.type !== SettingsEditor)
     return nodes(tree.type(tree.props))
   return [
     tree,
@@ -638,6 +639,19 @@ test('verified is a passive status distinct from the model source link', () => {
     { status: 'Ready', error: 'Failed' },
   ]) {
     assert.equal(renderPage('decode', prefs, { nn }).find({ class: 'dlg-verified' }), undefined)
+  }
+})
+
+test('pending validation never offers a download or reports a missing callsign database', () => {
+  for (const mode of ['FT8', 'FT4']) {
+    const page = renderPage('decode', { mode, profile: 'hybrid' }, {
+      nn: { checking: true, status: 'Missing', callsign_ready: false },
+    })
+    assert.match(page.text, /Checking/)
+    assert.doesNotMatch(page.text, /Download models|Repair models|cty.dat missing|Verified/)
+    assert.equal(page.find({ name: 'hybrid_callsign_filter' }).disabled, true)
+    if (mode === 'FT8')
+      assert.equal(page.find({ name: 'hybrid_nn' }).disabled, true)
   }
 })
 

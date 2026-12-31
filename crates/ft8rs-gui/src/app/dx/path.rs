@@ -1,11 +1,11 @@
 //! Short-path pointing from the operator to the DX station, for display only.
-use crate::app::decode_log::is_grid4;
+use crate::app::station_fields::is_locator;
 use geographiclib_rs::{Geodesic, InverseGeodesic};
 use serde::Serialize;
 
 /// Latitude and east-positive longitude at the center of a Maidenhead square.
 fn center(grid: &str) -> Option<(f64, f64)> {
-    if !is_grid4(grid) || grid == "RR73" {
+    if !is_locator(grid) {
         return None;
     }
     let b = grid.as_bytes();

@@ -15,13 +15,15 @@ use crate::debug_info::{self, DebugInfo, Recorder};
 use crate::i18n::{Language, Locale};
 
 mod actions;
-mod alert_outputs;
+mod alerts;
 mod bridge;
 mod clock_message;
 mod snapshot;
+mod station_fields;
 pub(crate) use bridge::{Bridge, Input};
 mod decode_log;
 mod decode_table;
+mod decoder_resources;
 mod dx;
 mod menu;
 mod nn_models;
@@ -46,8 +48,31 @@ fn https_agent(timeout: Duration) -> ureq::Agent {
         .new_agent()
 }
 
-/// Cooperative input budget; final batch compaction happens once afterwards.
+/// Local and external messages share one input budget per presentation pass.
 const EVENT_BUDGET: Duration = Duration::from_millis(2);
+
+// A prompt can outlive a device switch or a model refresh. Keep only the
+// proposed target here and leave the last accepted one in Preferences.
+struct PendingDxTarget {
+    call: String,
+    grid: String,
+}
+
+impl PendingDxTarget {
+    fn take_edit(prefs: &mut Preferences, current: &EngineState) -> Self {
+        let config = &current.config;
+        Self {
+            call: std::mem::replace(
+                &mut prefs.hiscall,
+                config.hiscall.clone().unwrap_or_default(),
+            ),
+            grid: std::mem::replace(
+                &mut prefs.hisgrid,
+                config.hisgrid.clone().unwrap_or_default(),
+            ),
+        }
+    }
+}
 
 struct MonitorRun {
     id: u64,
@@ -55,6 +80,7 @@ struct MonitorRun {
     // The selected mode can be ahead of the capture clock until the next boundary.
     active_mode: ft8rs::DecodeMode,
     submitted_state: Option<EngineState>,
+    pending_target: Option<PendingDxTarget>,
 }
 
 impl MonitorRun {
@@ -73,6 +99,7 @@ impl MonitorRun {
         self.status = status;
         if ended {
             self.submitted_state = None;
+            self.pending_target = None;
         }
         ended
     }
@@ -90,20 +117,22 @@ pub struct Ft8rsApp {
     locale: Locale,
     locale_checked_at: Instant,
     devices: Vec<SoundcardDeviceInfo>,
-    alert_outputs: alert_outputs::AlertOutputs,
+    alert_outputs: alerts::AlertOutputs,
     input_peak: Option<f32>, // recent capture peak; None until audio arrives
     capture_xruns: u64,
 
     // Runtime.
     auto_start_pending: bool,
+    start_after_check: bool,
+    resource_checks: decoder_resources::ResourceChecks,
     monitor: MonitorRun,
     decode_log: DecodeLog,
     error: Option<String>,
     dx_target_notice_dismissed: bool,
     dx: Option<dx::DxLog>,
-    pending_confirm: Option<EngineState>,
 
     dialog: Option<&'static str>,
+    settings_open: bool,
     fullscreen: bool,
     table: decode_table::TableState,
     tab: SettingsTab,
@@ -120,7 +149,7 @@ impl Ft8rsApp {
     fn new(preferences: Preferences, recorder: Arc<Recorder>) -> Self {
         let engine = EngineHandle::spawn_observed(recorder.clone());
         let locale = preferences.language.resolve_system();
-        Self {
+        let mut app = Self {
             debug_info: DebugInfo::new(recorder),
             debug_result: None,
             engine,
@@ -129,6 +158,8 @@ impl Ft8rsApp {
             clock_segment: 0,
             clock_boundary: None,
             auto_start_pending: preferences.auto_start_monitor,
+            start_after_check: false,
+            resource_checks: Default::default(),
             preferences,
             locale,
             locale_checked_at: Instant::now(),
@@ -141,13 +172,14 @@ impl Ft8rsApp {
                 status: EngineStatus::Idle,
                 active_mode: ft8rs::DecodeMode::Ft8,
                 submitted_state: None,
+                pending_target: None,
             },
             decode_log: DecodeLog::default(),
             error: None,
             dx_target_notice_dismissed: false,
             dx: None,
-            pending_confirm: None,
             dialog: None,
+            settings_open: false,
             fullscreen: false,
             table: Default::default(),
             tab: SettingsTab::General,
@@ -156,7 +188,9 @@ impl Ft8rsApp {
             udp_in: None,
             udp_in_dirty: true,
             current_band: CurrentBand::default(),
-        }
+        };
+        app.refresh_decoder_resources(false);
+        app
     }
 
     /// Window title: `ft8.rs - {MyCallsign} - {Mode} - {Profile}` (callsign omitted when
@@ -167,17 +201,18 @@ impl Ft8rsApp {
             self.preferences.mode.as_str(),
             profile_label(self.preferences.profile)
         );
-        match norm(&self.preferences.mycall) {
+        match station_fields::normalized(&self.preferences.mycall) {
             Some(call) => format!("ft8.rs - {call} - {profile}"),
             None => format!("ft8.rs - {profile}"),
         }
     }
 
     fn is_monitoring(&self) -> bool {
-        matches!(
-            self.monitor.status,
-            EngineStatus::Aligning | EngineStatus::Monitoring
-        )
+        self.start_after_check
+            || matches!(
+                self.monitor.status,
+                EngineStatus::Aligning | EngineStatus::Monitoring
+            )
     }
 
     fn dx_needs_hiscall(&self) -> bool {
@@ -193,19 +228,21 @@ impl Ft8rsApp {
         }
         self.devices = devices;
         // Only the initial device scan may start capture, after legacy names resolve.
-        if std::mem::take(&mut self.auto_start_pending) {
+        if self.auto_start_pending {
             self.start_monitor();
         }
     }
 
     fn toggle_monitor(&mut self) {
         self.auto_start_pending = false;
+        if std::mem::take(&mut self.start_after_check) {
+            return;
+        }
         if self.is_monitoring() {
             let _ = self.engine.send(EngineCommand::StopMonitor);
             self.monitor.id += 1;
-            self.monitor.status = EngineStatus::Idle;
-            self.monitor.submitted_state = None;
-            self.pending_confirm = None;
+            self.monitor
+                .update_status(self.monitor.id, EngineStatus::Idle);
             self.input_peak = None;
             self.capture_xruns = 0;
         } else {
@@ -215,6 +252,16 @@ impl Ft8rsApp {
     }
 
     fn start_monitor(&mut self) {
+        // Auto-start shares the initial scan, regardless of whether devices
+        // or decoder resources finish first. Manual starts recheck local files.
+        let automatic = std::mem::take(&mut self.auto_start_pending);
+        if !automatic && !self.dx_needs_hiscall() {
+            self.check_monitor_resources();
+        }
+        self.submit_monitor();
+    }
+
+    fn submit_monitor(&mut self) {
         if self.dx_needs_hiscall() {
             return;
         }
@@ -223,7 +270,10 @@ impl Ft8rsApp {
             self.open_settings();
             return;
         }
-        self.preferences.refresh_hybrid_options();
+        if self.waiting_for_decoder_resources() {
+            self.start_after_check = true;
+            return;
+        }
         let state = match self.preferences.build_state(&self.devices) {
             Ok(state) => state,
             Err(err) => {
@@ -259,7 +309,7 @@ impl Ft8rsApp {
         if let Some(log) = &mut self.dx {
             let p = &self.preferences;
             if log.matches(&p.hiscall, &p.mycall) {
-                log.set_manual_grid(norm(&p.hisgrid));
+                log.set_manual_grid(station_fields::normalized(&p.hisgrid));
             }
         }
         // Only a new monitoring run must resolve pending input errors first.
@@ -268,17 +318,17 @@ impl Ft8rsApp {
             return; // would be invalid; leave the running session as-is
         }
         self.dx_target_notice_dismissed = false;
-        // Quick menu switches bypass the settings panel. Recheck saved
-        // Hybrid options for the selected mode, even during capture.
-        if self.monitor.submitted_state.as_ref().is_some_and(|state| {
-            state.config.mode != self.preferences.mode
-                || state.config.profile != self.preferences.profile
-        }) {
-            self.preferences.refresh_hybrid_options();
-        }
         let desired = match self.preferences.build_state(&self.devices) {
             Ok(state) => state,
             Err(err) => {
+                if let Some(current) = &self.monitor.submitted_state {
+                    if current.config.profile == DecodeProfile::Dx
+                        && current.config.hiscall
+                            != station_fields::normalized(&self.preferences.hiscall)
+                    {
+                        PendingDxTarget::take_edit(&mut self.preferences, current);
+                    }
+                }
                 self.error = Some(err);
                 return;
             }
@@ -295,7 +345,8 @@ impl Ft8rsApp {
             return;
         }
         if outcome.confirm_required {
-            self.pending_confirm = Some(desired);
+            self.monitor.pending_target =
+                Some(PendingDxTarget::take_edit(&mut self.preferences, submitted));
             return;
         }
         if self
@@ -334,7 +385,6 @@ impl Ft8rsApp {
             match event {
                 EngineEvent::Status { id, status } => {
                     if self.monitor.update_status(id, status) {
-                        self.pending_confirm = None;
                         self.input_peak = None;
                         self.capture_xruns = 0;
                     }
@@ -412,7 +462,7 @@ impl Ft8rsApp {
                         });
                         if called && self.preferences.dx_alert {
                             if let Some(output) = &self.preferences.alert_device {
-                                let _ = dx::play_alert(&output.id);
+                                self.alert_outputs.notify(output, alerts::play_alert);
                             }
                         }
                     }
@@ -420,6 +470,7 @@ impl Ft8rsApp {
                 EngineEvent::Error(err) => {
                     // A failed initial scan must not turn a later refresh into a start.
                     self.auto_start_pending = false;
+                    self.start_after_check = false;
                     self.error = Some(err);
                 }
                 EngineEvent::DecodeRowsDropped(count) => {
@@ -451,7 +502,6 @@ impl Ft8rsApp {
             row.slot.clock_segment = self.clock_segment;
             batch.insert(row);
         }
-        drop(batch);
         if let Some(devices) = refreshed_devices {
             self.devices_refreshed(devices);
         }
@@ -530,22 +580,7 @@ impl Ft8rsApp {
         }
         self.pump_clock_sync();
         self.update_check.poll();
-        if self.preferences.hybrid_callsign_filter
-            && self.preferences.refresh_callsign_filter(false)
-        {
-            self.apply_if_changed();
-        }
-        if let Some(path) = self.nn_download.poll() {
-            self.preferences.nn_path = path;
-            let active = self.preferences.mode == ft8rs::DecodeMode::Ft8
-                && (self.preferences.profile == DecodeProfile::Dx
-                    || (self.preferences.hybrid_nn
-                        && self.preferences.profile == DecodeProfile::Hybrid));
-            self.preferences.check_nn_model();
-            if active {
-                self.apply_if_changed();
-            }
-        }
+        self.poll_decoder_resources();
         match self.debug_info.poll() {
             Ok(Some(path)) if self.debug_info.active() => self.debug_result = Some(Ok(path)),
             Ok(_) => {}
@@ -558,48 +593,5 @@ impl Ft8rsApp {
     }
 }
 
-fn norm(value: &str) -> Option<String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_ascii_uppercase())
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    mod background;
-
-    use super::*;
-    use ft8rs::stream::session::StreamDecodeConfig;
-    use ft8rs_engine::soundcard::InputChannel;
-
-    #[test]
-    fn previous_monitor_run_cannot_clear_the_current_settings_or_show_its_error() {
-        let mut run = MonitorRun {
-            id: 2,
-            status: EngineStatus::Aligning,
-            active_mode: ft8rs::DecodeMode::Ft8,
-            submitted_state: Some(EngineState {
-                device: None,
-                channel: InputChannel::Mono,
-                config: StreamDecodeConfig::default(),
-                udp: None,
-            }),
-        };
-        assert!(!run.update_status(1, EngineStatus::Idle));
-        run.mode_applied(1, ft8rs::DecodeMode::Ft4);
-        assert_eq!(run.active_mode, ft8rs::DecodeMode::Ft8);
-        run.mode_applied(2, ft8rs::DecodeMode::Ft4);
-        assert_eq!(run.active_mode, ft8rs::DecodeMode::Ft4);
-        assert!(!run.update_status(1, EngineStatus::Error("previous input disconnected".into())));
-        assert_eq!(run.status, EngineStatus::Aligning);
-        assert!(run.submitted_state.is_some());
-        assert!(!run.update_status(2, EngineStatus::Monitoring));
-        assert!(run.submitted_state.is_some());
-        assert!(run.update_status(2, EngineStatus::Error("current input disconnected".into())));
-        assert!(matches!(run.status, EngineStatus::Error(_)));
-        assert!(run.submitted_state.is_none());
-    }
-}
+mod tests;

@@ -95,6 +95,27 @@ fn untracked_positions_are_silent_and_traces_cannot_renew_a_track() {
 }
 
 #[test]
+fn view_ids_survive_upgrades_but_not_signal_id_reuse_across_slots() {
+    let mut d = log();
+    d.accept(&at(0), update(Some(signal(0, Weak, 444.0))), |_| None);
+    let weak = d.patch(false).unwrap();
+    let id = weak["rows"][0]["id"].as_u64().unwrap();
+    assert_ne!(id, 0);
+    d.accept(&at(0), update(Some(signal(0, Formal, 444.5))), |_| None);
+    d.accept(&at(0), update(Some(signal(1, Formal, 385.0))), |_| None);
+    let upgraded = d.patch(false).unwrap();
+    assert_eq!(upgraded["rows"][0]["id"], id);
+    assert_eq!(upgraded["rows"][0]["status"], "formal");
+    let other = upgraded["rows"][1]["id"].as_u64().unwrap();
+    assert_ne!(other, id);
+    d.accept(&at(30), update(Some(signal(0, Formal, 444.5))), |_| None);
+    let later = d.patch(false).unwrap();
+    let repeated = later["rows"][0]["id"].as_u64().unwrap();
+    assert_ne!(repeated, id);
+    assert_ne!(repeated, other);
+}
+
+#[test]
 fn multi_stream_updates_replace_in_place_and_strongest_status_wins() {
     let mut d = log();
     d.accept(&at(0), update(Some(signal(1, Formal, 444.0))), |_| None);
@@ -224,7 +245,120 @@ fn identical_direct_calls_alert_again_in_each_new_slot_even_across_midnight() {
 }
 
 #[test]
-fn only_an_unambiguous_target_to_operator_call_sounds_once_per_slot() {
+fn either_fox_recipient_alerts_once_per_slot_and_again_next_slot() {
+    let mut log = log();
+    for (seconds, text) in [
+        (0, "K8VAR RR73; W9XYZ <3B8FF> +02"),
+        (15, "W9XYZ RR73; K8VAR <3B8FF> -08"),
+        (30, "W9XYZ RR73; K8VAR 3B8FF +00"),
+        (60, "K8VAR RR73; K8VAR <3B8FF> -12"),
+    ] {
+        let mut fox = signal(1, Formal, 444.);
+        fox.text = text.into();
+        fox.hash_bits = Some(10);
+        let call = update(Some(fox));
+        assert!(log.accept(&at(seconds), call.clone(), |_| None), "{text}");
+        assert!(!log.accept(&at(seconds), call, |_| None));
+        assert!(
+            !log.accept(&at(seconds), update(Some(signal(2, Formal, 504.))), |_| {
+                None
+            })
+        );
+    }
+}
+
+#[test]
+fn fox_replies_require_a_resolved_target_and_valid_call_fields() {
+    let mut fox = signal(1, Formal, 444.);
+    let qualifies = |s: &DxSignal| alert::direct_call(s, "3B8FF", "K8VAR");
+    fox.text = "K8VAR RR73; W9XYZ <3B8FF> +02".into();
+    assert!(qualifies(&fox)); // A text-only update without hash metadata.
+    for bits in [12, 22] {
+        fox.hash_bits = Some(bits);
+        assert!(!qualifies(&fox));
+    }
+    fox.hash_bits = Some(10);
+    fox.identity_conflict = true;
+    assert!(!qualifies(&fox));
+    fox.identity_conflict = false;
+    fox.status = Weak;
+    assert!(!qualifies(&fox));
+    fox.status = Formal;
+    for text in [
+        "K8VAR RR73; W9XYZ <...> +02",
+        "W9XYZ RR73; K8VAR <3B8FF/P> -08",
+        "K1ABC RR73; W9XYZ <3B8FF> -08",
+        "K8VAR/P RR73; W9XYZ <3B8FF> +02",
+        "K8VAR RR73; CQ <3B8FF> +02",
+        "K8VAR RR73; W9XYZ <3B8FF> RR73",
+        "K8VAR RR73; W9XYZ <3B8FF>",
+        "K8VAR <...> -08",
+        "K8VAR <3B8FF> R-08",
+        "K8VAR 3B8FF +34",
+    ] {
+        fox.text = text.into();
+        assert!(!qualifies(&fox), "{text}");
+    }
+}
+
+#[test]
+fn resolved_target_senders_alert_once_per_slot_with_or_without_brackets() {
+    let mut log = log();
+    log.operator = "BG5ATV".into();
+    for (seconds, text, bits) in [
+        (0, "BG5ATV <3B8FF> -08", Some(22)),
+        (15, "BG5ATV <3B8FF> -08", Some(22)),
+        (30, "BG5ATV <3B8FF> -08", None),
+        (45, "BG5ATV 3B8FF -08", Some(22)),
+        (60, "BG5ATV <3B8FF> RR73", Some(12)),
+        (75, "BG5ATV 3B8FF RR73", Some(10)),
+        (90, "BG5ATV 3B8FF -08", Some(10)),
+        (105, "BG5ATV <3B8FF> -08", Some(10)),
+        (120, "K1ABC RR73; BG5ATV <3B8FF> -08", Some(10)),
+        (135, "BG5ATV RR73; K1ABC <3B8FF> -08", Some(10)),
+    ] {
+        let mut s = signal(1, Formal, 444.);
+        s.text = text.into();
+        s.hash_bits = bits;
+        let mut call = update(Some(s));
+        call.mycall = log.operator.clone();
+        assert!(
+            log.accept(&at(seconds), call.clone(), |_| None),
+            "{text} {bits:?}"
+        );
+        assert!(!log.accept(&at(seconds), call, |_| None));
+    }
+}
+
+#[test]
+fn unresolved_or_conflicting_senders_never_trigger_an_alert() {
+    let mut s = signal(1, Formal, 444.);
+    let qualifies = |s: &DxSignal| alert::direct_call(s, "3B8FF", "BG5ATV");
+    for (text, bits) in [
+        ("K1ABC RR73; BG5ATV <ZL7AA> -08", 10),
+        ("K1ABC RR73; BG5ATV <...> -08", 10),
+        ("BG5ATV <ZL7AA> -08", 22),
+        ("BG5ATV <...> -08", 22),
+        ("BG5ATV <3B8FF/P> -08", 22),
+        ("BG5ATV <3B8FF -08", 22),
+        ("<...> 3B8FF -08", 22),
+        ("K1ABC <3B8FF> -08", 22),
+    ] {
+        s.text = text.into();
+        s.hash_bits = Some(bits);
+        assert!(!qualifies(&s), "{text}");
+    }
+    s.text = "BG5ATV <3B8FF> -08".into();
+    s.hash_bits = Some(22);
+    s.identity_conflict = true;
+    assert!(!qualifies(&s));
+    s.identity_conflict = false;
+    s.status = Weak;
+    assert!(!qualifies(&s));
+}
+
+#[test]
+fn ordinary_replies_require_a_formal_call_from_target_to_operator() {
     let mut log = log();
     let mut observe = |seconds, s| log.accept(&at(seconds), update(Some(s)), |_| None);
     let formal = signal(1, Formal, 444.);
@@ -233,8 +367,7 @@ fn only_an_unambiguous_target_to_operator_call_sounds_once_per_slot() {
         "3B8FF K8VAR RR73",
         "W9XYZ 3B8FF -09",
         "K8VAR/P 3B8FF -09",
-        "K8VAR <3B8FF> RR73",
-        "K8VAR RR73; W9XYZ <3B8FF> +02",
+        "K8VAR <...> RR73",
     ] {
         let mut s = formal.clone();
         s.text = text.into();

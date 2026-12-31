@@ -1,5 +1,5 @@
 //! Typed, limited UI operations. A WebView cannot request a path or arbitrary URL.
-use super::preferences::sanitize_callsign;
+use super::station_fields::{committed_grid, normalized, sanitize_callsign};
 use super::*;
 use ft8rs::about;
 use serde_json::Value;
@@ -11,6 +11,7 @@ impl Ft8rsApp {
     }
 
     pub(super) fn settings_connected(&mut self) {
+        self.settings_open = true;
         self.update_check.check_if_due();
         self.select_settings_tab(self.tab);
     }
@@ -22,15 +23,7 @@ impl Ft8rsApp {
             let _ = self.engine.send(EngineCommand::RefreshDevices);
         }
         if tab == SettingsTab::Decode {
-            self.check_models();
-        }
-    }
-
-    fn check_models(&mut self) {
-        let before = self.preferences.hybrid_nn;
-        self.preferences.check_nn_model();
-        if self.preferences.refresh_callsign_filter(true) || before != self.preferences.hybrid_nn {
-            self.apply_if_changed();
+            self.refresh_decoder_resources(true);
         }
     }
 
@@ -38,18 +31,20 @@ impl Ft8rsApp {
         let Some(fields) = fields.as_object() else {
             return;
         };
-        if self.pending_confirm.is_some() {
+        if self.monitor.pending_target.is_some() {
             return;
         }
         let monitoring = self.is_monitoring();
         let p = &mut self.preferences;
         let mut selection = false;
+        let mut check_model = false;
+        let mut check_prefix = false;
         // The two ends of a range or socket address may arrive in either
         // order, or in the same edit. Each group commits independently.
         let text = |name: &str| fields.get(name).and_then(Value::as_str);
         let flag = |name: &str| fields.get(name).and_then(Value::as_bool);
-        let mut commit = p.edit_frequency(text("nfa"), text("nfb"));
-        commit |= p.output_draft.edit_endpoint(
+        let mut needs_engine_apply = p.edit_frequency(text("nfa"), text("nfb"));
+        needs_engine_apply |= p.output_draft.edit_endpoint(
             (&mut p.udp_on, &mut p.udp_host, &mut p.udp_port),
             (flag("udp_on"), text("udp_host"), text("udp_port")),
         );
@@ -134,8 +129,16 @@ impl Ft8rsApp {
                         p.hiscall = call;
                     }
                 }
-                "mygrid" => p.mygrid = sanitize_grid(text),
-                "hisgrid" => p.hisgrid = sanitize_grid(text),
+                "mygrid" | "hisgrid" => {
+                    let Some(grid) = v.as_str().and_then(committed_grid) else {
+                        continue;
+                    };
+                    if key == "mygrid" {
+                        p.mygrid = grid;
+                    } else {
+                        p.hisgrid = grid;
+                    }
+                }
                 "nfqso" => {
                     if let Ok(freq) = text.parse::<u32>() {
                         p.nfqso = freq.min(5000).to_string()
@@ -146,14 +149,14 @@ impl Ft8rsApp {
                     p.hybrid_experiment = v.as_bool().unwrap_or(p.hybrid_experiment)
                 }
                 "hybrid_nn" => {
-                    p.check_nn_model();
-                    p.hybrid_nn =
-                        v.as_bool() == Some(true) && p.nn_status.is_some_and(|s| s.usable());
+                    if let Some(enabled) = v.as_bool() {
+                        check_model = p.set_hybrid_nn(enabled);
+                    }
                 }
                 "hybrid_callsign_filter" => {
-                    p.refresh_callsign_filter(true);
-                    p.hybrid_callsign_filter =
-                        v.as_bool() == Some(true) && p.callsign_filter_ready();
+                    if let Some(enabled) = v.as_bool() {
+                        check_prefix = p.set_callsign_filter(enabled);
+                    }
                 }
                 "udp_in_tol" => {
                     if let Some(n) = v.as_f64() {
@@ -182,15 +185,14 @@ impl Ft8rsApp {
                 }
                 _ => continue,
             }
-            commit = true;
+            needs_engine_apply = true;
         }
-        if selection
-            && (self.tab == SettingsTab::Decode || (!monitoring && p.profile == DecodeProfile::Dx))
-        {
-            p.check_nn_model();
-            p.refresh_callsign_filter(true);
+        if selection {
+            self.refresh_decoder_resources(self.settings_open && self.tab == SettingsTab::Decode);
+        } else if check_model || check_prefix {
+            self.recheck_hybrid_options(check_model, check_prefix);
         }
-        if selection || commit {
+        if selection || needs_engine_apply {
             self.apply_if_changed();
         }
     }
@@ -198,7 +200,7 @@ impl Ft8rsApp {
     pub(super) fn action(&mut self, kind: &str, arg: &Value) {
         match kind {
             "edit" => self.edit(arg),
-            "discard_draft" if self.pending_confirm.is_none() => {
+            "discard_draft" if self.monitor.pending_target.is_none() => {
                 let p = &mut self.preferences;
                 match self.tab {
                     SettingsTab::Frequency => p.frequency_draft = Default::default(),
@@ -222,7 +224,7 @@ impl Ft8rsApp {
                 });
             }
             "monitor"
-                if self.pending_confirm.is_none()
+                if self.monitor.pending_target.is_none()
                     && !matches!(self.monitor.status, EngineStatus::Error(_)) =>
             {
                 self.toggle_monitor()
@@ -237,20 +239,22 @@ impl Ft8rsApp {
             }
             "dismiss_debug" => self.debug_result = None,
             "debug:collect" | "debug:save" | "debug:open" => self.menu_action(kind),
-            "table" if self.pending_confirm.is_none() => self.table_action(arg),
-            "confirm" if self.pending_confirm.is_some() => {
+            "table" if self.monitor.pending_target.is_none() => self.table_action(arg),
+            "confirm" if self.monitor.pending_target.is_some() => {
                 self.confirm(arg.as_bool() == Some(true))
             }
             "refresh_devices" => {
                 let _ = self.engine.send(EngineCommand::RefreshDevices);
             }
             "refresh_alert_devices" => self.alert_outputs.refresh(),
-            "test_alert" if self.tab == SettingsTab::Audio && self.pending_confirm.is_none() => {
+            "test_alert"
+                if self.tab == SettingsTab::Audio && self.monitor.pending_target.is_none() =>
+            {
                 if let (Some(output), Some(selector)) =
                     (&self.preferences.alert_device, arg.as_str())
                 {
                     self.alert_outputs
-                        .start_test(output, selector, dx::play_alert);
+                        .start_test(output, selector, alerts::play_alert);
                 }
             }
             "alert_settings" => {
@@ -310,48 +314,31 @@ impl Ft8rsApp {
     }
 
     fn confirm(&mut self, choice: bool) {
-        match choice {
-            true => {
-                if let Some(desired) = self.pending_confirm.take() {
-                    if self
-                        .engine
-                        .send(EngineCommand::ApplyState(desired.clone()))
-                        .is_ok()
-                    {
-                        self.dx = super::dx::DxLog::for_config(&desired.config);
-                        self.monitor.submitted_state = Some(desired);
-                    }
-                }
+        let Some(target) = self.monitor.pending_target.take() else {
+            return;
+        };
+        if !choice || !self.is_monitoring() || self.monitor.submitted_state.is_none() {
+            return;
+        }
+        // An input switch may have been rejected while the prompt was open.
+        let mut desired = match self.preferences.build_state(&self.devices) {
+            Ok(state) => state,
+            Err(err) => {
+                self.error = Some(err);
+                return;
             }
-            false => {
-                self.pending_confirm = None;
-                if let Some(submitted) = &self.monitor.submitted_state {
-                    self.preferences.hiscall = submitted.config.hiscall.clone().unwrap_or_default();
-                    self.preferences.hisgrid = submitted.config.hisgrid.clone().unwrap_or_default();
-                    // Restore the compatible pair even if a native menu event
-                    // changed the selection while the dialog was open.
-                    self.preferences.mode = submitted.config.mode;
-                    self.preferences.profile = submitted.config.profile;
-                }
-            }
+        };
+        desired.config.hiscall = normalized(&target.call);
+        desired.config.hisgrid = normalized(&target.grid);
+        if let Err(err) = self.engine.send(EngineCommand::ApplyState(desired.clone())) {
+            self.error = Some(err);
+            return;
         }
+        self.preferences.hiscall = target.call;
+        self.preferences.hisgrid = target.grid;
+        self.dx = dx::DxLog::for_config(&desired.config);
+        self.monitor.submitted_state = Some(desired);
     }
-}
-/// Keep only a valid Maidenhead 4-char prefix: two letters (uppercased) then two
-/// digits; anything that doesn't fit its slot is dropped.
-fn sanitize_grid(input: &str) -> String {
-    let mut out = String::with_capacity(4);
-    for ch in input.chars() {
-        match out.len() {
-            0 | 1 if ch.is_ascii_alphabetic() => out.push(ch.to_ascii_uppercase()),
-            2 | 3 if ch.is_ascii_digit() => out.push(ch),
-            _ => {}
-        }
-        if out.len() == 4 {
-            break;
-        }
-    }
-    out
 }
 
 fn external_link(id: &str, locale: Locale) -> Option<String> {

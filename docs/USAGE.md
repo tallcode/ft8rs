@@ -85,10 +85,14 @@ The main-window **Call**, **Grid** and **RX** fields describe the target and
 focused receive frequency. They are separate from your own station settings.
 Both callsign fields keep only ASCII letters, digits and `/` when typing or
 pasting. Letters are converted to uppercase, so `ea8/dl1abc/p` becomes `EA8/DL1ABC/P`.
-Double-clicking a decoded row fills target context and frequency. In DX, a target
-call is required before monitoring can start; changing a running DX target asks
-to discard its collected target information. Entering a new target call clears
-the previous target grid.
+Both grid fields accept a four-character locator (two letters A–R and two
+digits, excluding `RR73`) or a blank value. Incomplete or invalid grids revert
+to the previous value on blur. RX is limited to 0–5000 Hz.
+Double-clicking a regular decode fills the target context and frequency.
+In DX, double-clicking a formal decode changes only RX, preserving your grid.
+DX requires a target call before monitoring can start. During monitoring,
+changing the target asks for confirmation before saving the new call and
+discarding the previous target's grid and tracking information.
 
 Settings are retained between runs. Text edits commit when focus leaves the
 field. Invalid frequency ranges and UDP addresses stay in the editor as
@@ -317,8 +321,9 @@ search, enter your own callsign in **Callsign** under **Settings → General →
 DX can also learn the target's frequency as it listens.
 
 DX shows messages sent by the target. A target call alone is enough to listen.
-The GUI automatically uses a verified local v5 model if available. It leaves the
-Hybrid NN preference unchanged. For CLI file and monitor commands, pass
+The GUI automatically uses a verified local v5 model if available. If you add
+or remove a model outside the app, reopen **Settings → Decode** to refresh the
+running session. The Hybrid NN preference stays unchanged. For CLI file and monitor commands, pass
 `--hybrid-nn-model PATH` to use a local model.
 
 **Decoder information** shows the local NN model readiness and checks the
@@ -339,14 +344,22 @@ audio settings.
 
 If the selected device disconnects or cannot be opened, ft8.rs stays silent.
 It never falls back to the system default or a device with the same name.
+If playback fails, follow the warning in the DX pane to audio settings and
+click **Test**. A successful test or alert clears the playback warning.
 Reconnecting the saved device restores alerts. Choosing **Not selected**
 clears the output and turns alerts off. Changing the alert output leaves
 reception running.
 
-Only a new local formal decode with the target
-as explicit sender and your callsign as recipient qualifies, at most once per
-UTC slot. Known identity conflicts, hashed senders, weak candidates, traces,
-other stations calling the target and external reports do not trigger sound.
+Only formal local decodes addressed to your callsign can trigger a beep.
+The sender must match the selected target. For example, if your callsign is
+BG5ATV and the target is 3B8FF, both `BG5ATV 3B8FF -08` and
+`BG5ATV <3B8FF> -08` qualify. The angle brackets indicate a resolved hash.
+For a two-recipient Fox reply such as `K1ABC RR73; W9XYZ <3B8FF> -08`,
+both K1ABC and W9XYZ qualify if the Fox hash resolves to the selected
+target 3B8FF. A 10-bit hash can also match an unrelated station.
+Unresolved senders, known identity conflicts, weak candidates, traces,
+other stations calling the target and external reports stay silent.
+Alerts sound at most once per UTC slot and can repeat in later slots.
 Filtering and scrolling leave notifications active.
 
 The left pane uses the regular decode table with an icon in the rightmost
@@ -592,6 +605,10 @@ worker failures still appear as errors. Normal slots keep their native sessions
 and normal configuration migration; only a timeout/crash discards learned state.
 No cancellation code or thresholds are added to the native decoder algorithms.
 
+If a window fails to render an update, ft8.rs requests a fresh snapshot
+for that window. After two unsuccessful retries, use **Reload window**.
+This leaves the running receiver and its retained history intact.
+
 If the GUI stops consuming events, capture levels and state snapshots retain
 only their latest values. Errors and device-selection rollbacks remain queued.
 At most 1024 decoded rows wait for the GUI; additional rows are counted and
@@ -599,9 +616,17 @@ logged when the GUI resumes. A warning also appears if no other error is active.
 The mailbox does not wait for the GUI to consume events. The display processes
 incoming messages in batches, keeping at most 20,000 history rows. Each pass
 targets about 2 ms of message consumption. Remaining events stay queued for
-the next pass. History compaction runs once after the batch and can take
-additional time. Late rows retain their original slot. Local measurements
+the next pass. Each insertion over the limit evicts the oldest row.
+Late rows retain their original slot. Local measurements
 and provenance still win on merge.
+
+Scrolling up pauses automatic following. Late arrivals and text wrapping
+keep the first message below the pinned slot divider in place when the
+scroll range permits. History continues to rotate while paused. Once the
+message you are reading expires, the list shows the oldest remaining match.
+Scroll down to within one line (21 px) of the bottom or click **↓ Latest**
+to follow new messages again. Scrolling up pauses following even within
+that last line.
 
 UDP send errors leave decoding running
 and enter the diagnostic log at most once per 30 seconds, with a cumulative

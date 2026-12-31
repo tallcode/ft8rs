@@ -22,56 +22,24 @@ fn compare_keeps_local_provenance_in_both_arrival_orders() {
         StreamDecodeProvenance::WsjtxAp(ft8rs::stream::session::WsjtxApType::Cq),
         StreamDecodeProvenance::A8List,
     ] {
-        let local_text = format!(
-            "120000 -20   0.1  1002  {message} {}",
-            provenance_tag(provenance)
-        );
-        let external_text = format!("120000 -19   0.2  1000  {message}");
-        for first in [DecodeSource::Local, DecodeSource::External] {
-            let local_first = first == DecodeSource::Local;
-            let mut rows = vec![Row {
-                text: if local_first {
-                    local_text.clone()
-                } else {
-                    external_text.clone()
-                },
-                slot: SlotKey::utc(1),
-                slot_band: None,
-                paired_external: None,
-                freq: if local_first { 1002.0 } else { 1000.0 },
-                dt: 0.0,
-                tokens: norm_tokens(message),
-                filterable: None,
-                source: first,
-            }];
-            assert!(fold_decode_row(
-                &mut rows,
-                &Row {
-                    slot: SlotKey::utc(1),
-                    slot_band: None,
-                    paired_external: None,
-                    freq: if local_first { 1000.0 } else { 1002.0 },
-                    dt: 0.0,
-                    tokens: norm_tokens(message),
-                    filterable: None,
-                    source: if local_first {
-                        DecodeSource::External
-                    } else {
-                        DecodeSource::Local
-                    },
-                    text: (if local_first {
-                        &external_text
-                    } else {
-                        &local_text
-                    })
-                    .to_string()
-                },
-                7.0
-            )
-            .is_some());
+        for local_first in [true, false] {
+            let mut local = observation(1, DecodeSource::Local, 1002., 0.1, message);
+            local.tags = provenance_tag(provenance).into();
+            let mut udp = observation(1, DecodeSource::External, 1000., 0.2, message);
+            udp.snr = -19;
+            let (first, second) = if local_first {
+                (local, udp)
+            } else {
+                (udp, local)
+            };
+            let mut rows = vec![first];
+            assert!(fold_decode_row(&mut rows, &second, 7.0).is_some());
             assert_eq!(rows[0].source, DecodeSource::Both);
-            assert_eq!(rows[0].text, local_text);
+            assert_eq!(rows[0].body, message);
+            assert_eq!(rows[0].tags, provenance_tag(provenance));
             assert_eq!(rows[0].freq, 1002.0);
+            assert_eq!(rows[0].dt, 0.1);
+            assert_eq!(rows[0].snr, -20);
         }
     }
 }
@@ -95,56 +63,36 @@ fn compare_retains_resolved_hash_calls_in_both_arrival_orders() {
         ("<...> <...> RR73", "<...> <W1AW> RR73", "<...> <W1AW> RR73"),
     ] {
         let local = || Row {
-            text: format!("120000 -20   0.1  1002  {local_message:<20} exp"),
-            slot: SlotKey::utc(1),
-            slot_band: None,
-            paired_external: None,
-            freq: 1002.0,
-            dt: 0.1,
-            tokens: norm_tokens(local_message),
-            filterable: None,
-            source: DecodeSource::Local,
+            tags: "exp".into(),
+            ..observation(1, DecodeSource::Local, 1002., 0.1, local_message)
         };
         let external = || Row {
-            text: external_decode_text(&crate::wsjtx_udp::ExternalDecode {
-                mode: ft8rs::DecodeMode::Ft8,
-                ms_since_midnight: 43_200_000,
-                snr: -19,
-                dt: 0.2,
-                freq: 1000,
-                message: external_message.into(),
-            }),
-            slot: SlotKey::utc(1),
-            slot_band: None,
-            paired_external: None,
-            freq: 1000.0,
-            dt: 0.2,
-            tokens: norm_tokens(external_message),
-            filterable: None,
-            source: DecodeSource::External,
+            snr: -19,
+            ..observation(1, DecodeSource::External, 1000., 0.2, external_message)
         };
         for local_first in [true, false] {
-            let mut rows = Vec::new();
-            let mut display = Vec::new();
+            let mut log = DecodeLog::default();
             let observations = if local_first {
                 [local(), external()]
             } else {
                 [external(), local()]
             };
             for observation in observations {
-                insert_decode_row(&mut rows, &mut display, observation, 7.0);
+                log.batch(7., DisplayFilters::NONE).insert(observation);
             }
+            let rows = log.rows.make_contiguous();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].source, DecodeSource::Both);
             assert_eq!(rows[0].tokens, norm_tokens(expected_message));
-            assert!(rows[0].text.starts_with("120000 -20   0.1  1002  "));
-            assert_eq!(clean_message(&rows[0].text[24..]), expected_message);
-            assert!(rows[0].text.ends_with(" exp"));
+            assert_eq!(rows[0].utc, "120000");
+            assert_eq!(rows[0].snr, -20);
+            assert_eq!(rows[0].body, expected_message);
+            assert_eq!(rows[0].tags, "exp");
             assert_eq!(rows[0].freq, 1002.0);
             assert_eq!(rows[0].dt, 0.1);
 
             // Neither source's later unresolved observation may erase a call.
-            let text = rows[0].text.clone();
+            let text = rows[0].body.clone();
             for source in [DecodeSource::Local, DecodeSource::External] {
                 let report = rows[0].tokens.last().unwrap();
                 let unresolved = Row {
@@ -153,8 +101,8 @@ fn compare_retains_resolved_hash_calls_in_both_arrival_orders() {
                     source,
                     ..local()
                 };
-                assert!(fold_decode_row(&mut rows, &unresolved, 7.0).is_some());
-                assert_eq!(rows[0].text, text);
+                assert!(fold_decode_row(rows, &unresolved, 7.0).is_some());
+                assert_eq!(rows[0].body, text);
                 assert_eq!(rows[0].tokens, norm_tokens(expected_message));
             }
             // A resolved call must also narrow subsequent merge matching.
@@ -165,8 +113,8 @@ fn compare_retains_resolved_hash_calls_in_both_arrival_orders() {
                 .position(|token| !is_hash_token(token))
                 .unwrap();
             conflicting.tokens[index] = "W9XYZ".into();
-            assert!(fold_decode_row(&mut rows, &conflicting, 7.0).is_none());
-            assert_eq!(rows[0].text, text);
+            assert!(fold_decode_row(rows, &conflicting, 7.0).is_none());
+            assert_eq!(rows[0].body, text);
         }
     }
 }
@@ -188,17 +136,7 @@ fn compare_ignores_udp_annotations_and_preserves_all_local_annotations() {
             provenance,
             stage: ft8rs_engine::protocol::DecodeStage::Final,
         };
-        Row {
-            text: local_decode_text(&record, None),
-            slot: SlotKey::utc(1),
-            slot_band: None,
-            paired_external: None,
-            freq: record.row.freq,
-            dt: record.row.dt,
-            tokens: norm_tokens(message),
-            filterable: None,
-            source: DecodeSource::Local,
-        }
+        local_decode_row(record)
     };
     for local_first in [true, false] {
         let native = local(
@@ -213,17 +151,7 @@ fn compare_ignores_udp_annotations_and_preserves_all_local_annotations() {
             freq: 1000,
             message: "<PJ4X> W1AW RR73 ?a31 dp im".into(),
         };
-        let external = Row {
-            text: external_decode_text(&decode),
-            slot: SlotKey::utc(1),
-            slot_band: None,
-            paired_external: None,
-            freq: decode.freq as f64,
-            dt: decode.dt,
-            tokens: norm_tokens(&decode.message),
-            filterable: None,
-            source: DecodeSource::External,
-        };
+        let external = external_decode_row(decode);
         let (first, second) = if local_first {
             (native, external)
         } else {
@@ -232,22 +160,15 @@ fn compare_ignores_udp_annotations_and_preserves_all_local_annotations() {
         let mut rows = vec![first];
         assert!(fold_decode_row(&mut rows, &second, 7.0).is_some());
         assert_eq!(rows[0].source, DecodeSource::Both);
-        assert!(rows[0].text.contains("<PJ4X> W1AW RR73"));
-        let annotations = |row: &Row| {
-            row.text
-                .split_whitespace()
-                .filter(|token| is_annotation(token))
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(annotations(&rows[0]), ["?", "a7", "exp"]);
+        assert!(rows[0].body.contains("<PJ4X> W1AW RR73"));
+        assert_eq!(rows[0].tags, "? a7 exp");
         let repeated = local(
             "<...> W1AW RR73 sic",
             StreamDecodeProvenance::CooperativeRecovery,
         );
         for _ in 0..2 {
             assert!(fold_decode_row(&mut rows, &repeated, 7.0).is_some());
-            assert_eq!(annotations(&rows[0]), ["?", "a7", "exp", "sic"]);
+            assert_eq!(rows[0].tags, "? a7 exp sic");
             assert_eq!(rows[0].tokens, norm_tokens("<PJ4X> W1AW RR73"));
         }
     }
@@ -260,36 +181,10 @@ fn unknown_provenance_does_not_prevent_compare_matching() {
         (DecodeSource::Local, DecodeSource::External),
         (DecodeSource::External, DecodeSource::Local),
     ] {
-        let mut rows = vec![Row {
-            text: format!(
-                "{message} {}",
-                provenance_tag(StreamDecodeProvenance::Unknown)
-            ),
-            slot: SlotKey::utc(3362),
-            slot_band: None,
-            paired_external: None,
-            freq: 2367.0,
-            dt: 0.0,
-            tokens: norm_tokens(message),
-            filterable: None,
-            source: first,
-        }];
-        assert!(fold_decode_row(
-            &mut rows,
-            &Row {
-                slot: SlotKey::utc(3362),
-                slot_band: None,
-                paired_external: None,
-                freq: 2369.0,
-                dt: 0.0,
-                tokens: norm_tokens("CQ BA7SAY OL53 ? a2"),
-                filterable: None,
-                source: second,
-                text: message.to_string()
-            },
-            7.0
-        )
-        .is_some());
+        let mut rows = vec![observation(3362, first, 2367., 0., message)];
+        rows[0].tags = provenance_tag(StreamDecodeProvenance::Unknown).into();
+        let incoming = observation(3362, second, 2369., 0., "CQ BA7SAY OL53 ? a2");
+        assert!(fold_decode_row(&mut rows, &incoming, 7.).is_some());
         assert_eq!(rows[0].source, DecodeSource::Both);
     }
 }
@@ -304,68 +199,26 @@ fn low_confidence_zl2agy_matches_in_either_arrival_order() {
         freq: 1118,
         message: format!("{:<36}? a1", "CQ ZL2AGY RF70"),
     };
-    let local_text = "111530 -21  -1.1  1118  CQ ZL2AGY RF70";
-    let local_tokens = norm_tokens("CQ ZL2AGY RF70");
-    let external_text = external_decode_text(&external);
-    let external_tokens = norm_tokens(&external.message);
-    assert_eq!(external_tokens, local_tokens);
-    assert_eq!(external_text.split_whitespace().last(), Some("RF70"));
-    assert!(!external_text.contains('?'));
-    assert!(!external_text.contains("a1"));
-
-    for first in [DecodeSource::Local, DecodeSource::External] {
-        let (text, tokens, incoming, source) = if first == DecodeSource::Local {
-            (
-                local_text,
-                &local_tokens,
-                &external_tokens,
-                DecodeSource::External,
-            )
-        } else {
-            (
-                external_text.as_str(),
-                &external_tokens,
-                &local_tokens,
-                DecodeSource::Local,
-            )
-        };
-        let mut rows = vec![Row {
-            text: text.to_string(),
-            slot: SlotKey::utc(u64::from(external.ms_since_midnight / 15_000)),
-            slot_band: None,
-            paired_external: None,
-            freq: 1118.0,
-            dt: 0.0,
-            tokens: tokens.clone(),
-            filterable: None,
-            source: first,
-        }];
-        assert!(fold_decode_row(
-            &mut rows,
-            &Row {
-                slot: SlotKey::utc(u64::from(external.ms_since_midnight / 15_000)),
-                slot_band: None,
-                paired_external: None,
-                freq: 1118.0,
-                dt: 0.0,
-                tokens: incoming.to_vec(),
-                filterable: None,
-                source,
-                text: local_text.to_string()
-            },
-            7.0
-        )
-        .is_some());
-        assert_eq!(rows[0].source, DecodeSource::Both);
-        assert_eq!(rows[0].text, local_text);
-    }
-
-    // Removing annotations must give the same display as a plain payload.
-    let without_text_marker = crate::wsjtx_udp::ExternalDecode {
-        message: "CQ ZL2AGY RF70".to_string(),
-        ..external
+    let body = "CQ ZL2AGY RF70";
+    let local = Row {
+        utc: "111530".into(),
+        snr: -21,
+        ..observation(2702, DecodeSource::Local, 1118., -1.1, body)
     };
-    assert_eq!(external_decode_text(&without_text_marker), external_text);
+    let mut udp = external_decode_row(external);
+    udp.slot = local.slot;
+    assert_eq!(udp.tokens, local.tokens);
+    assert_eq!(udp.body, body);
+    assert_eq!(udp.tags, "");
+    for (first, second) in [(&local, &udp), (&udp, &local)] {
+        let mut rows = vec![first.clone()];
+        assert!(fold_decode_row(&mut rows, second, 7.0).is_some());
+        assert_eq!(rows[0].source, DecodeSource::Both);
+        assert_eq!(rows[0].body, body);
+        assert_eq!(rows[0].tags, "");
+        assert_eq!(rows[0].snr, -21);
+        assert_eq!(rows[0].utc, "111530");
+    }
 }
 
 #[test]
@@ -411,9 +264,55 @@ fn external_with_annotations_matches_local_body() {
 
 #[test]
 fn hashed_calls_match_leniently() {
-    let resolved = norm_tokens("PJ4X K1ABC RR73");
-    let hashed = norm_tokens("<...> K1ABC RR73 a2");
-    assert!(tokens_compatible(&resolved, &hashed));
+    for (resolved, hashed) in [
+        ("PJ4X K1ABC RR73", "<...> K1ABC RR73 a2"),
+        ("CQ DX PJ4X FK52", "CQ DX <...> FK52"),
+        ("TU; PJ4X K1ABC 579 MA", "TU; <...> K1ABC 579 MA"),
+        ("W1AW RR73; K1ABC <PJ4X> -08", "W1AW RR73; K1ABC <...> -08"),
+    ] {
+        let resolved = norm_tokens(resolved);
+        let hashed = norm_tokens(hashed);
+        assert!(tokens_compatible(&resolved, &hashed));
+        assert!(tokens_compatible(&hashed, &resolved));
+    }
+}
+
+#[test]
+fn hash_placeholders_cannot_resolve_to_non_call_fields() {
+    for token in [
+        "CQ", "QRZ", "DE", "FN42", "RR73", "R-12", "+02", "073", "AB1?C",
+    ] {
+        let hashed = norm_tokens("<...> JA5ARW PM64");
+        let other = norm_tokens(&format!("{token} JA5ARW PM64"));
+        assert!(!tokens_compatible(&hashed, &other), "{token}");
+        assert!(!tokens_compatible(&other, &hashed), "{token}");
+    }
+    // A Field Day class has letters and digits but occupies an exchange field.
+    assert!(!tokens_compatible(
+        &norm_tokens("JA5ARW W1AW <...> CT"),
+        &norm_tokens("JA5ARW W1AW 16A CT"),
+    ));
+    let row = |source, text: &str| observation(1, source, 1000., 0., text);
+    let local = row(DecodeSource::Local, "<...> JA5ARW PM64");
+    let udp = row(DecodeSource::External, "CQ JA5ARW PM64");
+    for (first, second) in [(&local, &udp), (&udp, &local)] {
+        let mut rows = vec![first.clone()];
+        assert!(fold_decode_row(&mut rows, second, 7.).is_none());
+        assert_eq!(&rows[0], first);
+    }
+    let mut unresolved = local.clone();
+    retain_resolved_hash_calls(&mut unresolved, &udp.tokens);
+    assert_eq!(unresolved, local);
+}
+
+#[test]
+fn comparison_dt_includes_the_decimal_boundary_in_both_directions() {
+    let row = |source, dt| observation(1, source, 1000., dt, "CQ K1ABC FN42");
+    for (a, b, expected) in [(0.1, 0.4, true), (0.4, 0.1, true), (0.1, 0.400001, false)] {
+        let mut rows = [row(DecodeSource::Local, a)];
+        let udp = row(DecodeSource::External, b);
+        assert_eq!(fold_decode_row(&mut rows, &udp, 7.).is_some(), expected);
+    }
 }
 
 #[test]
@@ -434,111 +333,26 @@ fn different_messages_do_not_match() {
 
 #[test]
 fn repeated_rows_fold_and_distinct_dt_signals_are_preserved() {
-    let mk = |source, freq, msg: &str| Row {
-        text: String::new(),
-        slot: SlotKey::utc(1),
-        slot_band: None,
-        paired_external: None,
-        freq,
-        dt: 0.0,
-        tokens: norm_tokens(msg),
-        filterable: None,
-        source,
-    };
-    let mut rows = vec![mk(DecodeSource::Local, 1000.0, "CQ K1ABC FN42")];
-
-    // An identical local observation is a duplicate, regardless of SNR.
-    assert!(fold_decode_row(
-        &mut rows,
-        &Row {
-            slot: SlotKey::utc(1),
-            slot_band: None,
-            paired_external: None,
-            freq: 1002.0,
-            dt: 0.0,
-            tokens: norm_tokens("CQ K1ABC FN42"),
-            filterable: None,
-            source: DecodeSource::Local,
-            text: String::new()
-        },
-        7.0
-    )
-    .is_some());
+    let mk = |slot, source, freq| observation(slot, source, freq, 0., "CQ K1ABC FN42");
+    let mut rows = vec![mk(1, DecodeSource::Local, 1000.)];
+    let mut local = mk(1, DecodeSource::Local, 1002.);
+    local.snr = -9;
+    assert!(fold_decode_row(&mut rows, &local, 7.).is_some());
     assert_eq!(rows[0].source, DecodeSource::Local);
-
-    // An EXTERNAL decode of the same signal folds into the local row → Both.
-    assert!(fold_decode_row(
-        &mut rows,
-        &Row {
-            slot: SlotKey::utc(1),
-            slot_band: None,
-            paired_external: None,
-            freq: 1001.0,
-            dt: 0.0,
-            tokens: norm_tokens("CQ K1ABC FN42"),
-            filterable: None,
-            source: DecodeSource::External,
-            text: String::new()
-        },
-        7.0
-    )
-    .is_some());
+    let udp = mk(1, DecodeSource::External, 1001.);
+    assert!(fold_decode_row(&mut rows, &udp, 7.).is_some());
     assert_eq!(rows[0].source, DecodeSource::Both);
-    // A Both row continues to absorb repeat observations from either source.
     for source in [DecodeSource::Local, DecodeSource::External] {
-        assert!(fold_decode_row(
-            &mut rows,
-            &Row {
-                slot: SlotKey::utc(1),
-                slot_band: None,
-                paired_external: None,
-                freq: 1001.0,
-                dt: 0.0,
-                tokens: norm_tokens("CQ K1ABC FN42"),
-                filterable: None,
-                source,
-                text: String::new()
-            },
-            7.0
-        )
-        .is_some());
+        assert!(fold_decode_row(&mut rows, &mk(1, source, 1001.), 7.).is_some());
+        assert!(fold_decode_row(&mut rows, &mk(2, source, 1000.), 7.).is_none());
     }
-
-    // A different slot never folds.
-    assert!(fold_decode_row(
-        &mut rows,
-        &Row {
-            slot: SlotKey::utc(2),
-            slot_band: None,
-            paired_external: None,
-            freq: 1000.0,
-            dt: 0.0,
-            tokens: norm_tokens("CQ K1ABC FN42"),
-            filterable: None,
-            source: DecodeSource::External,
-            text: String::new()
-        },
-        7.0
-    )
-    .is_none());
 }
 
 #[test]
 fn a_paired_row_keeps_distinct_same_source_signals_and_both_measurements() {
-    let row = |source, freq| Row {
-        text: "CQ K1ABC FN42".to_owned(),
-        slot: SlotKey::utc(1),
-        slot_band: None,
-        paired_external: None,
-        freq,
-        dt: 0.0,
-        tokens: norm_tokens("CQ K1ABC FN42"),
-        source,
-        filterable: None,
-    };
+    let row = |source, freq| observation(1, source, freq, 0., "CQ K1ABC FN42");
     for first_source in [DecodeSource::Local, DecodeSource::External] {
-        let mut rows = Vec::new();
-        let mut display = Vec::new();
+        let mut log = DecodeLog::default();
         let pair = if first_source == DecodeSource::Local {
             [
                 (DecodeSource::Local, 1000.0),
@@ -551,27 +365,20 @@ fn a_paired_row_keeps_distinct_same_source_signals_and_both_measurements() {
             ]
         };
         for (source, frequency) in pair {
-            insert_decode_row(&mut rows, &mut display, row(source, frequency), 7.0);
+            log.batch(7., DisplayFilters::NONE)
+                .insert(row(source, frequency));
         }
-        assert_eq!(rows[0].source, DecodeSource::Both);
-        assert_eq!(rows[0].paired_external, Some((1001.0, 0.0)));
+        assert_eq!(log.rows[0].source, DecodeSource::Both);
+        assert_eq!(log.rows[0].paired_external, Some((1001.0, 0.0)));
         // The UDP repeat is 5 Hz from its own original measurement.
-        insert_decode_row(
-            &mut rows,
-            &mut display,
-            row(DecodeSource::External, 1006.0),
-            7.0,
-        );
-        assert_eq!(rows.len(), 1);
+        log.batch(7., DisplayFilters::NONE)
+            .insert(row(DecodeSource::External, 1006.0));
+        assert_eq!(log.rows.len(), 1);
         // The same frequency is 6 Hz away from the local measurement.
-        insert_decode_row(
-            &mut rows,
-            &mut display,
-            row(DecodeSource::Local, 1006.0),
-            7.0,
-        );
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[1].source, DecodeSource::Local);
+        log.batch(7., DisplayFilters::NONE)
+            .insert(row(DecodeSource::Local, 1006.0));
+        assert_eq!(log.rows.len(), 2);
+        assert_eq!(log.rows[1].source, DecodeSource::Local);
     }
 }
 
@@ -597,34 +404,10 @@ fn compare_frequency_tolerance_uses_the_supplied_value_inclusively() {
             (10.0, 10.0, true),
             (10.0, 10.25, false),
         ] {
-            let mut rows = vec![Row {
-                text: String::new(),
-                slot: SlotKey::utc(2702),
-                slot_band: None,
-                paired_external: None,
-                freq: 1118.0,
-                dt: 0.0,
-                tokens: norm_tokens("CQ ZL2AGY RF70 a7"),
-                filterable: None,
-                source: first,
-            }];
+            let mut rows = vec![observation(2702, first, 1118., 0., "CQ ZL2AGY RF70 a7")];
+            let next = observation(2702, incoming, 1118. + offset, 0., "CQ ZL2AGY RF70 ? a1");
             assert_eq!(
-                fold_decode_row(
-                    &mut rows,
-                    &Row {
-                        slot: SlotKey::utc(2702),
-                        slot_band: None,
-                        paired_external: None,
-                        freq: 1118.0 + offset,
-                        dt: 0.0,
-                        tokens: norm_tokens("CQ ZL2AGY RF70 ? a1"),
-                        filterable: None,
-                        source: incoming,
-                        text: String::new()
-                    },
-                    tolerance
-                )
-                .is_some(),
+                fold_decode_row(&mut rows, &next, tolerance).is_some(),
                 expected,
                 "source={first:?}, tolerance={tolerance}, offset={offset}",
             );

@@ -21,6 +21,7 @@ input:not([type=checkbox]):focus {
   border-bottom-left-radius:3px;
   border-bottom-right-radius:3px;
 }
+input[pattern]:invalid:focus { border-bottom-color:var(--error); }
 
 /* Shared toolbar and settings pickers. */
 .picker-field { min-width:0; }

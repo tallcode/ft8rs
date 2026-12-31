@@ -4,8 +4,10 @@ The [application controller](../../app.rs) consumes receiver events in Rust.
 The [display model](../dx.rs) owns one monitoring target and operator.
 The [DX projection](view.rs) supplies that model to the [shared table
 bridge](../decode_table.rs). Other profiles supply the ordinary receive log.
-The [WebView renderer](../../../ui/table.js) owns the virtual list, scrolling,
-wrapping and [styles](../../../ui/table.css) for both views.
+The [WebView renderer](../../../ui/table.js) shares a single scroll container
+and [styles](../../../ui/table.css) between views. The [history index](../../../ui/decode-history.js)
+handles filtering, wrapping and reading position. The [DX panel](../../../ui/dx-panel.js)
+renders tracking, resources and call alerts.
 
 ## Event boundaries
 
@@ -18,22 +20,31 @@ wrapping and [styles](../../../ui/table.css) for both views.
 - Recreate display state when monitoring starts, the target or operator changes,
   the profile switches or the clock jumps. Reject older slots and mismatched
   identities. Clearing the list retains tracking.
-- [Preferences](../preferences.rs) select a verified local v5 model for DX using
-  the existing discovery code. No download starts automatically. The Hybrid
-  preference remains independent.
+- [Resource checks](../decoder_resources.rs) inspect the callsign database and
+  verify the local v5 model in the background. The DX panel shows the check
+  in progress. No download starts automatically. The Hybrid preference
+  remains independent.
 - [Database inspection](database.rs) reads the first available JTDX callsign
   file in lookup order. Report only a date from its header. This check cannot
   establish which version a running worker has cached.
-- [Call alerts](alert.rs) use only accepted local DX events with an explicit
-  target sender and operator recipient. Reject weak, trace, identity-conflict
-  and hashed-sender events. Suppress repeated alerts within the same UTC slot.
-  The optional sound runs independently of rendering. [Output discovery](alert/outputs.rs)
+- [Call alerts](alert.rs) require a formal local DX reply addressed to the
+  operator. The sender must match the target, either literally or through
+  a resolved callsign hash. Some formatters omit the angle brackets.
+  In a Fox reply such as `K1ABC RR73; W9XYZ <3B8FF> -08`, either recipient
+  qualifies. The FT8 DX observer delivers both recipients in one row per
+  codeword. Reject unresolved senders, identity conflicts,
+  weak candidates and traces. Suppress repeated alerts within the same UTC slot.
+  The [playback worker](../alerts/playback.rs) runs independently of rendering.
+  [Output discovery](../alerts/devices.rs)
   resolves the explicitly selected backend and device ID again before playback.
   A missing, ambiguous or unavailable endpoint stays silent. Never fall back to
-  a default output, device name or list position. [The settings device list](../alert_outputs.rs)
+  a default output, device name or list position. [The device list](../alerts/state.rs)
   refreshes off the presentation thread. A manual test checks the displayed ID
   against the saved selection and the current list, then uses the same playback
   path as a real alert. It does not change alert preferences or slot history.
+  The DX pane reports playback failures for the selected device until a
+  successful alert or test on that device. Older attempts cannot overwrite
+  the latest result.
 - The menus and settings use `mode.supports(profile)` in both directions.
   Reject stale FT4 selections while in DX and stale DX selections in FT4.
   Only loading an incompatible saved pair falls back to FT4 Hybrid.
@@ -83,8 +94,8 @@ icons appear in the history. The projection removes all measurements, text and
 source from trace rows. Source suffixes remain separate from the received
 text. Both addressed fields of a compound FT8 reply can highlight the local
 callsign. Leave the target unhighlighted in DX because the view already
-selects the sender. Double-click a formal row to load the target and receive
-frequency. Click a tracked frequency to select RX. Right-click the log to
+selects the sender. Double-click a formal row to tune RX while retaining the
+target and manual grid. Click a tracked frequency to select RX. Right-click the log to
 clear the display.
 
 The history uses filled, half-filled, hollow and dashed circles for formal,

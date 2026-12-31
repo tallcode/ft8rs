@@ -39,6 +39,7 @@ impl Ft8rsApp {
 
     fn monitor_status(&self) -> &'static str {
         match self.monitor.status {
+            EngineStatus::Idle if self.start_after_check => "aligning",
             EngineStatus::Idle => "idle",
             EngineStatus::Aligning => "aligning",
             EngineStatus::Monitoring => "monitoring",
@@ -48,6 +49,13 @@ impl Ft8rsApp {
 
     fn main_snapshot(&self) -> Value {
         let p = &self.preferences;
+        // Echo the draft to the editor so cancel or interruption restores the
+        // committed value even when the WebView owns the focused input.
+        let (hiscall, hisgrid) = self
+            .monitor
+            .pending_target
+            .as_ref()
+            .map_or((&p.hiscall, &p.hisgrid), |draft| (&draft.call, &draft.grid));
         // Restoring a saved DX profile does not go through an edit or a start.
         // Keep this validation independent of transient audio and UDP errors.
         let notice = self.error.as_deref().or_else(|| {
@@ -59,10 +67,10 @@ impl Ft8rsApp {
             "active_mode": self.monitor.active_mode.as_str(),
             "update_available": matches!(self.update_check.latest(), Some((_, updates::Status::Available))),
             "platform": std::env::consts::OS, "fullscreen": self.fullscreen,
-            "pending_confirm": self.pending_confirm.is_some(),
+            "pending_confirm": self.monitor.pending_target.is_some(),
             "error": notice.map(|e| self.locale.text(e)),
             "prefs": {
-                "mycall": p.mycall, "hiscall": p.hiscall, "hisgrid": p.hisgrid,
+                "mycall": p.mycall, "hiscall": hiscall, "hisgrid": hisgrid,
                 "nfqso": p.nfqso, "mode": p.mode.as_str(), "profile": p.profile.as_str(),
                 "dx_needs_call": p.live_dx_needs_call(self.is_monitoring()),
             },
@@ -105,7 +113,7 @@ impl Ft8rsApp {
         };
         let latest = self.update_check.latest();
         let mut data = json!({
-            "dialog": "settings", "pending_confirm": self.pending_confirm.is_some(),
+            "dialog": "settings", "pending_confirm": self.monitor.pending_target.is_some(),
             "tab": format!("{:?}", self.tab).to_ascii_lowercase(),
             "validation": p.settings_validation_error(self.tab).map(|e| self.locale.text(&e).to_owned()),
             "retained": retained,
@@ -178,7 +186,8 @@ impl Ft8rsApp {
             }
             SettingsTab::Decode => {
                 data["nn"] = json!({
-                    "status": p.nn_status.map(|s| format!("{s:?}")),
+                    "checking": self.resource_checks.checking(),
+                    "status": p.resources.nn_status.map(|s| format!("{s:?}")),
                     "busy": self.nn_download.busy(),
                     "error": self.nn_download.error.map(|e| self.locale.text(e)),
                     "callsign_ready": p.callsign_filter_ready(),

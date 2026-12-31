@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
-import { clean, frequency } from '../ui/fields.js'
+import { clean, committedGrid, frequency } from '../ui/fields.js'
 import { slotProgress } from '../ui/slot.js'
 
 const ui = new URL('../ui/', import.meta.url)
@@ -24,6 +24,33 @@ test('receiver edits preserve portable callsigns, normalize grids and bound RX',
   assert.equal(frequency(5000), '5000')
   assert.equal(frequency(5001), '5000')
   assert.equal(frequency('abc'), '0')
+})
+
+test('incomplete grids stay editable and never replace a valid grid on blur', () => {
+  for (const name of ['mygrid', 'hisgrid']) {
+    for (const draft of [
+      'P',
+      'PM',
+      'PM0',
+      'ZZ99',
+      'AS10',
+      'RR73',
+      '9999',
+      '#?',
+    ])
+      assert.equal(committedGrid(clean(name, draft), 'LG89'), 'LG89')
+    for (const valid of ['', 'aa00', 'pm95', 'rr99'])
+      assert.equal(committedGrid(clean(name, valid), 'LG89'), valid.toUpperCase())
+  }
+})
+
+test('pasted RX is checked as a whole before clamping', () => {
+  const commit = text => frequency(clean('nfqso', text), '1430')
+  assert.equal(commit('10000'), '5000')
+  assert.equal(commit('-100'), '0')
+  assert.equal(commit(' 1425.9 '), '1426')
+  assert.equal(commit('12x34'), '1430')
+  assert.equal(commit(''), '0')
 })
 
 test('slot progress follows UTC through half slots, mode changes and midnight', () => {

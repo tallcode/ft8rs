@@ -1,48 +1,15 @@
 //! Incremental projection of the ordinary and DX logs into the shared WebView.
 //! Each update trims evicted messages, keeps an unchanged prefix and replaces
-//! only the affected suffix. The receiver, filters and comparison stay in Rust.
+//! only the affected suffix. Rust filters by message type and compares sources.
+//! The WebView applies callsign substring filters to this projection.
 use serde_json::{json, Value};
 
 use super::decode_log::{
-    call_candidate, fill_target_context, slot_label, DecodeLog, DecodeSource, DisplayItem,
+    call_candidate, fill_target_context, sender, slot_label, DecodeLog, DecodeSource,
 };
-use super::{dx::GridPath, norm, Ft8rsApp};
+use super::{dx::GridPath, station_fields::normalized, Ft8rsApp};
 use crate::i18n::Locale;
 use ft8rs::DecodeProfile;
-
-#[derive(Default)]
-pub(super) struct Changes {
-    // Index in the model. The WebView only sees rows left by display filters.
-    from: Option<usize>,
-    dropped: usize,
-}
-
-impl Changes {
-    pub(super) fn fresh() -> Self {
-        Self {
-            from: Some(0),
-            dropped: 0,
-        }
-    }
-    pub(super) fn reset(&mut self) {
-        *self = Self::fresh();
-    }
-    pub(super) fn changed(&mut self, index: usize) {
-        self.from = Some(self.from.map_or(index, |from| from.min(index)));
-    }
-    pub(super) fn evict(&mut self, count: usize, visible: usize) {
-        self.from = self.from.map(|from| from.saturating_sub(count));
-        self.dropped += visible;
-    }
-    pub(super) fn take(&mut self, reset: bool) -> Option<(usize, usize)> {
-        let pending = std::mem::take(self);
-        if reset {
-            Some((0, 0))
-        } else {
-            pending.from.map(|index| (index, pending.dropped))
-        }
-    }
-}
 
 #[derive(Default)]
 pub(super) struct TableState {
@@ -51,28 +18,13 @@ pub(super) struct TableState {
     path: Option<GridPath>,
 }
 
-// Identify roles once for the whole message. Line wrapping and later changes
-// of the operator's callsign never change the sender position.
-fn sender_index(words: &[&str]) -> Option<usize> {
-    match words {
-        ["CQ" | "QRZ" | "DE", ..] => words
-            .iter()
-            .enumerate()
-            .skip(1)
-            .find(|(_, word)| call_candidate(word).is_some())
-            .map(|(i, _)| i),
-        ["TU;", ..] => Some(2),
-        [_, "RR73;", ..] => Some(3),
-        _ => Some(1),
-    }
-}
-
 pub(super) fn selected_rx(freq: f64) -> String {
     // External senders can report frequencies beyond the supported audio range.
     (freq.round().clamp(0., 5000.) as u32).to_string()
 }
 
 pub(super) fn message(
+    view_id: u64,
     utc: &str,
     db: &str,
     dt: &str,
@@ -86,19 +38,22 @@ pub(super) fn message(
         .filter_map(|(i, word)| call_candidate(word).map(|_| i))
         .collect();
     json!({
-        "utc": utc, "db": db, "dt": dt, "freq": freq,
-        "words": body, "tag": tag, "calls": calls, "sender": sender_index(body)
+        "id": view_id, "utc": utc, "db": db, "dt": dt, "freq": freq,
+        "words": body, "tag": tag, "calls": calls, "sender": sender(body).map(|(index, _)| index)
     })
 }
 
 fn ordinary_row(row: &super::decode_log::Row) -> Value {
-    // The formatted prefix is whitespace-delimited, not byte-indexed. FT4
-    // half-second times and large measurements can exceed the minimum widths.
-    let mut parts = row.text.split_whitespace();
-    let [utc, db, dt, freq] = std::array::from_fn(|_| parts.next().unwrap_or("—"));
-    let words: Vec<_> = parts.collect();
-    let (body, tags) = words.split_at(row.tokens.len().min(words.len()));
-    let mut item = message(utc, db, dt, freq, body, &tags.join(" "));
+    let words: Vec<_> = row.body.split_whitespace().collect();
+    let mut item = message(
+        row.view_id,
+        &row.utc,
+        &row.snr.to_string(),
+        &format!("{:.1}", row.dt),
+        &(row.freq.round() as i64).to_string(),
+        &words,
+        &row.tags,
+    );
     item["source"] = Value::from(match row.source {
         DecodeSource::Local => "local",
         DecodeSource::External => "external",
@@ -109,42 +64,26 @@ fn ordinary_row(row: &super::decode_log::Row) -> Value {
 
 fn ordinary_patch(log: &mut DecodeLog, reset: bool) -> Option<Value> {
     let (from, drop) = log.changes.take(reset)?;
-    let (rows, items) = log.display();
-    // A new row within the current slot needs no preceding messages. On
-    // the first visible message of a slot include its separator as well.
-    let mut start = rows.get(from).map_or(items.len(), |first| {
-        items.partition_point(|item| match item {
-            DisplayItem::Separator(slot, _) => *slot <= first.slot,
-            DisplayItem::Decode(i) => *i < from,
-        })
-    });
-    if start > 0 && matches!(items[start - 1], DisplayItem::Separator(..)) {
-        start -= 1;
-    }
-    let keep = items[..start]
-        .iter()
-        .filter(|i| matches!(i, DisplayItem::Decode(_)))
-        .count();
-    let mut divider = None;
-    let mut tail = Vec::with_capacity(items.len() - start);
-    for item in &items[start..] {
-        match *item {
-            DisplayItem::Separator(slot, band) => divider = Some(slot_label(slot, band)),
-            DisplayItem::Decode(i) => {
-                let mut entry = ordinary_row(&rows[i]);
-                if let Some(label) = divider.take() {
-                    entry["slot"] = Value::from(label);
-                }
-                tail.push(entry);
-            }
+    // Only visit the changed suffix and its nearest visible predecessor.
+    // Separators belong to the first visible row in a slot, never to hidden ones.
+    let mut previous = log.visible(..from).next_back().map(|row| row.slot);
+    let mut tail = Vec::new();
+    for row in log.visible(from..) {
+        let mut entry = ordinary_row(row);
+        if previous != Some(row.slot) {
+            entry["slot"] = Value::from(slot_label(row.slot, row.slot_band));
         }
+        previous = Some(row.slot);
+        tail.push(entry);
     }
+    let keep = log.visible_count() - tail.len();
     // An eviction can remove the first message in a multi-message slot.
-    let head = match items.first() {
-        Some(DisplayItem::Separator(slot, band)) if drop > 0 && keep > 0 => {
-            Some(slot_label(*slot, *band))
-        }
-        _ => None,
+    let head = if drop > 0 && keep > 0 {
+        log.visible(..)
+            .next()
+            .map(|row| slot_label(row.slot, row.slot_band))
+    } else {
+        None
     };
     Some(row_patch(drop, keep, head, tail))
 }
@@ -157,8 +96,8 @@ pub(super) fn row_patch(drop: usize, keep: usize, head: Option<String>, rows: Ve
 
 impl Ft8rsApp {
     pub(super) fn table_update(&mut self, reset: bool) -> Option<Value> {
-        let mut target = norm(&self.preferences.hiscall).unwrap_or_default();
-        let mut own = norm(&self.preferences.mycall).unwrap_or_default();
+        let mut target = normalized(&self.preferences.hiscall).unwrap_or_default();
+        let mut own = normalized(&self.preferences.mycall).unwrap_or_default();
         let dx = self.preferences.profile == DecodeProfile::Dx;
         let running = self.is_monitoring();
         let active = self
@@ -172,7 +111,7 @@ impl Ft8rsApp {
             (target, own) = log.identity();
             (log.patch(reset), log.side())
         } else if dx {
-            let grid = norm(&self.preferences.hisgrid);
+            let grid = normalized(&self.preferences.hisgrid);
             (
                 reset.then(|| row_patch(0, 0, None, vec![])),
                 json!({"grid":grid,"last":null,"tracks":[]}),
@@ -187,13 +126,15 @@ impl Ft8rsApp {
                 side["grid"].as_str().unwrap_or_default(),
             );
             side["path"] = json!(self.table.path);
-            side["calls"] = json!(self.preferences.dx_calls);
-            side["nn_ready"] = json!(self.preferences.dx_model.is_some());
+            side["checking"] = json!(self.resource_checks.checking());
+            side["calls"] = json!(self.preferences.resources.dx_calls);
+            side["nn_ready"] = json!(self.preferences.resources.dx_model.is_some());
             side["alert"] = json!(self.preferences.dx_alert);
             side["alert_device"] = json!(match &self.preferences.alert_device {
                 None => "unselected",
-                Some(d) if self.alert_outputs.find(&d.id).is_some() => "ready",
-                Some(_) => "unavailable",
+                Some(d) if self.alert_outputs.find(&d.id).is_none() => "unavailable",
+                Some(d) if self.alert_outputs.playback_failed(d) => "failed",
+                Some(_) => "ready",
             });
         }
         let context = json!({
@@ -222,7 +163,7 @@ impl Ft8rsApp {
         let action = args["action"].as_str();
         if dx {
             let Some(log) = self.dx.as_mut() else { return };
-            if self.table.context["preview"] == true || log.changes.from.is_some() {
+            if self.table.context["preview"] == true || log.changes.pending() {
                 return;
             }
             if action == Some("clear") {
@@ -230,27 +171,15 @@ impl Ft8rsApp {
                 return;
             }
             let Some(index) = index(args) else { return };
-            match action {
-                Some("choose") => {
-                    let Some((target, freq, grid)) = log.selection(index) else {
-                        return;
-                    };
-                    self.preferences.hiscall = target;
-                    if let Some(grid) = grid {
-                        self.preferences.hisgrid = grid;
-                    }
-                    self.preferences.nfqso = freq;
-                }
-                Some("track") => {
-                    let Some(freq) = log.track_frequency(index) else {
-                        return;
-                    };
-                    self.preferences.nfqso = freq;
-                }
-                _ => return,
-            }
+            let frequency = match action {
+                Some("choose") => log.formal_frequency(index),
+                Some("track") => log.track_frequency(index),
+                _ => None,
+            };
+            let Some(freq) = frequency else { return };
+            self.preferences.nfqso = freq;
         } else {
-            if self.decode_log.changes.from.is_some() {
+            if self.decode_log.changes.pending() {
                 return;
             }
             if action == Some("clear") {
@@ -261,15 +190,7 @@ impl Ft8rsApp {
                 return;
             }
             let Some(index) = index(args) else { return };
-            let (rows, items) = self.decode_log.display();
-            let Some(row) = items
-                .iter()
-                .filter_map(|item| match item {
-                    DisplayItem::Decode(i) => Some(&rows[*i]),
-                    _ => None,
-                })
-                .nth(index)
-            else {
+            let Some(row) = self.decode_log.visible(..).nth(index) else {
                 return;
             };
             fill_target_context(
@@ -311,12 +232,92 @@ mod tests {
         row
     }
 
+    fn contest(slot: u64) -> Row {
+        let mut row =
+            crate::app::decode_log::local_decode_row(ft8rs_engine::protocol::DecodeRecord {
+                mode: ft8rs::DecodeMode::Ft4,
+                timestamp: ft8rs::SlotTimestamp::parse("000007").unwrap(),
+                row: ft8rs::stream::StreamDecodedMessage {
+                    freq: 1108.,
+                    dt: 0.2,
+                    snr: -19.,
+                    msg: "CQ K1ABC/R FN42".into(),
+                    sync: 0.,
+                    itone: [0; 79],
+                },
+                provenance: ft8rs::stream::session::StreamDecodeProvenance::Experiment,
+                stage: ft8rs_engine::protocol::DecodeStage::Final,
+            });
+        row.slot.utc_slot = slot;
+        row
+    }
+
+    #[test]
+    fn projection_preserves_empty_slot_gaps_and_repeated_clock_labels() {
+        let mut log = DecodeLog::default();
+        let mut batch = log.batch(7., SHOW_ALL);
+        for (slot, text) in [
+            (10, "CQ K1ABC FN42"),
+            (10, "CQ W1AW FN31"),
+            (13, "CQ W1AW FN31"),
+        ] {
+            batch.insert(external(slot, text));
+        }
+        let mut repeated = external(13, "CQ W1AW FN31");
+        repeated.slot.clock_segment = 1;
+        batch.insert(repeated);
+        let patch = ordinary_patch(&mut log, false).unwrap();
+        let rows = patch["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        assert!(rows[0]["slot"].is_string());
+        assert!(rows[1].get("slot").is_none());
+        assert!(rows[2]["slot"].is_string());
+        assert_eq!(rows[2]["slot"], rows[3]["slot"]);
+        assert_ne!(rows[2]["id"], rows[3]["id"]);
+    }
+
+    #[test]
+    fn hidden_evictee_and_visible_udp_pair_keep_incremental_counts_exact() {
+        let filters = DisplayFilters {
+            hide_contest: true,
+            ..SHOW_ALL
+        };
+        let mut log = DecodeLog::default();
+        let mut batch = log.batch(7., filters);
+        batch.insert(contest(0));
+        for i in 1..20_000 {
+            batch.insert(external(i, "CQ W1AW FN31"));
+        }
+        log.changes.take(false);
+        let hidden = contest(20_000);
+        let id = hidden.view_id;
+        log.batch(7., filters).insert(hidden);
+        let evicted = ordinary_patch(&mut log, false).unwrap();
+        assert_eq!(evicted["drop"], 0);
+        assert_eq!(evicted["keep"], 19_999);
+        assert_eq!(evicted["rows"], json!([]));
+
+        log.batch(7., filters)
+            .insert(external(20_000, "CQ K1ABC/R FN42"));
+        let pair = ordinary_patch(&mut log, false).unwrap();
+        assert_eq!(pair["keep"], 19_999);
+        assert_eq!(pair["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(pair["rows"][0]["id"], id);
+        assert_eq!(pair["rows"][0]["source"], "both");
+        assert_eq!(pair["rows"][0]["db"], "-19");
+        assert_eq!(pair["rows"][0]["tag"], "exp");
+        assert!(pair["rows"][0]["slot"].is_string());
+        assert_eq!(log.visible_count(), log.visible(..).count());
+    }
+
     #[test]
     fn compare_fold_replaces_existing_slot_including_half_second_time_and_tags() {
         let mut log = DecodeLog::default();
         log.batch(7., SHOW_ALL)
             .insert(external(0, "CQ DX 3B8FF LG89"));
         let first = ordinary_patch(&mut log, false).unwrap();
+        let id = first["rows"][0]["id"].as_u64().unwrap();
+        assert_ne!(id, 0);
         assert_eq!(first["rows"][0]["source"], "external");
         assert_eq!(
             first["rows"][0]["slot"],
@@ -325,11 +326,13 @@ mod tests {
         assert_eq!(first["rows"][0]["utc"], "000007.5");
         assert_eq!(first["rows"][0]["calls"], json!([2]));
         let mut local = external(0, "CQ DX 3B8FF LG89");
+        assert_ne!(local.view_id, id);
         local.source = DecodeSource::Local;
-        local.text.push_str(" NN");
+        local.tags = "NN".into();
         log.batch(7., SHOW_ALL).insert(local);
         let merged = ordinary_patch(&mut log, false).unwrap();
         assert_eq!(merged["keep"], 0);
+        assert_eq!(merged["rows"][0]["id"], id);
         assert_eq!(merged["rows"][0]["source"], "both");
         assert_eq!(merged["rows"][0]["tag"], "NN");
         assert_eq!(
@@ -342,10 +345,18 @@ mod tests {
     #[test]
     fn append_late_insert_refilter_reconnect_and_clear_preserve_visible_order() {
         let mut log = DecodeLog::default();
+        let mut ids = [0; 3];
         for (slot, keep) in [(0, 0), (2, 1), (1, 1)] {
             log.batch(7., SHOW_ALL)
                 .insert(external(slot, "E51A W9XYZ RR73"));
             let patch = ordinary_patch(&mut log, false).unwrap();
+            let id = patch["rows"][0]["id"].as_u64().unwrap();
+            assert!(!ids.contains(&id));
+            ids[slot as usize] = id;
+            if slot == 1 {
+                // The late insertion moves slot 2 but does not replace its message.
+                assert_eq!(patch["rows"][1]["id"], ids[2]);
+            }
             assert_eq!(patch["keep"], keep);
             assert_eq!(
                 patch["rows"].as_array().unwrap().len(),
@@ -355,6 +366,9 @@ mod tests {
         let all = ordinary_patch(&mut log, true).unwrap();
         assert_eq!(all["keep"], 0);
         assert_eq!(all["rows"].as_array().unwrap().len(), 3);
+        for (index, id) in ids.into_iter().enumerate() {
+            assert_eq!(all["rows"][index]["id"], id);
+        }
         log.refilter(SHOW_ALL);
         assert_eq!(ordinary_patch(&mut log, false), Some(all));
         log.clear();
@@ -404,23 +418,50 @@ mod tests {
     }
 
     #[test]
-    fn sender_roles_skip_grids_reports_and_direction_markers() {
-        for (text, index) in [
-            ("CQ DX E51A RG37", 2),
-            ("CQ 072 E51A RG37", 2),
-            ("JA1FWS <E51A> +02", 1),
-            ("E51A VK3AMP R-14", 1),
-            ("TU; JA1FWS E51A R 579 MA", 2),
-            ("K1ABC RR73; JA1FWS <E51A> -08", 3),
+    fn highlighting_and_double_click_share_the_sender() {
+        for (text, index, expected_call, expected_grid) in [
+            ("CQ DX E51A RG37", 2, "E51A", "RG37"),
+            ("CQ 072 E51A RG37", 2, "E51A", "RG37"),
+            ("QRZ DX E51A RG37", 2, "E51A", "RG37"),
+            ("DE E51A RG37", 1, "E51A", "RG37"),
+            ("JA1FWS <E51A> +02", 1, "E51A", ""),
+            ("E51A VK3AMP R-14", 1, "VK3AMP", ""),
+            ("TU; JA1FWS E51A R 579 MA", 2, "E51A", ""),
+            ("K1ABC RR73; JA1FWS <E51A> -08", 3, "E51A", ""),
         ] {
-            let row = ordinary_row(&external(0, text));
+            let decoded = external(0, text);
+            let row = ordinary_row(&decoded);
             assert_eq!(row["sender"], index);
             assert!(row["calls"].as_array().unwrap().contains(&json!(index)));
+            let mut call = "W1AW".to_owned();
+            let mut grid = "FN31".to_owned();
+            fill_target_context(&mut call, &mut grid, &decoded.tokens);
+            assert_eq!(call, expected_call, "{text}");
+            assert_eq!(grid, expected_grid, "{text}");
         }
         assert_eq!(
             ordinary_row(&external(0, "JA1FWS E51A RR73"))["calls"],
             json!([0, 1])
         );
+    }
+
+    #[test]
+    fn unknown_senders_do_not_highlight_or_replace_a_target() {
+        for text in [
+            "CQ <...> RG37",
+            "DE <...> 16A",
+            "K1ABC <...> RR73",
+            "TU; JA1FWS <...> R 579 MA",
+            "K1ABC RR73; JA1FWS <...> -08",
+            "K1ABC RR73;",
+        ] {
+            let decoded = external(0, text);
+            assert!(ordinary_row(&decoded)["sender"].is_null(), "{text}");
+            let mut call = "W1AW".to_owned();
+            let mut grid = "FN31".to_owned();
+            fill_target_context(&mut call, &mut grid, &decoded.tokens);
+            assert_eq!((call.as_str(), grid.as_str()), ("W1AW", "FN31"), "{text}");
+        }
     }
 
     #[test]

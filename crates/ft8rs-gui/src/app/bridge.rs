@@ -65,6 +65,20 @@ struct Client {
     in_flight: Option<u64>,
 }
 
+impl Client {
+    // A failed render may have applied only part of a patch. Discard both
+    // snapshot baselines so the next packet replaces state and table together.
+    fn finish_packet(&mut self, serial: u64, resync: bool) {
+        if self.in_flight != Some(serial) {
+            return;
+        }
+        self.in_flight = None;
+        if resync {
+            self.last = None;
+        }
+    }
+}
+
 fn run(
     window: WebviewWindow,
     store: Arc<Mutex<Store>>,
@@ -104,13 +118,16 @@ fn run(
                 Input::Fullscreen(value) => app.fullscreen = value,
                 Input::Closed(label) => {
                     clients.remove(&label);
+                    if label == "settings" {
+                        app.settings_open = false;
+                    }
                 }
                 Input::Action(label, kind, arg) => match kind.as_str() {
-                    "ack" => {
-                        if let Some(c) = clients.get_mut(&label) {
-                            if c.in_flight == arg.as_u64() {
-                                c.in_flight = None;
-                            }
+                    "ack" | "resync" => {
+                        if let (Some(client), Some(serial)) =
+                            (clients.get_mut(&label), arg.as_u64())
+                        {
+                            client.finish_packet(serial, kind == "resync");
                         }
                     }
                     "dialog" => match arg.as_str() {
@@ -119,6 +136,9 @@ fn run(
                         Some("copyright") => app.dialog = Some("copyright"),
                         None if label != "main" => {
                             clients.remove(&label);
+                            if label == "settings" {
+                                app.settings_open = false;
+                            }
                             close_panel(&handle, label);
                         }
                         _ => {}
@@ -137,6 +157,7 @@ fn run(
                 }
                 Input::Quit => {
                     app.auto_start_pending = false;
+                    app.start_after_check = false;
                     quit = true;
                     break;
                 }
@@ -149,9 +170,7 @@ fn run(
         let more = app.tick();
         if quit || last_save.elapsed() >= Duration::from_secs(2) {
             let mut data = store.lock().unwrap();
-            if app.pending_confirm.is_none() {
-                app.preferences.save(&mut data);
-            }
+            app.preferences.save(&mut data);
             if let Err(e) = data.flush() {
                 app.error = Some(e);
             }
@@ -186,8 +205,8 @@ fn run(
             });
             last_menu = Some(menu);
         }
-        let prompt =
-            app.pending_confirm.is_some() || matches!(app.monitor.status, EngineStatus::Error(_));
+        let prompt = app.monitor.pending_target.is_some()
+            || matches!(app.monitor.status, EngineStatus::Error(_));
         if prompt && !prompt_active {
             let w = window.clone();
             let _ = handle.run_on_main_thread(move || focus(&w));
@@ -242,6 +261,26 @@ fn run(
             thread::park_timeout(Duration::from_millis(wait));
         }
     }
+}
+
+#[test]
+fn resync_replaces_only_the_failed_packets_baseline() {
+    let mut client = Client {
+        output: Channel::new(|_| Ok(())),
+        last: Some(json!({"theme": "auto"})),
+        in_flight: Some(12),
+    };
+    client.finish_packet(11, true);
+    assert_eq!(client.in_flight, Some(12));
+    assert!(client.last.is_some());
+    client.finish_packet(12, false);
+    assert!(client.in_flight.is_none());
+    client.finish_packet(12, true);
+    assert!(client.last.is_some());
+    client.in_flight = Some(13);
+    client.finish_packet(13, true);
+    assert!(client.in_flight.is_none());
+    assert!(client.last.is_none());
 }
 
 fn focus(window: &WebviewWindow) {

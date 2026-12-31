@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::station_fields::is_grid4;
 
 fn dx(msg: &str) -> (Option<String>, Option<String>) {
     dx_call_and_grid(&norm_tokens(msg))

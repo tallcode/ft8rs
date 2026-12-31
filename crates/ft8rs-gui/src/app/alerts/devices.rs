@@ -4,14 +4,26 @@ use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, DeviceType, InterfaceType};
 use std::collections::BTreeMap;
 
-pub(in crate::app) fn alert_devices() -> Vec<(String, String)> {
+#[derive(Clone)]
+pub(in crate::app) struct AlertDevice {
+    pub id: String,
+    // Only a label for a disconnected device. A name is never a selector.
+    pub name: String,
+}
+
+pub(super) fn list() -> Vec<AlertDevice> {
     let Ok(outputs) = enumerate() else {
         log::warn!("DX alert output enumeration unavailable");
         return Vec::new();
     };
     outputs
         .into_iter()
-        .filter_map(|(id, device)| Some((id, name(&device)?)))
+        .filter_map(|(id, device)| {
+            Some(AlertDevice {
+                id,
+                name: name(&device)?,
+            })
+        })
         .collect()
 }
 
@@ -55,7 +67,7 @@ fn enumerate() -> Result<BTreeMap<String, Device>, &'static str> {
 fn pinned<T>(devices: impl Iterator<Item = (String, T)>) -> BTreeMap<String, T> {
     let mut entries = BTreeMap::new();
     for (id, device) in devices {
-        if fixed_endpoint(&id) {
+        if is_explicit_output_id(&id) {
             // An ID collision invalidates every occurrence, including the first.
             entries
                 .entry(id)
@@ -79,13 +91,15 @@ fn pinned<T>(devices: impl Iterator<Item = (String, T)>) -> BTreeMap<String, T> 
         .collect()
 }
 
-pub(in crate::app) fn fixed_endpoint(id: &str) -> bool {
+/// Validate the ID format only. Playback still needs a unique, live device.
+pub(in crate::app) fn is_explicit_output_id(id: &str) -> bool {
     let Some((host, endpoint)) = id.split_once(':') else {
         return false;
     };
     match host {
         "coreaudio" | "wasapi" => {
-            !endpoint.trim().is_empty() && !endpoint.eq_ignore_ascii_case("default")
+            let endpoint = endpoint.trim();
+            !endpoint.is_empty() && !endpoint.eq_ignore_ascii_case("default")
         }
         // Only explicit named ALSA hardware. Numeric card indices can be
         // reassigned on reconnect and virtual PCMs can follow other routes.
@@ -147,7 +161,9 @@ mod tests {
         for id in [
             "default",
             "coreaudio:",
+            "coreaudio: Default ",
             "wasapi:default",
+            "wasapi:DEFAULT",
             "alsa:default",
             "alsa:default:CARD=PCH",
             "alsa:pulse",
@@ -160,7 +176,7 @@ mod tests {
             "pulseaudio:default",
             "jack:output",
         ] {
-            assert!(!fixed_endpoint(id), "{id}");
+            assert!(!is_explicit_output_id(id), "{id}");
         }
     }
 

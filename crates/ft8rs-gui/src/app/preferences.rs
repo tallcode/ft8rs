@@ -3,24 +3,15 @@ use ft8rs::stream::session::{DecodeProfile, StreamDecodeConfig};
 use ft8rs_engine::reconfig::EngineState;
 use ft8rs_engine::report::UdpConfig;
 use ft8rs_engine::soundcard::{InputChannel, SoundcardDeviceInfo};
-use std::time::{Duration, Instant, SystemTime};
+use std::path::Path;
 
-use super::alert_outputs::AlertDevice;
+use super::alerts::{is_explicit_output_id, AlertDevice};
 use super::decode_log::DisplayFilters;
-use super::nn_models::{self, Status as ModelStatus};
-use super::norm;
+use super::decoder_resources::VerifiedResources;
+use super::nn_models;
+use super::station_fields::{committed_grid, normalized, sanitize_callsign};
 use crate::i18n::Language;
 use crate::storage::Store;
-
-pub(super) fn callsign_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '/'
-}
-
-pub(super) fn sanitize_callsign(text: &str) -> String {
-    let mut call = text.to_ascii_uppercase();
-    call.retain(callsign_char);
-    call
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ThemePreference {
@@ -79,9 +70,9 @@ pub(super) enum SettingsTab {
 /// Keep a related pair of edits together until both fields are valid. Only the
 /// settings panel reads these drafts. The engine and storage see committed values.
 #[derive(Default)]
-pub(super) struct Draft(Option<(String, String)>);
+pub(super) struct PairedFieldDraft(Option<(String, String)>);
 
-impl Draft {
+impl PairedFieldDraft {
     pub(super) fn fields<'a>(&'a self, first: &'a str, second: &'a str) -> (&'a str, &'a str) {
         self.0
             .as_ref()
@@ -134,38 +125,10 @@ fn valid_endpoint(host: &str, port: &str) -> bool {
     !host.trim().is_empty() && parse_port(port).is_ok()
 }
 
-#[derive(Default)]
-struct PrefixTable {
-    ready: bool,
-    checked: Option<Instant>,
-    stamp: Option<(SystemTime, u64)>,
-}
-
-impl PrefixTable {
-    fn refresh(&mut self, force: bool) {
-        if !force
-            && self
-                .checked
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
-        {
-            return;
-        }
-        let stamp = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.with_file_name("cty.dat").metadata().ok())
-            .and_then(|m| Some((m.modified().ok()?, m.len())));
-        if force || self.checked.is_none() || self.stamp != stamp || stamp.is_none() {
-            self.ready = ft8rs::stream::validation::validate_local_cty().is_ok();
-            self.stamp = stamp;
-        }
-        self.checked = Some(Instant::now());
-    }
-}
-
 pub(super) struct Preferences {
-    pub(super) frequency_draft: Draft,
-    pub(super) output_draft: Draft,
-    pub(super) compare_draft: Draft,
+    pub(super) frequency_draft: PairedFieldDraft,
+    pub(super) output_draft: PairedFieldDraft,
+    pub(super) compare_draft: PairedFieldDraft,
     pub(super) mycall: String,
     pub(super) hiscall: String,
     pub(super) hisgrid: String,
@@ -175,18 +138,14 @@ pub(super) struct Preferences {
     pub(super) auto_start_monitor: bool,
     pub(super) dx_alert: bool,
     pub(super) alert_device: Option<AlertDevice>,
-    pub(super) dx_calls: super::dx::CallDatabase,
+    pub(super) resources: VerifiedResources,
     pub(super) mode: ft8rs::DecodeMode,
     pub(super) profile: DecodeProfile,
     pub(super) swl: bool,
     pub(super) hybrid_experiment: bool,
     pub(super) hybrid_nn: bool,
     pub(super) hybrid_callsign_filter: bool,
-    prefix_table: PrefixTable,
     pub(super) nn_path: String,
-    pub(super) nn_status: Option<ModelStatus>,
-    // Local-only DX selection. Never overwrite the operator's Hybrid preference.
-    pub(super) dx_model: Option<std::path::PathBuf>,
     pub(super) nfa: String,
     pub(super) nfb: String,
     pub(super) mygrid: String,
@@ -215,6 +174,7 @@ impl Preferences {
         if mode == self.mode || !mode.supports(self.profile) {
             return false;
         }
+        self.resources.nn_status = None;
         self.mode = mode;
         true
     }
@@ -223,6 +183,7 @@ impl Preferences {
         if profile == self.profile || !self.mode.supports(profile) {
             return false;
         }
+        self.resources = VerifiedResources::default();
         self.profile = profile;
         true
     }
@@ -241,7 +202,7 @@ impl Preferences {
         // until the operator explicitly chooses a playback endpoint.
         let alert_device = stored("alert_device").and_then(|selector| {
             let id = selector.strip_prefix("id:")?;
-            super::dx::is_alert_endpoint(id).then(|| AlertDevice {
+            is_explicit_output_id(id).then(|| AlertDevice {
                 id: id.to_owned(),
                 name: load("alert_device_name", ""),
             })
@@ -254,18 +215,18 @@ impl Preferences {
         }
         let default_model = nn_models::legacy_path();
         let mut prefs = Self {
-            frequency_draft: Draft::default(),
-            output_draft: Draft::default(),
-            compare_draft: Draft::default(),
+            frequency_draft: PairedFieldDraft::default(),
+            output_draft: PairedFieldDraft::default(),
+            compare_draft: PairedFieldDraft::default(),
             language,
             theme: ThemePreference::load(storage),
             auto_start_monitor: load_bool("auto_start_monitor", false),
             dx_alert: alert_device.is_some() && load_bool("dx_alert", false),
             alert_device,
-            dx_calls: Default::default(),
+            resources: Default::default(),
             mycall: sanitize_callsign(&load("mycall", "")),
             hiscall: sanitize_callsign(&load("hiscall", "")),
-            hisgrid: load("hisgrid", ""),
+            hisgrid: committed_grid(&load("hisgrid", "")).unwrap_or_default(),
             nfqso: stored("nfqso")
                 .and_then(|value| value.trim().parse::<u32>().ok())
                 .filter(|&value| value <= 5000)
@@ -276,14 +237,11 @@ impl Preferences {
             swl: load_bool("swl", false),
             hybrid_experiment: load_bool("hybrid_experiment", false),
             hybrid_callsign_filter: load_bool("hybrid_callsign_filter", false),
-            prefix_table: PrefixTable::default(),
             hybrid_nn: load_bool("hybrid_nn", false),
             nn_path: load("hybrid_nn_model", &default_model.to_string_lossy()),
-            nn_status: None,
-            dx_model: None,
             nfa: "200".into(),
             nfb: "3000".into(),
-            mygrid: load("mygrid", ""),
+            mygrid: committed_grid(&load("mygrid", "")).unwrap_or_default(),
             udp_on: false,
             udp_host: "127.0.0.1".into(),
             udp_port: "2238".into(),
@@ -325,58 +283,7 @@ impl Preferences {
                 stored("udp_in_port").as_deref(),
             ),
         );
-        prefs.refresh_hybrid_options();
         prefs
-    }
-
-    pub(super) fn refresh_hybrid_options(&mut self) {
-        self.refresh_nn(false, nn_models::discover);
-        if self.hybrid_callsign_filter {
-            self.refresh_callsign_filter(true);
-        }
-    }
-
-    fn ft8_hybrid(&self) -> bool {
-        self.mode == ft8rs::DecodeMode::Ft8 && self.profile == DecodeProfile::Hybrid
-    }
-
-    pub(super) fn callsign_filter_ready(&self) -> bool {
-        self.profile == DecodeProfile::Hybrid && self.prefix_table.ready
-    }
-
-    // Both modes use one Hybrid preference. Other profiles keep it dormant.
-    pub(super) fn refresh_callsign_filter(&mut self, force: bool) -> bool {
-        if self.profile != DecodeProfile::Hybrid {
-            return false;
-        }
-        self.prefix_table.refresh(force);
-        if self.hybrid_callsign_filter && !self.prefix_table.ready {
-            self.hybrid_callsign_filter = false;
-            return true;
-        }
-        false
-    }
-
-    pub(super) fn check_nn_model(&mut self) {
-        self.refresh_nn(true, nn_models::discover);
-    }
-
-    fn refresh_nn(&mut self, force: bool, discover: impl FnOnce(&mut String) -> ModelStatus) {
-        self.dx_model = None;
-        if self.mode == ft8rs::DecodeMode::Ft8 && self.profile == DecodeProfile::Dx {
-            let mut path = self.nn_path.clone();
-            self.dx_calls = super::dx::CallDatabase::inspect();
-            self.dx_model = discover(&mut path).usable().then(|| path.trim().into());
-            self.nn_status = None;
-        } else if !self.ft8_hybrid() {
-            self.nn_status = None;
-        } else if force || self.hybrid_nn {
-            let status = discover(&mut self.nn_path);
-            if !status.usable() {
-                self.hybrid_nn = false;
-            }
-            self.nn_status = Some(status);
-        }
     }
 
     pub(super) fn save(&self, storage: &mut Store) {
@@ -428,23 +335,14 @@ impl Preferences {
         let mut config = StreamDecodeConfig {
             mode: self.mode,
             profile: self.profile,
-            mycall: norm(&self.mycall),
-            mygrid: norm(&self.mygrid),
-            hiscall: norm(&self.hiscall),
-            hisgrid: norm(&self.hisgrid),
+            mycall: normalized(&self.mycall),
+            mygrid: normalized(&self.mygrid),
+            hiscall: normalized(&self.hiscall),
+            hisgrid: normalized(&self.hisgrid),
             swl: self.swl,
             hybrid_experiment: self.mode == ft8rs::DecodeMode::Ft4 && self.hybrid_experiment,
             hybrid_callsign_filter: self.hybrid_callsign_filter && self.callsign_filter_ready(),
-            hybrid_nn_model: if self.mode == ft8rs::DecodeMode::Ft8
-                && self.profile == DecodeProfile::Dx
-            {
-                self.dx_model.clone()
-            } else {
-                (self.ft8_hybrid()
-                    && self.hybrid_nn
-                    && self.nn_status.is_some_and(ModelStatus::usable))
-                .then(|| self.nn_path.trim().into())
-            },
+            hybrid_nn_model: self.active_nn_model().map(Path::to_owned),
             nagain: false,
             filter: false,
             hide_dupes: false,
@@ -573,6 +471,26 @@ mod tests {
     }
 
     #[test]
+    fn loaded_grids_are_empty_or_complete_locators() {
+        let mut store = Store::default();
+        for (input, expected) in [
+            ("pm95", "PM95"),
+            (" AA00 ", "AA00"),
+            ("RR99", "RR99"),
+            ("ZZ99", ""),
+            ("PM", ""),
+            ("RR73", ""),
+            ("", ""),
+        ] {
+            store.set_string("mygrid", input.into());
+            store.set_string("hisgrid", input.into());
+            let prefs = Preferences::load(Some(&store));
+            assert_eq!(prefs.mygrid, expected);
+            assert_eq!(prefs.hisgrid, expected);
+        }
+    }
+
+    #[test]
     fn legacy_invalid_pairs_become_drafts_with_safe_revert_values() {
         let mut storage = Store::default();
         for (key, value) in [
@@ -639,7 +557,7 @@ mod tests {
         let mut p = Preferences::load(Some(&storage));
         assert!(p.output_draft.pending());
         assert!(p.invalid_monitor_settings_page().is_none());
-        p.output_draft = Draft::default();
+        p.output_draft = PairedFieldDraft::default();
         assert!(p.settings_validation_error(SettingsTab::Output).is_none());
         assert!(!p.udp_on);
         assert!(p.udp_in_on);
@@ -705,8 +623,7 @@ mod tests {
         assert!(preferences.select_profile(DecodeProfile::Hybrid));
         assert!(preferences.select_mode(DecodeMode::Ft4));
         preferences.hybrid_experiment = true;
-        // FT4 Hybrid validates the shared prefix table on restore, but must
-        // never look for a saved FT8 neural model.
+        // File checks run asynchronously after restoring the saved options.
         assert!(!preferences.hybrid_callsign_filter);
         preferences.hybrid_callsign_filter = true;
         preferences.hybrid_nn = true;
@@ -717,16 +634,13 @@ mod tests {
             Some("1")
         );
         let restored = Preferences::load(Some(&storage));
-        assert!(restored.prefix_table.checked.is_some());
-        assert_eq!(restored.hybrid_callsign_filter, restored.prefix_table.ready);
+        assert!(restored.hybrid_callsign_filter);
+        assert!(!restored.callsign_filter_ready());
         assert!(restored.hybrid_nn);
-        assert!(restored.nn_status.is_none());
+        assert!(restored.resources.nn_status.is_none());
         let saved = restored.build_state(&[]).unwrap();
         assert!(saved.config.hybrid_nn_model.is_none());
-        assert_eq!(
-            saved.config.hybrid_callsign_filter,
-            restored.prefix_table.ready
-        );
+        assert!(!saved.config.hybrid_callsign_filter);
         assert_eq!(saved.config.mode, DecodeMode::Ft4);
         assert_eq!(saved.config.profile, DecodeProfile::Hybrid);
         assert!(saved.config.hybrid_experiment);
@@ -740,69 +654,6 @@ mod tests {
             Preferences::load(Some(&storage)).profile,
             DecodeProfile::Hybrid
         );
-    }
-
-    #[test]
-    fn dx_selects_verified_local_v5_without_changing_hybrid_settings() {
-        let mut p = Preferences::load(None);
-        p.profile = DecodeProfile::Dx;
-        p.hiscall = "3B8FF".into();
-        p.nn_path = "saved.onnx".into();
-        for status in [ModelStatus::Ready, ModelStatus::MainOnly] {
-            p.refresh_nn(false, |path| {
-                *path = "verified.onnx".into();
-                status
-            });
-            assert_eq!(
-                p.build_state(&[]).unwrap().config.hybrid_nn_model,
-                Some("verified.onnx".into())
-            );
-            assert!(!p.hybrid_nn);
-            assert_eq!(p.nn_path, "saved.onnx");
-        }
-        p.hybrid_nn = true;
-        for status in [ModelStatus::Invalid, ModelStatus::Missing] {
-            p.refresh_nn(false, |_| status);
-            assert!(p.build_state(&[]).unwrap().config.hybrid_nn_model.is_none());
-            assert!(p.hybrid_nn);
-        }
-        p.profile = DecodeProfile::Hybrid;
-        p.hybrid_nn = false;
-        p.refresh_nn(false, |_| {
-            panic!("disabled Hybrid should not look for a model")
-        });
-        assert!(p.build_state(&[]).unwrap().config.hybrid_nn_model.is_none());
-    }
-
-    #[test]
-    fn neural_is_opt_in_and_requires_a_valid_model_in_ft8_hybrid() {
-        let mut p = Preferences::load(None);
-        p.profile = DecodeProfile::Hybrid;
-        assert!(!p.hybrid_nn);
-        assert!(p.build_state(&[]).unwrap().config.hybrid_nn_model.is_none());
-        p.hybrid_nn = true;
-        p.nn_path = "missing-v5.onnx".into();
-        p.refresh_nn(true, |_| ModelStatus::Missing);
-        assert!(!p.hybrid_nn);
-        assert_eq!(p.nn_status, Some(ModelStatus::Missing));
-        p.nn_status = Some(ModelStatus::Ready);
-        p.hybrid_nn = true;
-        let cfg = p.build_state(&[]).unwrap().config;
-        assert!(!cfg.hybrid_experiment);
-        assert_eq!(cfg.hybrid_nn_model, Some("missing-v5.onnx".into()));
-        p.select_mode(ft8rs::DecodeMode::Ft4);
-        p.refresh_nn(true, |_| panic!("FT4 must not inspect models"));
-        assert!(p.hybrid_nn);
-        assert!(p.nn_status.is_none());
-        assert!(p.build_state(&[]).unwrap().config.hybrid_nn_model.is_none());
-        p.select_mode(ft8rs::DecodeMode::Ft8);
-        p.refresh_nn(false, |_| ModelStatus::Missing);
-        assert!(!p.hybrid_nn);
-        assert_eq!(p.nn_status, Some(ModelStatus::Missing));
-        p.hybrid_nn = true;
-        p.nn_status = Some(ModelStatus::Ready);
-        p.profile = DecodeProfile::Wsjtx;
-        assert!(p.build_state(&[]).unwrap().config.hybrid_nn_model.is_none());
     }
 
     #[test]
@@ -822,50 +673,6 @@ mod tests {
         assert_eq!(parse_port(" 2237 "), Ok(2237));
         for value in ["", "0", "65536", "-1", "abc"] {
             assert!(parse_port(value).is_err());
-        }
-    }
-
-    #[test]
-    fn callsign_filter_is_shared_by_both_hybrid_modes() {
-        use ft8rs::DecodeMode;
-        let active = |p: &Preferences| p.build_state(&[]).unwrap().config.hybrid_callsign_filter;
-        let mut prefs = Preferences::load(None);
-        prefs.profile = DecodeProfile::Hybrid;
-        assert!(!prefs.hybrid_callsign_filter);
-        prefs.prefix_table.ready = true;
-        assert!(!active(&prefs));
-        prefs.hybrid_callsign_filter = true;
-        assert!(active(&prefs));
-        prefs.select_mode(DecodeMode::Ft4);
-        assert!(!prefs.hybrid_experiment);
-        assert!(active(&prefs));
-        prefs.hybrid_experiment = true;
-        assert!(active(&prefs));
-        prefs.hybrid_callsign_filter = false;
-        prefs.select_mode(DecodeMode::Ft8);
-        assert!(!active(&prefs));
-
-        for mode in [DecodeMode::Ft8, DecodeMode::Ft4] {
-            prefs.select_mode(mode);
-            prefs.hybrid_callsign_filter = true;
-            prefs.prefix_table.ready = true;
-            for profile in [
-                DecodeProfile::Wsjtx,
-                DecodeProfile::WsjtxPlus,
-                DecodeProfile::Jtdx,
-            ] {
-                prefs.profile = profile;
-                assert!(!prefs.refresh_callsign_filter(true));
-                assert!(!active(&prefs));
-                assert!(prefs.hybrid_callsign_filter);
-            }
-            prefs.profile = DecodeProfile::Hybrid;
-            assert!(active(&prefs));
-            prefs.prefix_table.ready = false;
-            prefs.prefix_table.checked = Some(Instant::now());
-            assert!(!active(&prefs));
-            assert!(prefs.refresh_callsign_filter(false));
-            assert!(!prefs.hybrid_callsign_filter);
         }
     }
 }

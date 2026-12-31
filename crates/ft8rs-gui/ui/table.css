@@ -102,6 +102,13 @@ button.rx-find {
   white-space: pre;
   overflow: hidden;
 }
+.rx-pinned-slot {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-bottom: calc(-1 * var(--rx-slot));
+  overflow-anchor: none;
+}
 .rx-line { min-height: var(--rx-line); -webkit-user-select: text; user-select: text; }
 .rx-line:hover { background: var(--hover); }
 .rx-line > span:not(.rx-confidence) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

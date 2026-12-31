@@ -19,21 +19,44 @@ export function send(kind, payload = null) {
   return next
 }
 
+function offerReload() {
+  const zh = document.documentElement.lang === 'zh-CN'
+  const error = document.getElementById('startup-error')
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.textContent = zh ? '重新加载窗口' : 'Reload window'
+  button.onclick = () => window.location.reload()
+  error.replaceChildren(zh ? '界面更新失败。' : 'Could not refresh this window. ', button)
+  error.hidden = false
+}
+
 export function connect(render) {
   let first = true
+  let failures = 0
   channel.onmessage = ({ serial, state, table }) => {
-    if (state && state.theme !== theme) {
-      theme = state.theme
-      applyTheme()
+    try {
+      if (state && state.theme !== theme) {
+        theme = state.theme
+        applyTheme()
+      }
+      render(state, table, failures > 0)
     }
-    // Apply every ordered patch, outside the component scheduler. One ack
-    // releases the next consolidated update, even while the window is hidden.
-    render(state, table)
+    catch (error) {
+      // Acknowledge only complete renders. Limit consecutive full snapshots
+      // in case the same deterministic failure affects every retry.
+      send('frontend_error', String(error)).catch(console.error)
+      if (++failures <= 2)
+        send('resync', serial).catch(offerReload)
+      else
+        offerReload()
+      return
+    }
+    failures = 0
     if (first) {
       first = false
       window.dispatchEvent(new Event('ft8rs-rendered'))
     }
-    send('ack', serial)
+    send('ack', serial).catch(offerReload)
   }
   return invoke('connect', { onChange: channel })
 }

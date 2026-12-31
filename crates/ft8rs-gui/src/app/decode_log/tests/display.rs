@@ -3,12 +3,7 @@ use super::*;
 // Frozen sequential UI operation, before batching. This is intentionally
 // independent of DecodeBatch's indexing/eviction bookkeeping. It shares the
 // merge rule; comparison.rs checks that rule against explicit expected rows.
-fn insert_decode_row_reference(
-    rows: &mut Vec<Row>,
-    display: &mut Vec<DisplayItem>,
-    mut incoming: Row,
-    tolerance: f64,
-) {
+fn insert_decode_row_reference(rows: &mut Vec<Row>, mut incoming: Row, tolerance: f64) {
     if fold_decode_row(rows, &incoming, tolerance).is_some() {
         return;
     }
@@ -17,20 +12,9 @@ fn insert_decode_row_reference(
     if let Some(previous) = rows[..index].last().filter(|row| row.slot == slot) {
         incoming.slot_band = previous.slot_band;
     }
-    let append = index == rows.len();
-    if append {
-        if rows.last().is_none_or(|row| row.slot != slot) {
-            display.push(DisplayItem::Separator(slot, incoming.slot_band));
-        }
-        display.push(DisplayItem::Decode(index));
-    }
     rows.insert(index, incoming);
-    if !append {
-        *display = display_items(rows, DisplayFilters::NONE);
-    }
     if rows.len() > MAX_ROWS {
-        rows.drain(..rows.len() - MAX_ROWS);
-        *display = display_items(rows, DisplayFilters::NONE);
+        rows.remove(0);
     }
 }
 
@@ -38,17 +22,13 @@ fn insert_decode_row_reference(
 fn batch_matches_sequential_rows_across_capacity_late_and_hash_updates() {
     let row = |utc_slot, id| {
         let message = format!("CQ K{id}ABC FN42");
-        Row {
-            text: message.clone(),
-            slot: SlotKey::utc(utc_slot),
-            slot_band: None,
-            paired_external: None,
-            freq: 200.0 + (id % 2800) as f64,
-            dt: 0.0,
-            tokens: norm_tokens(&message),
-            filterable: None,
-            source: DecodeSource::Local,
-        }
+        observation(
+            utc_slot,
+            DecodeSource::Local,
+            200.0 + (id % 2800) as f64,
+            0.,
+            &message,
+        )
     };
     for initial in [0, MAX_ROWS - 10, MAX_ROWS] {
         let initial_rows: Vec<_> = (0..initial).map(|i| row((i / 40) as u64, i)).collect();
@@ -63,46 +43,38 @@ fn batch_matches_sequential_rows_across_capacity_late_and_hash_updates() {
             };
             if seed.is_multiple_of(5) {
                 incoming.tokens[1] = "<...>".into();
-                incoming.text = "CQ <...> FN42".into();
+                incoming.body = "CQ <...> FN42".into();
             }
             if seed.is_multiple_of(7) {
                 incoming.source = DecodeSource::External;
             }
             if seed.is_multiple_of(11) {
-                incoming.text.push_str(" exp");
+                incoming.tags = "exp".into();
             }
             input.push(incoming);
         }
         for chunk_size in [1, 17, 128, 1536] {
             let mut expected = initial_rows.clone();
-            let mut expected_display = display_items(&expected, DisplayFilters::NONE);
-            let mut actual = expected.clone();
-            let mut actual_display = expected_display.clone();
+            let mut actual = DecodeLog {
+                rows: initial_rows.clone().into(),
+                visible_count: initial_rows.len(),
+                ..DecodeLog::default()
+            };
             for chunk in input.chunks(chunk_size) {
                 for incoming in chunk {
-                    insert_decode_row_reference(
-                        &mut expected,
-                        &mut expected_display,
-                        incoming.clone(),
-                        7.0,
-                    );
+                    insert_decode_row_reference(&mut expected, incoming.clone(), 7.0);
                 }
                 {
-                    let mut batch = DecodeBatch::new(
-                        &mut actual,
-                        &mut actual_display,
-                        7.0,
-                        DisplayFilters::NONE,
-                    );
+                    let mut batch = actual.batch(7.0, DisplayFilters::NONE);
                     for incoming in chunk {
                         batch.insert(incoming.clone());
                     }
                 }
                 assert_eq!(
-                    actual, expected,
+                    actual.rows, expected,
                     "initial={initial}, chunk_size={chunk_size}"
                 );
-                assert_eq!(actual_display, expected_display);
+                assert_eq!(actual.visible_count(), expected.len());
             }
         }
     }
@@ -110,102 +82,48 @@ fn batch_matches_sequential_rows_across_capacity_late_and_hash_updates() {
 
 #[test]
 fn repeated_udp_observations_and_late_rows_stay_in_one_slot_section() {
-    let row = |utc_slot, source, dt, snr| Row {
-        text: format!("{snr} JA8IIK/P SV9GPV -18"),
-        slot: SlotKey::utc(utc_slot),
-        slot_band: None,
-        paired_external: None,
-        freq: 1137.0,
-        dt,
-        tokens: norm_tokens("JA8IIK/P SV9GPV -18"),
-        filterable: None,
-        source,
+    let row = |slot, source, dt, snr| Row {
+        snr,
+        ..observation(slot, source, 1108., dt, "JA8IIK/P SV9GPV -18")
     };
-    let mut rows = Vec::new();
-    let mut display = Vec::new();
-    insert_decode_row(
-        &mut rows,
-        &mut display,
-        row(1, DecodeSource::External, 2.4, -6),
-        7.0,
-    );
-    insert_decode_row(
-        &mut rows,
-        &mut display,
-        row(1, DecodeSource::External, 2.4, -8),
-        7.0,
-    );
-    assert_eq!(rows.len(), 1);
-    insert_decode_row(
-        &mut rows,
-        &mut display,
-        row(1, DecodeSource::Local, 2.4, -7),
-        7.0,
-    );
-    insert_decode_row(
-        &mut rows,
-        &mut display,
-        row(1, DecodeSource::External, 2.4, -9),
-        7.0,
-    );
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].source, DecodeSource::Both);
-    assert!(rows[0].text.starts_with("-7 "));
+    let mut log = DecodeLog::default();
+    for (source, db) in [
+        (DecodeSource::External, -6),
+        (DecodeSource::External, -8),
+        (DecodeSource::Local, -7),
+        (DecodeSource::External, -9),
+    ] {
+        log.batch(7., DisplayFilters::NONE)
+            .insert(row(1, source, 2.4, db));
+        assert_eq!(log.rows.len(), 1);
+    }
+    assert_eq!(log.rows[0].source, DecodeSource::Both);
+    assert_eq!(log.rows[0].snr, -7);
     // Same payload at a distinct DT is a separate transmission.
-    insert_decode_row(
-        &mut rows,
-        &mut display,
-        row(1, DecodeSource::Local, 0.1, -20),
-        7.0,
-    );
-    assert_eq!(rows.len(), 2);
-    insert_decode_row(
-        &mut rows,
-        &mut display,
-        row(3, DecodeSource::External, 0.1, -20),
-        7.0,
-    );
-    insert_decode_row(
-        &mut rows,
-        &mut display,
-        row(2, DecodeSource::Local, 0.1, -20),
-        7.0,
-    );
+    for slot in [1, 3, 2] {
+        log.batch(7., DisplayFilters::NONE)
+            .insert(row(slot, DecodeSource::Local, 0.1, -20));
+    }
     assert_eq!(
-        rows.iter().map(|r| r.slot.utc_slot).collect::<Vec<_>>(),
+        log.visible(..).map(|r| r.slot.utc_slot).collect::<Vec<_>>(),
         [1, 1, 2, 3]
     );
-    let sections: Vec<_> = display
-        .iter()
-        .filter_map(|item| match item {
-            DisplayItem::Separator(slot, _) => Some(slot.utc_slot),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(sections, [1, 2, 3]);
 }
 
 #[test]
 fn slot_separators_capture_the_current_band_only_on_first_insert() {
     let row = |utc_slot, slot_band, freq, filterable| Row {
-        text: "CQ K1ABC FN42".into(),
-        slot: SlotKey::utc(utc_slot),
         slot_band,
-        paired_external: None,
-        freq,
-        dt: 0.0,
-        tokens: norm_tokens("CQ K1ABC FN42"),
         filterable,
-        source: DecodeSource::Local,
+        ..observation(utc_slot, DecodeSource::Local, freq, 0., "CQ K1ABC FN42")
     };
     let filters = DisplayFilters {
         hide_contest: false,
         hide_telemetry: true,
     };
-    let mut rows = Vec::new();
-    let mut display = Vec::new();
+    let mut log = DecodeLog::default();
     {
-        let mut batch = DecodeBatch::new(&mut rows, &mut display, 7.0, filters);
+        let mut batch = log.batch(7.0, filters);
         batch.insert(row(
             10,
             Some("20m"),
@@ -218,45 +136,28 @@ fn slot_separators_capture_the_current_band_only_on_first_insert() {
         batch.insert(row(12, Some("40m"), 1100.0, None));
     }
     assert_eq!(
-        display,
-        [
-            DisplayItem::Separator(SlotKey::utc(10), Some("20m")),
-            DisplayItem::Decode(1),
-            DisplayItem::Separator(SlotKey::utc(11), Some("40m")),
-            DisplayItem::Decode(2),
-            DisplayItem::Separator(SlotKey::utc(12), None),
-            DisplayItem::Decode(3),
-            DisplayItem::Decode(4),
-        ]
+        log.visible(..)
+            .map(|r| (r.slot.utc_slot, r.slot_band))
+            .collect::<Vec<_>>(),
+        [(10, Some("20m")), (11, Some("40m")), (12, None), (12, None)]
     );
-    assert_eq!(
-        display_items(&rows[1..], filters)[0],
-        DisplayItem::Separator(SlotKey::utc(10), Some("20m"))
-    );
+    assert_eq!(log.visible(1..).next().unwrap().slot_band, Some("20m"));
 }
 
 #[test]
 fn display_filters_retain_local_rows_and_leave_udp_visible() {
     let row = |utc_slot, text: &str, source, filterable| Row {
-        text: text.into(),
-        slot: SlotKey::utc(utc_slot),
-        slot_band: None,
-        paired_external: None,
-        freq: 1386.0,
-        dt: 0.0,
-        tokens: norm_tokens(text),
         filterable,
-        source,
+        ..observation(utc_slot, source, 1386., 0., text)
     };
     let filters = DisplayFilters {
         hide_contest: true,
         hide_telemetry: true,
     };
     let rover_cq = "CQ K1ABC/R FN42";
-    let mut rows = Vec::new();
-    let mut display = Vec::new();
+    let mut log = DecodeLog::default();
     {
-        let mut batch = DecodeBatch::new(&mut rows, &mut display, 7.0, filters);
+        let mut batch = log.batch(7.0, filters);
         batch.insert(row(
             10,
             "7",
@@ -271,14 +172,10 @@ fn display_filters_retain_local_rows_and_leave_udp_visible() {
         ));
         batch.insert(row(12, "17E65738A547413FF0", DecodeSource::External, None));
     }
-    assert_eq!(
-        display,
-        [
-            DisplayItem::Separator(SlotKey::utc(12), None),
-            DisplayItem::Decode(2)
-        ]
-    );
-    assert_eq!(display_items(&rows, DisplayFilters::NONE).len(), 6);
+    assert_eq!(log.visible_count(), 1);
+    assert_eq!(log.visible(..).next().unwrap().slot.utc_slot, 12);
+    log.refilter(DisplayFilters::NONE);
+    assert_eq!(log.visible_count(), 3);
     for (filters, visible_slot) in [
         (
             DisplayFilters {
@@ -295,35 +192,26 @@ fn display_filters_retain_local_rows_and_leave_udp_visible() {
             10,
         ),
     ] {
-        assert_eq!(
-            display_items(&rows, filters)[0],
-            DisplayItem::Separator(SlotKey::utc(visible_slot), None)
-        );
+        log.refilter(filters);
+        assert_eq!(log.visible_count(), 2);
+        assert_eq!(log.visible(..).next().unwrap().slot.utc_slot, visible_slot);
     }
-    DecodeBatch::new(&mut rows, &mut display, 7.0, filters).insert(row(
-        11,
-        rover_cq,
-        DecodeSource::External,
-        None,
-    ));
-    DecodeBatch::new(&mut rows, &mut display, 7.0, filters).insert(row(
+    log.batch(7.0, filters)
+        .insert(row(11, rover_cq, DecodeSource::External, None));
+    log.batch(7.0, filters).insert(row(
         12,
         "17E65738A547413FF0",
         DecodeSource::Local,
         Some(FilterableMessage::Telemetry),
     ));
+    assert_eq!(log.visible_count(), 2);
     assert_eq!(
-        display,
-        [
-            DisplayItem::Separator(SlotKey::utc(11), None),
-            DisplayItem::Decode(1),
-            DisplayItem::Separator(SlotKey::utc(12), None),
-            DisplayItem::Decode(2),
-        ]
+        log.visible(..)
+            .map(|r| (r.slot.utc_slot, r.source))
+            .collect::<Vec<_>>(),
+        [(11, DecodeSource::Both), (12, DecodeSource::Both)]
     );
-    assert_eq!(rows[1].source, DecodeSource::Both);
-    assert_eq!(rows[2].source, DecodeSource::Both);
-    assert_eq!(display_items(&rows, filters), display);
+    assert_eq!(log.rows.len(), 3);
 }
 
 #[test]
@@ -427,12 +315,12 @@ fn hide_contest_matches_payload_types_rover_calls_and_acknowledged_grids() {
         ("R MO76", false),
     ] {
         let row = local_fixture_row(message, message);
-        let mut rows = Vec::new();
-        let mut display = Vec::new();
-        DecodeBatch::new(&mut rows, &mut display, 7.0, filters).insert(row);
-        assert_eq!(display.is_empty(), hidden, "{message}");
-        assert_eq!(display, display_items(&rows, filters));
-        assert_eq!(display_items(&rows, DisplayFilters::NONE).len(), 2);
+        let mut log = DecodeLog::default();
+        log.batch(7.0, filters).insert(row);
+        assert_eq!(log.visible(..).next().is_none(), hidden, "{message}");
+        assert_eq!(log.visible_count(), usize::from(!hidden));
+        log.refilter(DisplayFilters::NONE);
+        assert_eq!(log.visible_count(), 1);
     }
     assert_eq!(
         filterable_message(None, "BG5ATV WA7QSU R MO76 a7"),
@@ -492,39 +380,14 @@ fn local_rows_restore_hash_brackets_from_the_received_payload() {
         ),
     ] {
         let row = local_fixture_row(wire, decoded);
-        assert_eq!(clean_message(&row.text[24..]), expected, "{wire}");
+        assert_eq!(row.body, expected, "{wire}");
         assert_eq!(row.tokens, norm_tokens(decoded));
-        assert!(row.text.ends_with(" exp"));
+        assert_eq!(row.tags, "exp");
     }
 }
 
 #[test]
-fn separators_mark_first_and_subsequent_nonempty_slots() {
-    let row = |utc_slot| Row {
-        text: String::new(),
-        slot: SlotKey::utc(utc_slot),
-        slot_band: None,
-        paired_external: None,
-        freq: 1000.0,
-        dt: 0.0,
-        tokens: Vec::new(),
-        filterable: None,
-        source: DecodeSource::Local,
-    };
-    let rows = [row(10), row(10), row(13), row(13), row(15)];
-    let items = display_items(&rows, DisplayFilters::NONE);
-    assert_eq!(items.len(), 8);
-    assert_eq!(items[0], DisplayItem::Separator(SlotKey::utc(10), None));
-    assert!(matches!(items[1], DisplayItem::Decode(0)));
-    assert!(matches!(items[2], DisplayItem::Decode(1)));
-    assert_eq!(items[3], DisplayItem::Separator(SlotKey::utc(13), None));
-    assert_eq!(items[6], DisplayItem::Separator(SlotKey::utc(15), None));
-    assert_eq!(
-        display_items(&rows[1..], DisplayFilters::NONE)[0],
-        DisplayItem::Separator(SlotKey::utc(10), None)
-    );
-    assert!(display_items(&[], DisplayFilters::NONE).is_empty());
-    // Unix epoch plus one skipped slot: no divider for the missing slot.
+fn separator_label_includes_time_and_optional_band() {
     assert_eq!(
         separator_label(2, None),
         "------ 1970-01-01 - 00:00:30 UTC - FT8 ------"
@@ -551,15 +414,9 @@ fn clock_segments_keep_repeated_utc_slots_separate_and_in_timeline_order() {
         utc_slot: 9,
     };
     let row = |slot, source, slot_band| Row {
-        text: "CQ K1ABC FN42".to_owned(),
         slot,
         slot_band,
-        paired_external: None,
-        freq: 1000.0,
-        dt: 0.0,
-        tokens: norm_tokens("CQ K1ABC FN42"),
-        source,
-        filterable: None,
+        ..observation(10, source, 1000., 0., "CQ K1ABC FN42")
     };
 
     let mut log = DecodeLog::default();
@@ -570,27 +427,15 @@ fn clock_segments_keep_repeated_utc_slots_separate_and_in_timeline_order() {
         batch.insert(row(earlier_after_step, DecodeSource::Local, Some("40m")));
     }
 
-    let (rows, items) = log.display();
     assert_eq!(
-        rows.iter()
-            .map(|row| (row.slot, row.source))
+        log.visible(..)
+            .map(|row| (row.slot, row.source, row.slot_band))
             .collect::<Vec<_>>(),
         [
-            (old, DecodeSource::Local),
-            (earlier_after_step, DecodeSource::Local),
-            (repeated, DecodeSource::External),
-        ],
-    );
-    assert_eq!(
-        items,
-        [
-            DisplayItem::Separator(old, Some("20m")),
-            DisplayItem::Decode(0),
-            DisplayItem::Separator(earlier_after_step, Some("40m")),
-            DisplayItem::Decode(1),
-            DisplayItem::Separator(repeated, Some("40m")),
-            DisplayItem::Decode(2),
-        ],
+            (old, DecodeSource::Local, Some("20m")),
+            (earlier_after_step, DecodeSource::Local, Some("40m")),
+            (repeated, DecodeSource::External, Some("40m")),
+        ]
     );
 }
 
@@ -629,7 +474,8 @@ fn neural_annotation_stays_outside_payload() {
         provenance: StreamDecodeProvenance::Neural,
         stage: ft8rs_engine::protocol::DecodeStage::Final,
     };
-    assert!(local_decode_text(&row, None).ends_with(" NN"));
-    assert_eq!(row.row.msg, "CQ K8JAP KL45");
+    let projected = local_decode_row(row);
+    assert_eq!(projected.tags, "NN");
+    assert_eq!(projected.body, "CQ K8JAP KL45");
     assert_eq!(clean_message("TEST NN"), "TEST NN");
 }

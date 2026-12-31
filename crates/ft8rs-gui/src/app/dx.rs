@@ -7,7 +7,6 @@ use ft8rs::stream::session::{DecodeProfile, StreamDecodeConfig};
 use ft8rs::SlotTimestamp;
 
 mod alert;
-pub(super) use alert::{alert_devices, is_alert_endpoint, play_alert};
 mod database;
 pub(super) use database::CallDatabase;
 mod path;
@@ -15,8 +14,7 @@ pub(super) use path::GridPath;
 #[cfg(test)]
 mod tests;
 mod view;
-use super::decode_log::SlotKey;
-use super::decode_table::Changes;
+use super::decode_log::{next_view_id, Changes, SlotKey};
 
 const MAX_ROWS: usize = 20_000;
 // Presentation-only association windows. Keep them well below the spacing
@@ -49,7 +47,8 @@ impl Track {
 struct Row {
     slot: i64,
     slot_band: Option<&'static str>,
-    id: u32,
+    signal_id: u32,
+    view_id: u64,
     status: DxStatus,
     freq: f64,
     dt: f64,
@@ -64,7 +63,8 @@ impl Row {
         Self {
             slot,
             slot_band,
-            id: signal.id,
+            signal_id: signal.id,
+            view_id: next_view_id(),
             status: signal.status,
             freq: signal.freq,
             dt: signal.dt,
@@ -196,7 +196,7 @@ impl DxLog {
         }
     }
 
-    fn upsert(&mut self, row: Row) {
+    fn upsert(&mut self, mut row: Row) {
         if !row.freq.is_finite() || !row.dt.is_finite() {
             return;
         }
@@ -205,12 +205,16 @@ impl DxLog {
         }
         let slot = row.slot;
         let first = self.rows.partition_point(|r| r.slot < slot);
-        let existing = self.rows.range(first..).position(|r| r.id == row.id);
+        let existing = self
+            .rows
+            .range(first..)
+            .position(|r| r.signal_id == row.signal_id);
         if let Some(offset) = existing {
             let old = &self.rows[first + offset];
             if rank(old.status) > rank(row.status) {
                 return;
             }
+            row.view_id = old.view_id;
         }
         if row.status == DxStatus::Formal {
             self.last_decode = Some(slot);
