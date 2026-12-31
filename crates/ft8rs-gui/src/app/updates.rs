@@ -80,7 +80,7 @@ fn fetch_latest() -> Result<Version, Error> {
     parse_manifest(&body)
 }
 
-// Never persist this state. Each launch gets a fresh check on the first Settings open.
+// Startup and Settings share one session-only history of automatic checks.
 #[derive(Default)]
 pub(super) struct Check {
     pending: Option<Receiver<Result<Version, Error>>>,
@@ -92,7 +92,7 @@ pub(super) struct Check {
 }
 
 impl Check {
-    pub(super) fn on_settings_open(&mut self) {
+    pub(super) fn check_if_due(&mut self) {
         let today = Local::now().date_naive();
         if self.due(today) {
             self.start(today);
@@ -168,7 +168,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_checks_are_limited_to_one_attempt_per_local_day_and_run() {
+    fn automatic_checks_are_limited_to_one_attempt_per_local_day_and_run() {
         let today = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
         let tomorrow = today.succ_opt().unwrap();
         let mut check = Check::default();
@@ -182,6 +182,32 @@ mod tests {
         assert!(!check.due(today));
         assert!(check.due(tomorrow));
         assert!(Check::default().due(today));
+    }
+
+    #[test]
+    fn toolbar_and_settings_show_the_same_update_after_startup_and_retries() {
+        use crate::app::{Ft8rsApp, Preferences};
+
+        let mut app = Ft8rsApp::new(Preferences::load(None), Default::default());
+        let assert_dot = |app: &Ft8rsApp, expected: bool| {
+            assert_eq!(app.snapshot("main")["update_available"], expected);
+            assert_eq!(
+                app.snapshot("settings")["update"]["status"] == "Available",
+                expected
+            );
+        };
+        assert_dot(&app, false);
+        app.update_check.last_attempt = Some(Local::now().date_naive());
+        app.update_check.finish("1.0.0", Err(Error::Network));
+        app.settings_connected();
+        assert!(!app.update_check.checking());
+        assert_dot(&app, false);
+        app.update_check.finish("1.0.0", Ok(Version::new(1, 1, 0)));
+        assert_dot(&app, true);
+        app.update_check.finish("1.0.0", Err(Error::Timeout));
+        assert_dot(&app, true);
+        app.update_check.finish("1.0.0", Ok(Version::new(1, 0, 0)));
+        assert_dot(&app, false);
     }
 
     #[test]

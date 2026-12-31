@@ -1164,6 +1164,7 @@ name = "ft8rs-gui"
 version = "0.0.0"
 dependencies = [
  "chrono",
+ "cpal",
  "dirs",
  "ft8rs",
  "ft8rs-build",

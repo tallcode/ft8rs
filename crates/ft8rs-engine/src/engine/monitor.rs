@@ -332,7 +332,11 @@ fn run_monitor_with<S>(
                                 }
                             }
                         }
-                        event_tx.send(EngineEvent::Reconfigured(outcome));
+                        event_tx.send(EngineEvent::Reconfigured {
+                            id,
+                            mode: config.mode,
+                            outcome,
+                        });
                         state = new_state;
                     }
                 }

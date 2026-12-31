@@ -22,5 +22,5 @@ export function clean(name, text) {
 }
 
 export function frequency(value) {
-  return String(Math.max(0, Math.min(3000, Math.round(Number(value) || 0))))
+  return String(Math.max(0, Math.min(5000, Math.round(Number(value) || 0))))
 }

@@ -210,3 +210,51 @@ fn weak_first_contact_does_not_age_twice_per_target_round() {
     d.accept(&at(30), update(None), |_| None);
     assert_eq!(d.tracks[0].rounds, [None, Some(Weak), None]);
 }
+
+#[test]
+fn identical_direct_calls_alert_again_in_each_new_slot_even_across_midnight() {
+    let mut log = log();
+    let call = update(Some(signal(1, Formal, 444.)));
+    for seconds in [0, 15, 30, 60, 90] {
+        let timestamp = at(seconds);
+        assert!(log.accept(&timestamp, call.clone(), |_| None));
+        assert!(!log.accept(&timestamp, call.clone(), |_| None));
+        assert!(!log.accept(&timestamp, update(None), |_| None));
+    }
+}
+
+#[test]
+fn only_an_unambiguous_target_to_operator_call_sounds_once_per_slot() {
+    let mut log = log();
+    let mut observe = |seconds, s| log.accept(&at(seconds), update(Some(s)), |_| None);
+    let formal = signal(1, Formal, 444.);
+    for text in [
+        "CQ 3B8FF LG89",
+        "3B8FF K8VAR RR73",
+        "W9XYZ 3B8FF -09",
+        "K8VAR/P 3B8FF -09",
+        "K8VAR <3B8FF> RR73",
+        "K8VAR RR73; W9XYZ <3B8FF> +02",
+    ] {
+        let mut s = formal.clone();
+        s.text = text.into();
+        assert!(!observe(0, s));
+    }
+    let mut conflict = formal.clone();
+    conflict.identity_conflict = true;
+    assert!(!observe(0, conflict));
+    let mut hashed = formal.clone();
+    hashed.hash_bits = Some(10);
+    assert!(!observe(0, hashed));
+    assert!(!observe(0, signal(2, Trace, 444.)));
+    assert!(!observe(0, signal(2, Weak, 444.)));
+    assert!(observe(0, signal(2, Formal, 444.)));
+    assert!(!observe(0, signal(3, Formal, 504.)));
+    assert!(observe(30, formal.clone()));
+    assert!(!observe(0, formal.clone()));
+    assert!(!alert::direct_call(&formal, "3B8FF", ""));
+    assert!(!alert::direct_call(&formal, "3B8FF", "3B8FF"));
+    let mut mismatch = update(Some(formal));
+    mismatch.target = "K1ABC".into();
+    assert!(!log.accept(&at(60), mismatch, |_| None));
+}

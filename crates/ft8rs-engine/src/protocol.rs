@@ -196,6 +196,10 @@ pub enum EngineEvent {
     },
     DxContext(DxContextSnapshot),
     /// What a just-applied `ApplyState` actually did (level + reset/migrate buckets).
-    Reconfigured(ReconfigOutcome),
+    Reconfigured {
+        id: u64,
+        mode: ft8rs::DecodeMode,
+        outcome: ReconfigOutcome,
+    },
     Error(String),
 }

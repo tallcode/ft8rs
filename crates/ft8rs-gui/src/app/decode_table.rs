@@ -55,7 +55,7 @@ pub(super) struct TableState {
 // of the operator's callsign never change the sender position.
 fn sender_index(words: &[&str]) -> Option<usize> {
     match words {
-        ["CQ", ..] => words
+        ["CQ" | "QRZ" | "DE", ..] => words
             .iter()
             .enumerate()
             .skip(1)
@@ -65,6 +65,11 @@ fn sender_index(words: &[&str]) -> Option<usize> {
         [_, "RR73;", ..] => Some(3),
         _ => Some(1),
     }
+}
+
+pub(super) fn selected_rx(freq: f64) -> String {
+    // External senders can report frequencies beyond the supported audio range.
+    (freq.round().clamp(0., 5000.) as u32).to_string()
 }
 
 pub(super) fn message(
@@ -182,6 +187,14 @@ impl Ft8rsApp {
                 side["grid"].as_str().unwrap_or_default(),
             );
             side["path"] = json!(self.table.path);
+            side["calls"] = json!(self.preferences.dx_calls);
+            side["nn_ready"] = json!(self.preferences.dx_model.is_some());
+            side["alert"] = json!(self.preferences.dx_alert);
+            side["alert_device"] = json!(match &self.preferences.alert_device {
+                None => "unselected",
+                Some(d) if self.alert_outputs.find(&d.id).is_some() => "ready",
+                Some(_) => "unavailable",
+            });
         }
         let context = json!({
             "zh":self.locale==Locale::Chinese, "dx":dx,"preview":preview,
@@ -264,7 +277,7 @@ impl Ft8rsApp {
                 &mut self.preferences.hisgrid,
                 &row.tokens,
             );
-            self.preferences.nfqso = format!("{}", row.freq.round() as i64);
+            self.preferences.nfqso = selected_rx(row.freq);
         }
         self.apply_if_changed();
     }
@@ -408,5 +421,13 @@ mod tests {
             ordinary_row(&external(0, "JA1FWS E51A RR73"))["calls"],
             json!([0, 1])
         );
+    }
+
+    #[test]
+    fn rx_selection_uses_the_full_supported_range() {
+        assert_eq!(selected_rx(-1.), "0");
+        assert_eq!(selected_rx(3500.4), "3500");
+        assert_eq!(selected_rx(4999.7), "5000");
+        assert_eq!(selected_rx(6500.), "5000");
     }
 }

@@ -70,7 +70,57 @@ fn complete_ft8_word(tones: &[i32; 79]) -> bool {
 pub struct UdpOutput {
     socket: UdpSocket,
     destination: SocketAddr,
+    source_port: u16,
     failures: Mutex<SendFailures>,
+}
+
+// All ft8.rs instances use the same wire ID. Track the ephemeral ports of our
+// own sockets instead, without changing the protocol or the send path.
+struct ReportRoute {
+    source: u16,
+    destination: SocketAddr,
+    closed: Option<Instant>,
+}
+
+static REPORT_ROUTES: Mutex<Vec<ReportRoute>> = Mutex::new(Vec::new());
+
+impl ReportRoute {
+    fn live(&self) -> bool {
+        // A report can still be in the receive queue during a sink change.
+        self.closed
+            .is_none_or(|at| at.elapsed() < Duration::from_secs(1))
+    }
+}
+
+/// Identify direct loopback from this process, including wildcard listeners.
+/// A remote host can use the very same source and destination ports.
+pub fn is_own_report(peer: SocketAddr, listener_port: u16) -> bool {
+    let ip = peer.ip().to_canonical();
+    let matches = REPORT_ROUTES.lock().unwrap().iter().any(|p| {
+        p.source == peer.port()
+            && p.destination.port() == listener_port
+            && p.destination.ip().to_canonical().is_ipv4() == ip.is_ipv4()
+            && p.live()
+    });
+    if !matches {
+        return false;
+    }
+    // Only probe address ownership for a matching pair on a LAN interface.
+    // The output socket is bound to a wildcard, so local_addr alone has no IP.
+    let mut local = peer;
+    local.set_port(0);
+    ip.is_loopback() || UdpSocket::bind(local).is_ok()
+}
+
+impl Drop for UdpOutput {
+    fn drop(&mut self) {
+        let mut routes = REPORT_ROUTES.lock().unwrap();
+        if let Some(p) = routes.iter_mut().find(|p| {
+            p.source == self.source_port && p.destination == self.destination && p.closed.is_none()
+        }) {
+            p.closed = Some(Instant::now());
+        }
+    }
 }
 
 #[derive(Default)]
@@ -104,9 +154,21 @@ impl UdpOutput {
         };
         let socket = UdpSocket::bind(bind_addr)
             .map_err(|err| format!("failed to bind UDP socket: {err}"))?;
+        let source_port = socket
+            .local_addr()
+            .map_err(|err| format!("failed to get UDP source port: {err}"))?
+            .port();
+        let mut routes = REPORT_ROUTES.lock().unwrap();
+        routes.retain(ReportRoute::live);
+        routes.push(ReportRoute {
+            source: source_port,
+            destination,
+            closed: None,
+        });
         Ok(Self {
             socket,
             destination,
+            source_port,
             failures: Mutex::new(SendFailures::default()),
         })
     }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { clean, frequency } from '../ui/fields.js'
+import { slotProgress } from '../ui/slot.js'
 
 const ui = new URL('../ui/', import.meta.url)
 const source = file => readFileSync(new URL(file, ui), 'utf8')
@@ -19,8 +20,20 @@ test('receiver edits preserve portable callsigns, normalize grids and bound RX',
   assert.equal(clean('hiscall', 'ea8/dl1abc/p'), 'EA8/DL1ABC/P')
   assert.equal(clean('hisgrid', '1L-g8x99'), 'LG89')
   assert.equal(frequency(-30), '0')
-  assert.equal(frequency(3001), '3000')
+  assert.equal(frequency('3500'), '3500')
+  assert.equal(frequency(5000), '5000')
+  assert.equal(frequency(5001), '5000')
   assert.equal(frequency('abc'), '0')
+})
+
+test('slot progress follows UTC through half slots, mode changes and midnight', () => {
+  const midnight = Date.UTC(2026, 11, 31)
+  assert.deepEqual(slotProgress('FT8', midnight - 1), { elapsed: 14.9, duration: 15 })
+  assert.deepEqual(slotProgress('FT4', midnight - 1), { elapsed: 7.4, duration: 7.5 })
+  assert.deepEqual(slotProgress('FT8', midnight), { elapsed: 0, duration: 15 })
+  assert.deepEqual(slotProgress('FT8', midnight + 7500), { elapsed: 7.5, duration: 15 })
+  assert.deepEqual(slotProgress('FT4', midnight + 7500), { elapsed: 0, duration: 7.5 })
+  assert.deepEqual(slotProgress('FT4', midnight + 16370), { elapsed: 1.3, duration: 7.5 })
 })
 
 test('components reference defined semantic color roles, all literals live in tokens.css', () => {

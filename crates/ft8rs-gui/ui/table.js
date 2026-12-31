@@ -1,5 +1,7 @@
-// Rust owns comparisons, filters, signal revisions and the three-turn history.
+// Rust owns comparisons, message-type filters, revisions and the three-turn history.
 // Keep WebView nodes only for the visible section of the shared decode log.
+import { mountFilter } from './call-filter.js'
+
 const LINE = 21
 const SLOT = 23
 const names = {
@@ -29,10 +31,14 @@ function indicator(status, zh) {
 
 // Only complete calls identified by the Rust protocol model can be marked.
 // Both addressed calls in a compound Fox reply can be the local operator.
+function callAt(row, i) {
+  return row.words[i].replace(/^<+|>+$/g, '').toUpperCase()
+}
+
 export function role(row, i, context) {
   if (!row.calls.includes(i))
     return ''
-  const token = row.words[i].replace(/^<+|>+$/g, '').toUpperCase()
+  const token = callAt(row, i)
   if (token === context.own)
     return 'rx-own'
   if (!context.dx && row.sender === i && token === context.target)
@@ -76,23 +82,52 @@ function renderMessage(row, context) {
   return body
 }
 
+// Turning off UDP changes future reception. Keep the source of earlier
+// observations visible without recoloring every ordinary local row.
+export function rowOrigin(row, { compare, zh }) {
+  if (row.source === 'external') {
+    return {
+      cls: ' rx-external',
+      label: zh ? '仅外部 UDP' : 'External UDP only',
+      tag: compare ? '' : 'UDP',
+    }
+  }
+  if (row.source === 'both') {
+    return {
+      cls: compare ? ' rx-both' : ' rx-paired',
+      label: zh ? '本地和外部 UDP' : 'Local and external UDP',
+      tag: row.tag || (compare ? '' : '+UDP'),
+    }
+  }
+  return {
+    cls: compare
+      ? ' rx-local'
+      : row.status === 'trace'
+        ? ' rx-hint'
+        : '',
+    label: '',
+    tag: row.tag,
+  }
+}
+
 function renderRow(row, context) {
   const item = div('rx-item')
   if (row.slot)
     item.append(div('rx-slot', row.slot))
-  const cls = context.compare
-    ? ` rx-${row.source}`
-    : row.status === 'trace'
-      ? ' rx-hint'
-      : ''
-  const line = div(`rx-cols rx-line${cls}`)
+  const origin = rowOrigin(row, context)
+  const line = div(`rx-cols rx-line${origin.cls}`)
   // Keep rendered rows aligned with the virtual index.
   line.style.height = `${row.lines.length * LINE}px`
   for (const text of [row.utc, row.db, row.dt, row.freq]) line.append(span('', text))
-  const method = span('rx-method', row.tag)
+  const method = span('rx-method', origin.tag)
   if (row.tag)
     method.title = row.tag
-  line.append(renderMessage(row, context), method)
+  const message = renderMessage(row, context)
+  if (origin.label) {
+    line.title = origin.label
+    message.title += `\n${origin.label}`
+  }
+  line.append(message, method)
   if (context.dx) {
     const marker = span('rx-confidence')
     marker.append(indicator(row.status, context.zh))
@@ -107,26 +142,68 @@ function renderRow(row, context) {
 // Offsets remain absolute as the 20,000-row cap retires old messages. Only a
 // changed suffix (or a change of column width) needs a new line index.
 export class History {
+  // Keep original indices for revision-checked double-clicks. The filtered
+  // view borrows the same rows and has its own first visible row per slot.
+  records = []
+  offset = 0
+  terms = []
   rows = []
   height = 0
   columns = 0
   get origin() { return this.rows[0]?.y || 0 }
 
+  setFilter(terms) {
+    if (terms.length === this.terms.length && terms.every((value, i) => value === this.terms[i]))
+      return false
+    this.terms = terms
+    this.rows = []
+    for (const row of this.records) this.include(row)
+    this.layout(this.columns)
+    return true
+  }
+
+  include(row) {
+    if (this.terms.length) {
+      const text = row.words.join(' ').toUpperCase()
+      if (!this.terms.some(term => text.includes(term)))
+        return
+    }
+    row.slot = this.rows.at(-1)?.group === row.group
+      ? null
+      : row.group
+    this.rows.push(row)
+  }
+
   apply({ drop, keep, head, rows }) {
-    if (drop)
-      this.rows.splice(0, drop)
-    this.rows.length = keep
-    if (head && !this.rows[0].slot) {
+    if (drop) {
+      this.records.splice(0, drop)
+      this.offset += drop
+      let count = 0
+      while (this.rows[count]?.position < this.offset) count++
+      this.rows.splice(0, count)
+    }
+    this.records.length = keep
+    while (this.rows.at(-1)?.position >= this.offset + keep) this.rows.pop()
+    if (head && keep)
+      this.records[0].group = head
+    if (drop && this.rows.length && !this.rows[0].slot) {
       const first = this.rows[0]
       this.rows[0] = {
         ...first,
         y: first.y - SLOT,
         height: first.height + SLOT,
-        slot: head,
+        slot: first.group,
       }
+      this.records[first.position - this.offset] = this.rows[0]
     }
-    for (const row of rows) this.rows.push(row)
-    this.layout(this.columns, keep)
+    const from = this.rows.length
+    for (const row of rows) {
+      row.position = this.offset + this.records.length
+      row.group = row.slot || this.records.at(-1)?.group
+      this.records.push(row)
+      this.include(row)
+    }
+    this.layout(this.columns, from)
   }
 
   layout(columns, start = 0) {
@@ -193,7 +270,72 @@ function renderPath(path, zh) {
   return row
 }
 
-function renderSide(side, context) {
+export function databaseLabel(calls, zh) {
+  switch (calls?.state) {
+    case 'ready': return calls.date || (zh ? '就绪' : 'Ready')
+    case 'empty': return zh ? '空文件' : 'Empty'
+    case 'unreadable': return zh ? '无法读取' : 'Unreadable'
+    default: return zh ? '未找到' : 'Missing'
+  }
+}
+
+export function alertDeviceHint(state, zh) {
+  if (state === 'ready')
+    return ''
+  if (state === 'unavailable')
+    return zh ? '提示音设备不可用' : 'Alert output unavailable'
+  return zh ? '请先设置提示音设备' : 'Select an alert output'
+}
+
+function decodeInfo({ zh, own, side: { calls, nn_ready: nn, alert, alert_device: output } }, send) {
+  const info = div('rx-info')
+  info.append(div('rx-section', zh ? '解码信息' : 'Decoder information'))
+  const db = div('rx-resource')
+  db.title = calls?.date
+    ? `ALLCALL7.TXT · ${calls.date}`
+    : 'ALLCALL7.TXT'
+  db.append(span('rx-label', zh ? '呼号库' : 'Callsign DB'), span(calls?.state === 'ready'
+    ? 'rx-ready'
+    : '', databaseLabel(calls, zh)))
+  const model = div('rx-resource')
+  model.append(span('rx-label', zh ? 'NN 模型' : 'NN model'), span(nn ? 'rx-ready' : '', nn
+    ? (zh ? '就绪' : 'Ready')
+    : (zh ? '未就绪' : 'Not ready')))
+  const group = make('fieldset', 'rx-alert')
+  const hint = alertDeviceHint(output, zh)
+  group.append(make('legend', 'rx-section', zh ? '目标台呼叫本台时' : 'When the target calls me'))
+  for (const enabled of [false, true]) {
+    const label = make('label', '')
+    const radio = make('input', '')
+    radio.type = 'radio'
+    radio.name = 'dx-alert'
+    radio.value = String(enabled)
+    radio.checked = Boolean(alert) === enabled
+    radio.disabled = enabled && Boolean(hint)
+    radio.onchange = () => {
+      if (radio.checked)
+        send('edit', { dx_alert: enabled })
+    }
+    label.append(radio, enabled
+      ? (zh ? '提示音' : 'Beep')
+      : (zh ? '关闭' : 'Off'))
+    group.append(label)
+  }
+  if (hint) {
+    const link = make('button', 'rx-label rx-alert-settings', hint)
+    link.type = 'button'
+    link.title = zh ? '打开音频设置' : 'Open audio settings'
+    link.onclick = () => send('alert_settings')
+    group.append(link)
+  }
+  else if (alert && !own) {
+    group.append(div('rx-label', zh ? '请先在设置中填写本台呼号' : 'Set your call in Settings.'))
+  }
+  info.append(db, model, group)
+  return info
+}
+
+function renderSide(side, context, send) {
   const { zh, target, rx, side: { grid, path, last, tracks } } = context
   const title = div('rx-head rx-side-head', zh ? 'DX 信息' : 'DX information')
   const content = div('rx-side-body')
@@ -215,6 +357,8 @@ function renderSide(side, context) {
   const labels = div('rx-track rx-track-labels')
   for (const text of ['Hz', 'T-2', 'T-1', 'T']) labels.append(span('', text))
   positions.append(labels)
+  if (!tracks.length)
+    positions.append(div('rx-tracks-empty', zh ? '暂未解码' : 'No decodes yet'))
   tracks.forEach(({ freq, rounds }, index) => {
     const button = make('button', 'rx-track')
     button.type = 'button'
@@ -230,10 +374,15 @@ function renderSide(side, context) {
     }
     positions.append(button)
   })
-  content.append(identity, positions)
+  content.append(identity, positions, decodeInfo(context, send))
   const top = side.lastElementChild?.scrollTop || 0
+  const tracksTop = side.querySelector('.rx-tracks')?.scrollTop || 0
+  const focused = side.querySelector('input:focus')?.value
   side.replaceChildren(title, content)
   content.scrollTop = top
+  positions.scrollTop = tracksTop
+  if (focused)
+    side.querySelector(`input[value="${focused}"]`)?.focus({ preventScroll: true })
 }
 
 export function mountTable(container, send) {
@@ -264,14 +413,23 @@ export function mountTable(container, send) {
   const side = make('aside', 'rx-side')
   side.hidden = true
   const gauge = span('rx-gauge')
+  const history = new History()
+  let follow = true
+  const holder = span('rx-search')
+  const search = mountFilter(holder, (terms) => {
+    if (history.setFilter(terms)) {
+      follow = true
+      lines.replaceChildren()
+      reflow()
+    }
+  })
+  heading.children[4].append(holder)
   panel.append(header, scroll, latest, gauge, clear)
   root.append(panel, side)
   container.replaceChildren(root)
 
-  const history = new History()
   let revision = 0
   let context = {}
-  let follow = true
   let width = -1
   const action = (name, index) => send('table', { action: name, index, revision })
 
@@ -333,7 +491,7 @@ export function mountTable(container, send) {
   lines.ondblclick = (e) => {
     const el = e.target.closest('.rx-line')?.parentElement
     if (el && (!context.dx || el.row.status === 'formal'))
-      action('choose', history.rows.indexOf(el.row))
+      action('choose', el.row.position - history.offset)
   }
   scroll.oncontextmenu = (e) => {
     e.preventDefault()
@@ -376,10 +534,11 @@ export function mountTable(container, send) {
       if (modeChanged || context.own !== old.own || context.target !== old.target
         || context.compare !== old.compare || context.zh !== old.zh) {
         lines.replaceChildren()
+        search.update(context)
       }
-      if (context.dx && (modeChanged || old.zh !== context.zh || context.target !== old.target
+      if (context.dx && (modeChanged || old.zh !== context.zh || context.target !== old.target || context.own !== old.own
         || context.rx !== old.rx || JSON.stringify(old.side) !== JSON.stringify(context.side))) {
-        renderSide(side, context)
+        renderSide(side, context, send)
       }
       if (delta.patch) {
         const anchor = history.origin + scroll.scrollTop
@@ -393,6 +552,7 @@ export function mountTable(container, send) {
     },
     destroy() {
       observer.disconnect()
+      search.destroy()
       root.remove()
     },
   }

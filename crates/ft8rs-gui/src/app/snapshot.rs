@@ -48,11 +48,19 @@ impl Ft8rsApp {
 
     fn main_snapshot(&self) -> Value {
         let p = &self.preferences;
+        // Restoring a saved DX profile does not go through an edit or a start.
+        // Keep this validation independent of transient audio and UDP errors.
+        let notice = self.error.as_deref().or_else(|| {
+            (self.dx_needs_hiscall() && !self.dx_target_notice_dismissed)
+                .then_some("DX requires a target callsign.")
+        });
         let mut data = json!({
             "status": self.monitor_status(),
+            "active_mode": self.monitor.active_mode.as_str(),
+            "update_available": matches!(self.update_check.latest(), Some((_, updates::Status::Available))),
             "platform": std::env::consts::OS, "fullscreen": self.fullscreen,
             "pending_confirm": self.pending_confirm.is_some(),
-            "error": self.error.as_deref().map(|e| self.locale.text(e)),
+            "error": notice.map(|e| self.locale.text(e)),
             "prefs": {
                 "mycall": p.mycall, "hiscall": p.hiscall, "hisgrid": p.hisgrid,
                 "nfqso": p.nfqso, "mode": p.mode.as_str(), "profile": p.profile.as_str(),
@@ -80,23 +88,39 @@ impl Ft8rsApp {
 
     fn settings_snapshot(&self) -> Value {
         let p = &self.preferences;
+        let (nfa, nfb) = p.frequency_draft.fields(&p.nfa, &p.nfb);
+        let (udp_host, udp_port) = p.output_draft.fields(&p.udp_host, &p.udp_port);
+        let (udp_in_host, udp_in_port) = p.compare_draft.fields(&p.udp_in_host, &p.udp_in_port);
+        let retained = match self.tab {
+            SettingsTab::Frequency if p.frequency_draft.pending() => {
+                Some(format!("{}–{} Hz", p.nfa, p.nfb))
+            }
+            SettingsTab::Output if p.output_draft.pending() => {
+                Some(format!("{}:{}", p.udp_host, p.udp_port))
+            }
+            SettingsTab::Compare if p.compare_draft.pending() => {
+                Some(format!("{}:{}", p.udp_in_host, p.udp_in_port))
+            }
+            _ => None,
+        };
         let latest = self.update_check.latest();
         let mut data = json!({
             "dialog": "settings", "pending_confirm": self.pending_confirm.is_some(),
             "tab": format!("{:?}", self.tab).to_ascii_lowercase(),
             "validation": p.settings_validation_error(self.tab).map(|e| self.locale.text(&e).to_owned()),
+            "retained": retained,
             "prefs": {
                 "mycall": p.mycall, "mygrid": p.mygrid, "language": p.language.as_str(),
                 "theme": p.theme.as_str(), "auto_start_monitor": p.auto_start_monitor,
                 "mode": p.mode.as_str(), "profile": p.profile.as_str(),
                 "dx_needs_call": p.live_dx_needs_call(self.is_monitoring()),
-                "nfa": p.nfa, "nfb": p.nfb, "swl": p.swl,
+                "nfa": nfa, "nfb": nfb, "swl": p.swl,
                 "hybrid_experiment": p.hybrid_experiment, "hybrid_nn": p.hybrid_nn,
                 "hybrid_callsign_filter": p.hybrid_callsign_filter,
                 "selected_device": p.selected_device.as_deref().unwrap_or(""),
                 "input_channel": p.input_channel.as_str(),
-                "udp_on": p.udp_on, "udp_host": p.udp_host, "udp_port": p.udp_port,
-                "udp_in_on": p.udp_in_on, "udp_in_host": p.udp_in_host, "udp_in_port": p.udp_in_port,
+                "udp_on": p.udp_on, "udp_host": udp_host, "udp_port": udp_port,
+                "udp_in_on": p.udp_in_on, "udp_in_host": udp_in_host, "udp_in_port": udp_in_port,
                 "udp_in_tol": p.udp_in_tol, "hide_hash": p.hide_hash,
                 "hide_contest": p.display_filters.hide_contest,
                 "hide_telemetry": p.display_filters.hide_telemetry,
@@ -117,6 +141,28 @@ impl Ft8rsApp {
             }
             SettingsTab::Audio => {
                 data["status"] = json!(self.monitor_status());
+                let output = p.alert_device.as_ref();
+                data["alert_testing"] = json!(self.alert_outputs.testing());
+                data["alert_test_failed"] =
+                    json!(output.is_some_and(|d| self.alert_outputs.test_failed(d)));
+                data["prefs"]["alert_device"] =
+                    json!(output.map(|d| format!("id:{}", d.id)).unwrap_or_default());
+                data["prefs"]["alert_device_name"] =
+                    json!(output.map(|d| d.name.as_str()).unwrap_or_default());
+                data["alert_devices"] = Value::Array(
+                    self.alert_outputs
+                        .devices
+                        .iter()
+                        .enumerate()
+                        .map(|(index, d)| {
+                            let host =
+                                d.id.split_once(':')
+                                    .map(|(host, _)| host)
+                                    .unwrap_or_default();
+                            json!({"id":d.id, "name":d.name, "host":host, "index":index})
+                        })
+                        .collect(),
+                );
                 data["devices"] = Value::Array(
                     self.devices
                         .iter()

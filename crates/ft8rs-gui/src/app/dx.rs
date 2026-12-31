@@ -6,6 +6,10 @@ use ft8rs::stream::profile::{DxSignal, DxStatus, DxUpdate};
 use ft8rs::stream::session::{DecodeProfile, StreamDecodeConfig};
 use ft8rs::SlotTimestamp;
 
+mod alert;
+pub(super) use alert::{alert_devices, is_alert_endpoint, play_alert};
+mod database;
+pub(super) use database::CallDatabase;
 mod path;
 pub(super) use path::GridPath;
 #[cfg(test)]
@@ -81,6 +85,7 @@ pub(super) struct DxLog {
     minimum_slot: i64,
     round: Option<i64>,
     last_decode: Option<i64>,
+    last_call_slot: Option<i64>,
     rows: VecDeque<Row>,
     // Each revision of the current slot starts from the same prior tracks.
     // This prevents a superseded weak candidate from leaving a ghost carrier.
@@ -114,26 +119,35 @@ impl DxLog {
         }
     }
 
+    /// Returns true once per slot for a direct formal call to this operator.
     pub(super) fn accept(
         &mut self,
         timestamp: &SlotTimestamp,
         update: DxUpdate,
         band_at_ms: impl FnOnce(u64) -> Option<&'static str>,
-    ) {
+    ) -> bool {
         // Live capture stamps are absolute, including across UTC midnight.
         let Some(seconds) = timestamp.unix_seconds_utc() else {
-            return;
+            return false;
         };
         let slot = seconds.div_euclid(15);
         if slot < self.minimum_slot
             || !update.target.eq_ignore_ascii_case(&self.target)
             || !update.mycall.eq_ignore_ascii_case(&self.operator)
         {
-            return;
+            return false;
         }
         self.minimum_slot = slot;
         if self.manual_grid.is_none() && slot >= self.grid_from_slot {
             self.grid = update.grid;
+        }
+        let called = self.last_call_slot != Some(slot)
+            && update
+                .signal
+                .as_ref()
+                .is_some_and(|s| alert::direct_call(s, &self.target, &self.operator));
+        if called {
+            self.last_call_slot = Some(slot);
         }
         let row = update.signal.map(|signal| {
             // Preserve the first displayed band even when a weak row is revised.
@@ -144,6 +158,7 @@ impl DxLog {
             Row::from_signal(slot, band, signal)
         });
         self.observe(slot, update.tx_parity, row);
+        called
     }
 
     fn observe(&mut self, slot: i64, parity: Option<u8>, row: Option<Row>) {

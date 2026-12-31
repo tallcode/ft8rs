@@ -17,6 +17,8 @@
   --focus: var(--accent);
   --success: #087555;
   --warning: #996100;
+  --caution-icon: #f7c32f;
+  --caution-mark: #342608;
   --error: #aa2e20;
   --error-bg: #fff1eb;
   --backdrop: rgb(19 33 47 / 28%);
@@ -29,6 +31,7 @@
   --picker-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16'%3E%3Cpath d='m2.7 6 3.3-3.4L9.3 6m-6.6 4 3.3 3.4 3.3-3.4' fill='none' stroke='currentColor' stroke-width='1.65' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E");
 
   /* Window controls */
+  --update-dot: #dc2626;
   --caption-fg: var(--primary);
   --caption-inactive: var(--muted);
   --caption-hover: rgb(0 0 0 / 8%);
@@ -86,6 +89,7 @@
   --shadow: 0 12px 44px rgb(0 0 0 / 45%);
   --picker-shadow: 0 1px 2px rgb(0 0 0 / 20%);
   --caption-hover: rgb(255 255 255 / 10%);
+  --update-dot: #ff6060;
   --caption-pressed: rgb(255 255 255 / 17%);
   --receiver-aligning: #f0b65c;
   --receiver-live: #54d294;

@@ -60,11 +60,35 @@ button:is(.brand,.gear):is(:hover,:focus-visible) { color:var(--accent); backgro
 }
 .gear { border:none; background:none; padding:6px; color:var(--sub); }
 .gear svg { width:19px; height:19px; }
+.gear .update-dot {
+  position:absolute; top:2px; right:2px; width:7px; height:7px; border-radius:50%;
+  background:var(--update-dot); pointer-events:none;
+}
 .station-id { margin-left:auto; font:600 13px var(--mono); color:var(--body); overflow:hidden; text-overflow:ellipsis; }
-.status { font-size:12px; margin-left:auto; gap:6px; }
+.status-area {
+  display:flex; justify-content:flex-end; flex:1; min-width:0; max-width:120px;
+  margin-left:auto; overflow:hidden; container-type:inline-size;
+}
+.status { font-size:12px; gap:6px; }
 .status::before { content:""; width:6px; height:6px; background:var(--receiver-idle); border-radius:50%; }
 .status.monitoring::before { background:var(--receiver-live); }
 .status.aligning::before { background:var(--receiver-aligning); }
+.slot-progress {
+  display:none; width:100%; height:24px; border:1px solid var(--line); border-radius:5px;
+  place-items:center; color:var(--primary); font:500 12px var(--mono);
+  background:linear-gradient(to right, color-mix(in srgb, var(--receiver-live) 34%, var(--page)) var(--rx-progress), var(--slot) var(--rx-progress));
+}
+/* Use the space left by the localized fields, including in compact windows. */
+@container (min-width:108px) {
+  .slot-progress { display:grid; }
+  .slot-progress + .status { display:none; }
+}
+@container (max-width:84px) {
+  .status:lang(en) { display:none; }
+}
+@container (max-width:51px) {
+  .status { display:none; }
+}
 .rx-input { gap:7px; }
 .rx-input input { height:30px; color:var(--body); font:14px var(--mono); }
 .rx-input input[name=hiscall] { width:121px; }
@@ -89,7 +113,6 @@ button.monitor:hover:not(:disabled) { filter:brightness(1.12); }
  .rx-input input[name=hiscall] {width:99px;}
  .rx-input input[name=nfqso] {width:60px;}
  .rx-input input[name=hisgrid] {width:54px;}
- .status {width:0;overflow:hidden;}
 }
 @media(max-width:560px) {
   .brand span { display:none; }

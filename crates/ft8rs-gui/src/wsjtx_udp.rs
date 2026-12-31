@@ -232,7 +232,7 @@ fn listen(
             active.take();
             let result = match command.endpoint {
                 Some(endpoint) => bind(&endpoint).map(|socket| {
-                    active = Some((socket, command.rows, command.dial));
+                    active = Some((socket, endpoint.port, command.rows, command.dial));
                 }),
                 None => Ok(()),
             };
@@ -248,11 +248,14 @@ fn listen(
             wake();
             continue;
         }
-        let (socket, rows, dial) = active.as_ref().expect("active socket was checked above");
+        let (socket, port, rows, dial) = active.as_ref().expect("active socket was checked above");
         match socket.recv_from(&mut buf) {
             Ok((n, peer)) => {
                 let received = Instant::now();
                 if let Some(decode) = parse_decode(&buf[..n]) {
+                    if ft8rs_engine::report::is_own_report(peer, *port) {
+                        continue;
+                    }
                     if let Some(recorder) = &recorder {
                         recorder.udp(peer, &decode);
                     }
@@ -759,6 +762,50 @@ mod tests {
         assert!(parse_decode(&packet).is_none());
         packet.truncate(flags);
         assert!(parse_decode(&packet).is_none());
+    }
+
+    #[test]
+    fn ignores_own_reports_but_accepts_another_sender_with_the_same_client_id() {
+        use ft8rs_engine::report::{UdpConfig, UdpOutput};
+
+        for host in ["127.0.0.1", "0.0.0.0"] {
+            let (wake, woken) = mpsc::channel();
+            let mut udp = UdpIn::spawn(move || {
+                let _ = wake.send(());
+            })
+            .unwrap();
+            let port = free_port();
+            udp.configure(Some((host, port))).unwrap();
+            await_status(&udp).unwrap();
+            woken.recv_timeout(Duration::from_secs(2)).unwrap();
+
+            let sink = UdpOutput::new(UdpConfig {
+                host: "127.0.0.1".into(),
+                port,
+            })
+            .unwrap();
+            let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+            let row = ft8rs::stream::StreamDecodedMessage {
+                freq: 1000.,
+                dt: 0.2,
+                snr: -8.,
+                msg: "CQ K1ABC FN42".into(),
+                sync: 1.,
+                itone: [0; 79],
+            };
+            sink.on_decode(ft8rs::SlotTimestamp::parse("000000").unwrap(), &row)
+                .unwrap();
+            drop(sink); // queued reports must also be excluded after stopping
+
+            let mut packet = decode_packet(true, 0, -8, 0.2, 1000, "CQ W9XYZ EN50");
+            let mut id = Vec::new();
+            put_string(&mut id, "ft8rs");
+            packet.splice(12..12 + 4 + "WSJT-X".len(), id);
+            other.send_to(&packet, ("127.0.0.1", port)).unwrap();
+            woken.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(udp.try_recv().unwrap().message, "CQ W9XYZ EN50");
+            assert!(udp.try_recv().is_none());
+        }
     }
 
     #[test]

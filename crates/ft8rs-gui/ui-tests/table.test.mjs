@@ -1,6 +1,39 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { breaks, History, pathLabels, role } from '../ui/table.js'
+import { filterSummary, filterTerms } from '../ui/call-filter.js'
+import { alertDeviceHint, breaks, databaseLabel, History, pathLabels, role, rowOrigin } from '../ui/table.js'
+
+test('DX only enables the beep for a confirmed available output', () => {
+  assert.equal(alertDeviceHint('unselected', true), '请先设置提示音设备')
+  assert.equal(alertDeviceHint('unavailable', true), '提示音设备不可用')
+  assert.match(alertDeviceHint('unavailable', false), /unavailable/)
+  assert.match(alertDeviceHint(undefined, false), /Select/)
+  assert.equal(alertDeviceHint('ready', true), '')
+})
+
+test('DX shows the database date only when the header supplies it', () => {
+  assert.equal(databaseLabel({ state: 'ready', date: '2025-12-17' }, true), '2025-12-17')
+  assert.equal(databaseLabel({ state: 'ready', date: null }, true), '就绪')
+  assert.equal(databaseLabel({ state: 'unreadable' }, false), 'Unreadable')
+  assert.equal(databaseLabel({ state: 'missing' }, true), '未找到')
+  assert.equal(databaseLabel({ state: 'empty' }, false), 'Empty')
+})
+
+test('disabling comparison preserves external and paired history without hiding methods', () => {
+  const off = { compare: false, zh: true }
+  const on = { compare: true, zh: false }
+  const external = { source: 'external', tag: '' }
+  const both = { source: 'both', tag: '' }
+  assert.equal(rowOrigin(external, off).cls, rowOrigin(external, on).cls)
+  assert.equal(rowOrigin(external, off).tag, 'UDP')
+  assert.equal(rowOrigin(external, on).tag, '')
+  assert.equal(rowOrigin(both, off).tag, '+UDP')
+  assert.equal(rowOrigin({ ...both, tag: 'exp' }, off).tag, 'exp')
+  assert.match(rowOrigin(both, off).label, /本地和外部/)
+  assert.match(rowOrigin(both, on).label, /Local and external/)
+  assert.equal(rowOrigin({ source: 'local' }, off).cls, '')
+  assert.equal(rowOrigin({ status: 'trace' }, off).cls, ' rx-hint')
+})
 
 function sample(slot = null) {
   return {
@@ -177,4 +210,110 @@ test('viewport remains bounded and retains a partial slot divider at 20k message
   const height = h.height
   h.layout(40)
   assert.equal(h.height, height)
+})
+
+test('filter options combine, deduplicate and summarize the applied callsigns', () => {
+  const selection = {
+    own: true,
+    target: true,
+    custom: true,
+    query: 'bg5atv, K1ABC，dl1abc/p  ja1xyz、K1ABC',
+  }
+  const terms = filterTerms(selection, { own: 'BG5ATV', target: '3B8FF' })
+  assert.deepEqual(terms, [
+    'BG5ATV',
+    '3B8FF',
+    'K1ABC',
+    'DL1ABC/P',
+    'JA1XYZ',
+  ])
+  assert.equal(filterSummary(terms, true), 'BG5ATV 等 5 个呼号')
+  assert.equal(filterSummary(['BG5ATV'], false), 'BG5ATV')
+  assert.deepEqual(filterTerms({ own: true, target: true }, { target: '3B8FF' }), ['3B8FF'])
+  assert.deepEqual(filterTerms({ custom: false, query: 'BG5ATV' }, {}), [])
+})
+
+test('match any substring of message text regardless of callsign role or parser metadata', () => {
+  const h = new History()
+  h.layout(35)
+  const rows = [
+    {
+      slot: 'A',
+      words: ['K1ABC', '3B8FF', '-07'],
+    },
+    {
+      words: ['3B8FF', 'K8VAR', 'RR73'],
+    },
+    sample('B'),
+    {
+      words: ['CQ', 'bg5atv/p', 'PM95'],
+      calls: [],
+      tag: 'NN',
+    },
+  ]
+  h.apply({ drop: 0, keep: 0, rows })
+  h.setFilter(['3B8FF'])
+  assert.deepEqual(h.rows, rows.slice(0, 2))
+  h.setFilter(['K8VAR', 'BG5ATV'])
+  assert.deepEqual(h.rows.map(r => r.slot), ['A', 'B', null])
+  assert.deepEqual(h.rows.map(r => r.position - h.offset), [1, 2, 3])
+  h.setFilter(['DL1ABC'])
+  assert.deepEqual(h.rows, [rows[2]])
+  h.setFilter(['NN'])
+  assert.equal(h.rows.length, 0)
+  h.setFilter([])
+  assert.deepEqual(h.rows.map(r => r.slot), ['A', null, 'B', null])
+})
+
+test('active call filter survives late revisions, partial slot eviction and clear', () => {
+  const h = new History()
+  h.layout(35)
+  h.setFilter(['K8VAR'])
+  const miss = {
+    words: ['CQ', 'W1XYZ', 'FN42'],
+    calls: [1],
+    sender: 1,
+    slot: 'A',
+  }
+  h.apply({
+    drop: 0,
+    keep: 0,
+    rows: [
+      miss,
+      sample(),
+      sample(),
+      sample('B'),
+    ],
+  })
+  assert.deepEqual(h.rows.map(r => r.slot), ['A', null, 'B'])
+  const y = h.rows[2].y
+  h.apply({
+    drop: 2,
+    keep: 2,
+    head: 'A',
+    rows: [],
+  })
+  assert.equal(h.rows[1].y, y)
+  assert.deepEqual(h.rows.map(r => r.slot), ['A', 'B'])
+  assert.deepEqual(h.rows.map(r => r.position - h.offset), [0, 1])
+  h.apply({
+    drop: 0,
+    keep: 1,
+    rows: [
+      { ...miss, slot: 'B' },
+    ],
+  })
+  assert.deepEqual(h.rows.map(r => r.slot), ['A'])
+  h.apply({
+    drop: 0,
+    keep: 1,
+    rows: [
+      sample('B'),
+    ],
+  })
+  assert.deepEqual(h.rows.map(r => r.slot), ['A', 'B'])
+  h.apply({ drop: 0, keep: 0, rows: [] })
+  h.setFilter([])
+  assert.equal(h.height, 0)
+  assert.equal(h.records.length, 0)
 })

@@ -21,6 +21,19 @@ wrapping and [styles](../../../ui/table.css) for both views.
 - [Preferences](../preferences.rs) select a verified local v5 model for DX using
   the existing discovery code. No download starts automatically. The Hybrid
   preference remains independent.
+- [Database inspection](database.rs) reads the first available JTDX callsign
+  file in lookup order. Report only a date from its header. This check cannot
+  establish which version a running worker has cached.
+- [Call alerts](alert.rs) use only accepted local DX events with an explicit
+  target sender and operator recipient. Reject weak, trace, identity-conflict
+  and hashed-sender events. Suppress repeated alerts within the same UTC slot.
+  The optional sound runs independently of rendering. [Output discovery](alert/outputs.rs)
+  resolves the explicitly selected backend and device ID again before playback.
+  A missing, ambiguous or unavailable endpoint stays silent. Never fall back to
+  a default output, device name or list position. [The settings device list](../alert_outputs.rs)
+  refreshes off the presentation thread. A manual test checks the displayed ID
+  against the saved selection and the current list, then uses the same playback
+  path as a real alert. It does not change alert preferences or slot history.
 - The menus and settings use `mode.supports(profile)` in both directions.
   Reject stale FT4 selections while in DX and stale DX selections in FT4.
   Only loading an incompatible saved pair falls back to FT4 Hybrid.
@@ -61,7 +74,8 @@ Each incremental patch drops evicted messages, keeps the unchanged prefix
 and replaces the affected slots. A label on the new first row restores the
 divider after a partial slot eviction. A metadata-only update can advance the
 history without resending a message. The controller sends a full snapshot on
-connection or when switching logs. Input actions include the snapshot revision
+connection or when switching logs. The callsign search filters that snapshot
+locally and preserves its row indices. Input actions include the snapshot revision
 and Rust looks up the selected row in its own visible log.
 
 DX supplies a single icon under **Confidence** for each message. The same
@@ -75,10 +89,11 @@ clear the display.
 
 The history uses filled, half-filled, hollow and dashed circles for formal,
 weak, trace and absent rounds. At 726 logical pixels or less the log uses compact
-columns. At 650 or less the DX panel moves below the log. Target information
-uses 40% of the panel's content width, clamped to 200–240 logical pixels, and
-the history fills the remaining space. Both areas scroll independently. The log virtualizes
-wrapped lines. The unlabelled method column sits between **Message** and **Conf.** (Confidence).
+columns. At 650 or less the DX panel moves below the log, with target details,
+frequency history and decoder settings in three columns. In both layouts the
+history scrolls independently under a sticky header. An empty history shows a
+single non-interactive **No decodes yet** row. The log virtualizes wrapped lines.
+The unlabelled method column sits between **Message** and **Conf.** (Confidence).
 Method labels do not participate in message wrapping or selection.
 
 The [model tests](tests.rs) cover the three-round history, upgrades, silence,

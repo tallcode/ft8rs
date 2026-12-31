@@ -12,6 +12,7 @@ path = "src/main.rs"
 doc = false
 
 [dependencies]
+cpal = "0.18.2"
 geographiclib-rs = { version = "0.2.7", default-features = false }
 log = "0.4.35"
 hound = "3.5.1"

@@ -103,6 +103,7 @@ test('toolbar and settings use the same labelled combobox for every dropdown', (
     'language',
     'selected_device',
     'input_channel',
+    'alert_device',
     'profile',
   ])
   assert.deepEqual(sent, [])
@@ -222,6 +223,116 @@ test('the audio picker distinguishes duplicate labels by stable id and keeps una
   assert.equal(audioLevel(null, false)[0], '')
 })
 
+test('Audio keeps the input meter with the receiver and requires an explicit beep output', () => {
+  const outputs = ['a', 'b'].map((id, index) => ({ id, name: 'USB', host: 'Test', index }))
+  for (const zh of [true, false]) {
+    const page = renderPage('audio', {
+      selected_device: '',
+      input_channel: 'mono',
+      alert_device: '',
+    }, { zh, alert_devices: outputs })
+    assert.match(page.text, zh
+      ? /FT8 \/ FT4 接收 输入设备 系统默认 声道 单声道 输入电平 .*提示音播放 输出设备 未选择/
+      : /FT8 \/ FT4 reception Input device Default Channel Mono Input level .*Beep playback Output device Not selected/)
+    const warning = nodes(page.find({ class: 'dlg-audio-warning' }).children)
+    assert.ok(warning.some(el => el.type === 'svg'))
+    const message = warning.filter(el => typeof el === 'string').join(' ')
+    assert.match(message, zh ? /您的计算机需配备两个声卡/ : /two separate sound cards/i)
+    assert.match(message, zh ? /确认所选输出设备不是无线电设备的声卡/ : /haven’t selected the radio’s sound card/i)
+    assert.match(message, zh ? /请手动选择扬声器或耳机。未选择或设备不可用时，不播放提示音。/ : /select speakers or headphones manually.*alerts stay silent/i)
+    assert.equal(warning.filter(el => el.props?.class === 'dlg-detail').length, 2)
+    assert.equal(page.find({ class: 'dlg-test-alert' }).disabled, true)
+    const receiver = page.find({ 'aria-labelledby': 'dlg-reception' })
+    assert.ok(nodes(receiver.children).some(el => el.type === 'meter'))
+    const picker = page.picker('alert_device')
+    assert.deepEqual(picker.choices.map(item => item.label), [
+      zh ? '未选择' : 'Not selected',
+      'USB (Test, #0)',
+      'USB (Test, #1)',
+    ])
+    const menu = menuFor(picker, page.sent)
+    menu.click()
+    assert.equal(menu.option('')['aria-selected'], true)
+    menu.option('id:b').onClick()
+    assert.deepEqual(page.sent, [
+      ['refresh_alert_devices'],
+      [
+        'edit',
+        { alert_device: 'id:b' },
+      ],
+    ])
+  }
+})
+
+test('an offline beep output stays visible and can be cleared even with a same-name replacement', () => {
+  for (const zh of [true, false]) {
+    const page = renderPage('audio', {
+      alert_device: 'id:offline',
+      alert_device_name: 'Headphones',
+    }, {
+      zh,
+      alert_devices: [
+        {
+          id: 'other',
+          name: 'Headphones',
+          host: 'Test',
+          index: 1,
+        },
+      ],
+    })
+    assert.match(page.text, zh ? /不可用 · Headphones/ : /Unavailable · Headphones/)
+    assert.equal(page.find({ class: 'dlg-test-alert' }).disabled, true)
+    const menu = menuFor(page.picker('alert_device'), page.sent)
+    menu.key('Enter')
+    assert.equal(menu.option('id:offline')['aria-disabled'], true)
+    assert.equal(menu.option('id:offline')['aria-selected'], true)
+    assert.equal(menu.option('id:other')['aria-selected'], false)
+    menu.key('Home')
+    menu.key('Enter')
+    assert.deepEqual(page.sent, [
+      ['refresh_alert_devices'],
+      [
+        'edit',
+        { alert_device: '' },
+      ],
+    ])
+  }
+})
+
+test('the beep test sends only the selected output ID and waits for the current test or confirmation', () => {
+  const outputs = ['a', 'b'].map((id, index) => ({ id, name: 'USB', host: 'Test', index }))
+  for (const zh of [true, false]) {
+    const audio = changes => renderPage('audio', { alert_device: 'id:b' }, {
+      zh,
+      alert_devices: outputs,
+      alert_testing: false,
+      pending_confirm: false,
+      ...changes,
+    })
+    const page = audio()
+    const button = page.find({ class: 'dlg-test-alert' })
+    assert.equal(button.disabled, false)
+    assert.deepEqual(page.sent, [])
+    button.onClick()
+    assert.deepEqual(page.sent, [
+      ['test_alert', 'id:b'],
+    ])
+    for (const state of [
+      { alert_testing: true },
+      { pending_confirm: true },
+    ]) {
+      const blocked = audio(state)
+      const testButton = blocked.find({ class: 'dlg-test-alert' })
+      assert.equal(testButton.disabled, true)
+      testButton.onClick()
+      assert.deepEqual(blocked.sent, [])
+    }
+    const failure = zh ? /测试音播放失败/ : /Could not play the test sound/
+    assert.match(audio({ alert_test_failed: true }).text, failure)
+    assert.doesNotMatch(audio({ alert_test_failed: true, alert_devices: [] }).text, failure)
+  }
+})
+
 test('the input meter follows the main window and clears late capture events after stop', () => {
   for (const zh of [false, true]) {
     const audio = (status, input_peak) => renderPage('audio', {}, {
@@ -238,7 +349,7 @@ test('the input meter follows the main window and clears late capture events aft
       const meter = page.find(label)
       assert.equal(meter.value, -90)
       assert.equal(meter['aria-valuetext'], status === 'idle'
-        ? (zh ? '未监听' : 'Not monitoring')
+        ? (zh ? '监听时显示' : 'Shown while monitoring')
         : (zh ? '已停止' : 'Stopped'))
       assert.doesNotMatch(page.text, /start monitoring|开始监听|monitoring continues|监听继续|dBFS/i)
     }
@@ -292,6 +403,26 @@ test('General separates display and startup settings above clock calibration in 
   }
 })
 
+test('invalid UDP drafts show the retained endpoint and still allow switching off', () => {
+  for (const [tab, name] of [
+    ['output', 'udp_on'],
+    ['compare', 'udp_in_on'],
+  ]) {
+    const draft = { validation: 'Invalid port', retained: '127.0.0.1:2238' }
+    const active = renderPage(tab, { [name]: true }, draft)
+    assert.match(active.text, /Not applied.*127\.0\.0\.1:2238/)
+    assert.equal(active.find({ name }).disabled, false)
+    const idle = renderPage(tab, { [name]: false }, { ...draft, zh: true })
+    assert.match(idle.text, /未应用.*127\.0\.0\.1:2238/)
+    idle.find({ class: 'dlg-link' }).onClick()
+    assert.deepEqual(idle.sent, [
+      ['discard_draft'],
+    ])
+    assert.equal(idle.find({ name }).disabled, true)
+    assert.equal(renderPage(tab, { [name]: false }).find({ name }).disabled, false)
+  }
+})
+
 test('all eight settings tabs expose the expected preference keys in both languages', () => {
   const fields = {
     general: [
@@ -300,7 +431,7 @@ test('all eight settings tabs expose the expected preference keys in both langua
       'language',
       'auto_start_monitor',
     ],
-    audio: ['selected_device', 'input_channel'],
+    audio: ['selected_device', 'input_channel', 'alert_device'],
     decode: [
       'profile',
       'swl',

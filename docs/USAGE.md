@@ -18,7 +18,7 @@ The interface uses system fonts. Settings has eight pages.
 | Page | Controls and information |
 |---|---|
 | General | My Station (Callsign and Grid), Display (Language and Theme), Startup (Monitor on startup), system time calibration |
-| Audio | Input device, channel, input level and capture discontinuity count |
+| Audio | FT8 / FT4 input device, channel, input level and capture discontinuity count, plus a separate output for DX alerts |
 | Decode | Mode, profile, SWL, Hybrid callsign check, FT4 experimental decoder and FT8 NN recovery |
 | Frequency | Lower and upper audio-frequency bounds |
 | Compare | Listen to UDP, listener address and frequency matching tolerance |
@@ -32,7 +32,19 @@ stop control while aligning or monitoring. The message list shows UTC, SNR, DT,
 audio frequency and message. An unlabelled column shows decoder tags such as
 `a7`, `exp` and `NN` separately from the message. It stays blank for untagged
 rows. New rows appear without waiting for every worker.
-Right-click the list to clear it.
+Right-click the list to clear it. While listening, the bottom bar shows the
+elapsed UTC slot time when space allows. It follows the active mode at the
+capture boundary. The bar measures time within the slot, independent of
+background decoding work.
+
+Click the filter icon beside **Message** or press **Ctrl+F** (**⌘F** on
+macOS). Select any combination of your callsign, the target callsign and
+specific callsigns separated by spaces or commas. **Apply** closes the popup
+and filters both retained and incoming rows. A row matches if its message
+text contains any selected term, regardless of case, sender or recipient.
+For example, `K1ABC` also matches `K1ABC/P`. The header summarizes the active
+filter. **Escape** discards unconfirmed changes. Use **Clear** then **Apply**
+to restore the full list. Filtering leaves reception and DX tracking intact.
 
 The toolbar has separate menus for mode (FT8 or FT4) and decoder profile.
 Open the profile menu here or in **Settings → Decode** to see a short
@@ -49,9 +61,10 @@ to start monitoring with your saved input and decoder settings each time
 ft8.rs opens. Changing this option leaves the current session alone.
 Pressing Stop keeps monitoring off until you press Play or restart ft8.rs.
 
-Opening **Settings** checks [ft8.rs](https://ft8.rs/latest.json) for a stable
-release in the background. A red dot beside **Check for updates** means an
-update is available. Open that page and select **Download** to visit the
+At startup, ft8.rs checks for a stable release in the background using the
+[update manifest](https://ft8.rs/latest.json). A red dot on the **Settings**
+gear and beside **Check for updates** means an update is available.
+Open **Settings → Check for updates** and select **Download** to visit the
 website in your browser. Downloads and installation are manual.
 
 After an automatic or manual check, even an unsuccessful one, opening Settings
@@ -78,7 +91,11 @@ to discard its collected target information. Entering a new target call clears
 the previous target grid.
 
 Settings are retained between runs. Text edits commit when focus leaves the
-field; selections and toggles apply when changed. Running decode changes take
+field. Invalid frequency ranges and UDP addresses stay in the editor as
+drafts. Correct them or restore the previous values. The last valid values
+remain in use and unrelated changes, including turning off UDP, can still
+be submitted. Starting capture with an invalid frequency range or an invalid
+enabled report endpoint opens the affected page. Running decode changes take
 effect at the next observed UTC slot boundary, even if the initial partial slot
 was too short to decode, and can reset AP memory. Device/channel changes reopen
 capture and realign it while retaining the decode session. A failed device switch
@@ -304,6 +321,34 @@ The GUI automatically uses a verified local v5 model if available. It leaves the
 Hybrid NN preference unchanged. For CLI file and monitor commands, pass
 `--hybrid-nn-model PATH` to use a local model.
 
+**Decoder information** shows the local NN model readiness and checks the
+first readable `ALLCALL7.TXT` in the normal JTDX lookup order. The date comes
+from its update header. A usable file without a recognized date shows **Ready**.
+This is a file check. A running receiver may still have an earlier database cached.
+
+Use two separate sound cards for alerts, one for the radio and one for
+speakers or headphones. Open **Settings → Audio → Beep playback**. The output
+starts at **Not selected**. Choose the speakers or headphones and **verify
+that the selected output is separate from the radio's sound card** before
+testing. Click **Test** to play the DX beep once. This leaves monitoring and
+the alert preference unchanged.
+
+Enter your own callsign. In the DX pane, choose **Beep** under
+**When the target calls me**. The link below the disabled option opens the
+audio settings.
+
+If the selected device disconnects or cannot be opened, ft8.rs stays silent.
+It never falls back to the system default or a device with the same name.
+Reconnecting the saved device restores alerts. Choosing **Not selected**
+clears the output and turns alerts off. Changing the alert output leaves
+reception running.
+
+Only a new local formal decode with the target
+as explicit sender and your callsign as recipient qualifies, at most once per
+UTC slot. Known identity conflicts, hashed senders, weak candidates, traces,
+other stations calling the target and external reports do not trigger sound.
+Filtering and scrolling leave notifications active.
+
 The left pane uses the regular decode table with an icon in the rightmost
 **Conf.** (Confidence) column. The frequency history uses the same icons.
 
@@ -322,8 +367,10 @@ in place. In DX, double-clicking a row fills the RX frequency only for a
 formal decode.
 
 The DX pane shows the target, grid, last formal decode time and one row per
-audio frequency. In narrow windows it moves from the right side to below the
-message list. **T-2**, **T-1** and **T** represent the last three target
+audio frequency. In narrow windows it moves below the message list. You can
+scroll through the frequencies while keeping the target and alert controls
+in view. **No decodes yet** appears when no frequencies are being tracked.
+**T-2**, **T-1** and **T** represent the last three target
 transmission opportunities, ordinarily 30 seconds apart. A dashed gray circle
 marks a gap. The frequency disappears after three rounds without a formal or
 weak decode. Traces alone cannot keep it visible.
@@ -465,6 +512,10 @@ GUI **Compare** is a separate incoming unicast listener, enabled by default at
 `127.0.0.1:2237`, with a configurable frequency tolerance (default ±7 Hz).
 Configure WSJT-X to send its UDP reports to that address. **Listen to UDP**
 remembers your choice, including a previously saved disabled setting.
+The GUI excludes reports sent directly back to its own listener by this
+process. Other instances can still be compared even with the same client ID.
+After comparison is turned off, earlier external rows retain their color and
+a UDP label. Paired rows retain a source marker and any local method tags.
 The display merges matching local/external messages
 and colors local-only, WSJT-X-only and shared rows; its legend shows the colors.
 Merged rows keep resolved callsigns from either source instead of replacing

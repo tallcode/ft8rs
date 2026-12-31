@@ -2,7 +2,7 @@
 //! hidden trace positions or inferred station identities into the WebView.
 use super::{DxLog, DxStatus, Row, SlotKey};
 use crate::app::decode_log::{is_grid4, slot_label};
-use crate::app::decode_table::{message, row_patch};
+use crate::app::decode_table::{message, row_patch, selected_rx};
 use serde_json::{json, Value};
 
 fn status(s: DxStatus) -> &'static str {
@@ -94,7 +94,7 @@ impl DxLog {
     }
 
     pub(in crate::app) fn track_frequency(&self, index: usize) -> Option<String> {
-        self.tracks.get(index).map(|t| format!("{:.0}", t.freq))
+        self.tracks.get(index).map(|t| selected_rx(t.freq))
     }
 
     pub(in crate::app) fn selection(
@@ -111,7 +111,7 @@ impl DxLog {
             .next_back()
             .filter(|s| *s != "RR73" && is_grid4(s))
             .map(str::to_owned);
-        Some((self.target.clone(), format!("{:.0}", row.freq), grid))
+        Some((self.target.clone(), selected_rx(row.freq), grid))
     }
 }
 

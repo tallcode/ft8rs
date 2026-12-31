@@ -15,6 +15,7 @@ use crate::debug_info::{self, DebugInfo, Recorder};
 use crate::i18n::{Language, Locale};
 
 mod actions;
+mod alert_outputs;
 mod bridge;
 mod clock_message;
 mod snapshot;
@@ -51,10 +52,18 @@ const EVENT_BUDGET: Duration = Duration::from_millis(2);
 struct MonitorRun {
     id: u64,
     status: EngineStatus,
+    // The selected mode can be ahead of the capture clock until the next boundary.
+    active_mode: ft8rs::DecodeMode,
     submitted_state: Option<EngineState>,
 }
 
 impl MonitorRun {
+    fn mode_applied(&mut self, id: u64, mode: ft8rs::DecodeMode) {
+        if self.id == id && self.submitted_state.is_some() {
+            self.active_mode = mode;
+        }
+    }
+
     /// Returns whether the current run ended and its UI telemetry should be reset.
     fn update_status(&mut self, id: u64, status: EngineStatus) -> bool {
         if id != self.id {
@@ -81,6 +90,7 @@ pub struct Ft8rsApp {
     locale: Locale,
     locale_checked_at: Instant,
     devices: Vec<SoundcardDeviceInfo>,
+    alert_outputs: alert_outputs::AlertOutputs,
     input_peak: Option<f32>, // recent capture peak; None until audio arrives
     capture_xruns: u64,
 
@@ -89,6 +99,7 @@ pub struct Ft8rsApp {
     monitor: MonitorRun,
     decode_log: DecodeLog,
     error: Option<String>,
+    dx_target_notice_dismissed: bool,
     dx: Option<dx::DxLog>,
     pending_confirm: Option<EngineState>,
 
@@ -122,15 +133,18 @@ impl Ft8rsApp {
             locale,
             locale_checked_at: Instant::now(),
             devices: Vec::new(),
+            alert_outputs: Default::default(),
             input_peak: None,
             capture_xruns: 0,
             monitor: MonitorRun {
                 id: 0,
                 status: EngineStatus::Idle,
+                active_mode: ft8rs::DecodeMode::Ft8,
                 submitted_state: None,
             },
             decode_log: DecodeLog::default(),
             error: None,
+            dx_target_notice_dismissed: false,
             dx: None,
             pending_confirm: None,
             dialog: None,
@@ -167,7 +181,7 @@ impl Ft8rsApp {
     }
 
     fn dx_needs_hiscall(&self) -> bool {
-        self.preferences.profile == DecodeProfile::Dx && norm(&self.preferences.hiscall).is_none()
+        self.preferences.profile == DecodeProfile::Dx && self.preferences.hiscall.trim().is_empty()
     }
 
     fn devices_refreshed(&mut self, devices: Vec<SoundcardDeviceInfo>) {
@@ -202,7 +216,6 @@ impl Ft8rsApp {
 
     fn start_monitor(&mut self) {
         if self.dx_needs_hiscall() {
-            self.error = Some("DX requires a target callsign.".to_string());
             return;
         }
         if let Some(tab) = self.preferences.invalid_monitor_settings_page() {
@@ -228,6 +241,7 @@ impl Ft8rsApp {
         }) {
             Ok(()) => {
                 self.monitor.id = id;
+                self.monitor.active_mode = state.config.mode;
                 self.dx = dx::DxLog::for_config(&state.config);
                 self.monitor.submitted_state = Some(state);
                 self.monitor.status = EngineStatus::Aligning;
@@ -248,13 +262,12 @@ impl Ft8rsApp {
                 log.set_manual_grid(norm(&p.hisgrid));
             }
         }
-        if self.preferences.invalid_monitor_settings_page().is_some() {
-            return;
-        }
+        // Only a new monitoring run must resolve pending input errors first.
+        // Live changes use the last valid values for unrelated draft fields.
         if self.dx_needs_hiscall() {
-            self.error = Some("DX requires a target callsign.".to_string());
             return; // would be invalid; leave the running session as-is
         }
+        self.dx_target_notice_dismissed = false;
         // Quick menu switches bypass the settings panel. Recheck saved
         // Hybrid options for the selected mode, even during capture.
         if self.monitor.submitted_state.as_ref().is_some_and(|state| {
@@ -382,8 +395,8 @@ impl Ft8rsApp {
                 EngineEvent::A7Checkpoint { .. }
                 | EngineEvent::JtdxCheckpoint { .. }
                 | EngineEvent::CaptureDiag { .. }
-                | EngineEvent::SlotComplete { .. }
-                | EngineEvent::Reconfigured(_) => {}
+                | EngineEvent::SlotComplete { .. } => {}
+                EngineEvent::Reconfigured { id, mode, .. } => self.monitor.mode_applied(id, mode),
                 EngineEvent::DxContext(_) => {}
                 EngineEvent::DxUpdate { timestamp, update } => {
                     if let Some(log) = self
@@ -391,12 +404,17 @@ impl Ft8rsApp {
                         .as_mut()
                         .filter(|_| self.monitor.submitted_state.is_some())
                     {
-                        log.accept(&timestamp, update, |start_ms| {
+                        let called = log.accept(&timestamp, update, |start_ms| {
                             self.current_band.name_at_ms(
                                 start_ms,
                                 self.clock_boundary.map(|(observed, _)| observed),
                             )
                         });
+                        if called && self.preferences.dx_alert {
+                            if let Some(output) = &self.preferences.alert_device {
+                                let _ = dx::play_alert(&output.id);
+                            }
+                        }
                     }
                 }
                 EngineEvent::Error(err) => {
@@ -562,6 +580,7 @@ mod tests {
         let mut run = MonitorRun {
             id: 2,
             status: EngineStatus::Aligning,
+            active_mode: ft8rs::DecodeMode::Ft8,
             submitted_state: Some(EngineState {
                 device: None,
                 channel: InputChannel::Mono,
@@ -570,6 +589,10 @@ mod tests {
             }),
         };
         assert!(!run.update_status(1, EngineStatus::Idle));
+        run.mode_applied(1, ft8rs::DecodeMode::Ft4);
+        assert_eq!(run.active_mode, ft8rs::DecodeMode::Ft8);
+        run.mode_applied(2, ft8rs::DecodeMode::Ft4);
+        assert_eq!(run.active_mode, ft8rs::DecodeMode::Ft4);
         assert!(!run.update_status(1, EngineStatus::Error("previous input disconnected".into())));
         assert_eq!(run.status, EngineStatus::Aligning);
         assert!(run.submitted_state.is_some());

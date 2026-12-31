@@ -3,7 +3,7 @@ import test from 'node:test'
 import { Picker, pickerView } from '../ui/picker.js'
 import { Toolbar } from '../ui/toolbar.js'
 
-function mount(platform, developer) {
+function mount(platform, developer, options = {}) {
   const sent = []
   const items = []
   function visit(node) {
@@ -19,6 +19,7 @@ function mount(platform, developer) {
     visit(node.props.children)
   }
   visit(Toolbar({
+    ...options,
     platform,
     developer,
     prefs: { mode: 'FT8', profile: 'dx', mycall: 'K8VAR' },
@@ -47,6 +48,22 @@ test('windows has two caption controls and retains About and Settings without a 
   ])
   assert.equal(byClass('developer'), undefined)
   assert.equal(mount('macos').byClass('caption'), undefined)
+})
+
+test('the settings gear shows an update dot without changing its action', () => {
+  for (const zh of [false, true]) {
+    const current = mount('windows', null, { zh, update_available: false })
+    assert.equal(current.byClass('update-dot'), undefined)
+    assert.equal(current.byClass('gear')['aria-label'], zh ? '设置' : 'Settings')
+    const available = mount('windows', null, { zh, update_available: true })
+    assert.ok(available.byClass('update-dot'))
+    const gear = available.byClass('gear')
+    assert.equal(gear['aria-label'], zh ? '设置（有更新）' : 'Settings (update available)')
+    gear.onClick()
+    assert.deepEqual(available.sent, [
+      ['dialog', 'settings'],
+    ])
+  }
 })
 
 test('right-hand controls follow the callsign, with Windows close at the far edge', () => {

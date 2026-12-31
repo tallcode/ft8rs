@@ -1,5 +1,6 @@
 import { connect, send } from './bridge.js'
 import { clean, frequency } from './fields.js'
+import { SlotProgress } from './slot.js'
 import { mountTable } from './table.js'
 import { Toolbar } from './toolbar.js'
 import { html, render, useLayoutEffect, useRef } from './vendor.js'
@@ -83,7 +84,7 @@ function Editor({ name, value, label, zh, required }) {
   `
 }
 
-function Controls({ zh, prefs: p, status }) {
+function Controls({ zh, prefs: p, status, active_mode: activeMode }) {
   const active = status === 'monitoring' || status === 'aligning'
   const needsCall = p.profile === 'dx' && !p.hiscall.trim()
   const tip = active
@@ -109,7 +110,10 @@ function Controls({ zh, prefs: p, status }) {
       required=${active && p.profile === 'dx'}/>
     <${Editor} name="hisgrid" value=${p.hisgrid} label=${zh ? '网格' : 'Grid'} zh=${zh}/>
     <${Editor} name="nfqso" value=${p.nfqso} label=${zh ? '接收频率' : 'RX'} zh=${zh}/>
-    <span class=${`status ${status}`}>${names[status]}</span>
+    <span class="status-area">
+      ${status === 'monitoring' && html`<${SlotProgress} mode=${activeMode} zh=${zh}/>`}
+      <span class=${`status ${status}`}>${names[status]}</span>
+    </span>
     <button class=${`monitor ${status}`} aria-label=${tip} title=${tip} disabled=${(!active && needsCall) || status === 'error'}
       onClick=${() => send('monitor')}>
       <svg viewBox="0 0 24 24" aria-hidden="true">${active

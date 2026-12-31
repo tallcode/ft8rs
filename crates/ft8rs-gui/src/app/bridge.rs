@@ -76,6 +76,7 @@ fn run(
     let mut last_theme = prefs.theme;
     let mut app = Ft8rsApp::new(prefs, recorder);
     let _ = app.engine.send(EngineCommand::RefreshDevices);
+    app.update_check.check_if_due();
     let mut clients = HashMap::<String, Client>::new();
     let mut serial = 0u64;
     let mut last_menu = None;
@@ -122,6 +123,7 @@ fn run(
                         }
                         _ => {}
                     },
+                    "test_alert" if label != "settings" || !clients.contains_key(&label) => {}
                     "frontend_error" => log::error!("WebView {label}: {arg}"),
                     _ => app.action(&kind, &arg),
                 },
@@ -140,6 +142,10 @@ fn run(
                 }
             }
         }
+        let audio_settings = clients.contains_key("settings") && app.tab == SettingsTab::Audio;
+        let dx_output =
+            app.preferences.profile == DecodeProfile::Dx && app.preferences.alert_device.is_some();
+        app.alert_outputs.poll(audio_settings || dx_output);
         let more = app.tick();
         if quit || last_save.elapsed() >= Duration::from_secs(2) {
             let mut data = store.lock().unwrap();

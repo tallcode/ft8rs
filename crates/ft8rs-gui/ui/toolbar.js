@@ -62,8 +62,10 @@ function Developer({ developer, zh, send }) {
   </details>`
 }
 
-export function Toolbar({ prefs: p, zh, developer, platform, send, win }) {
-  const settings = zh ? '设置' : 'Settings'
+export function Toolbar({ prefs: p, zh, developer, platform, update_available: updateAvailable, send, win }) {
+  const settings = updateAvailable
+    ? (zh ? '设置（有更新）' : 'Settings (update available)')
+    : (zh ? '设置' : 'Settings')
   const about = zh ? '关于 ft8.rs' : 'About ft8.rs'
   return html`
     <button class="brand" title=${about} aria-label=${about} onClick=${() => send('dialog', 'about')}>
@@ -80,6 +82,7 @@ export function Toolbar({ prefs: p, zh, developer, platform, send, win }) {
         <path d="M9.6 3.6 10.2 2h3.6l.6 1.6 1.9.8 1.6-.7 2.5 2.5-.7 1.6.8 1.9 1.5.6v3.5l-1.5.6-.8 1.9.7 1.6-2.5 2.5-1.6-.7-1.9.8-.6 1.5h-3.6l-.6-1.5-1.9-.8-1.6.7-2.5-2.5.7-1.6-.8-1.9-1.5-.6v-3.5l1.5-.6.8-1.9-.7-1.6 2.5-2.5 1.6.7z"/>
         <circle cx="12" cy="12" r="3.4"/>
       </svg>
+      ${updateAvailable && html`<span class="update-dot" aria-hidden="true"></span>`}
     </button>
     ${platform === 'windows' && html`<${WindowButtons} win=${win} zh=${zh}/>`}
   `
