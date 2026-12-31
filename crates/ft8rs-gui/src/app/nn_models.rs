@@ -36,7 +36,7 @@ const SCREEN: Artifact = Artifact {
 
 impl Artifact {
     fn valid(self, bytes: &[u8]) -> bool {
-        bytes.len() as u64 == self.len && format!("{:x}", Sha256::digest(bytes)) == self.digest
+        bytes.len() as u64 == self.len && hex::encode(Sha256::digest(bytes)) == self.digest
     }
 
     fn local(self, path: &Path) -> Option<Vec<u8>> {
@@ -255,6 +255,17 @@ impl Download {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artifact_verification_matches_a_pinned_sha256_digest() {
+        let artifact = Artifact {
+            name: "fixture",
+            len: 3,
+            digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        };
+        assert!(artifact.valid(b"abc"));
+        assert!(!artifact.valid(b"abd"));
+    }
 
     #[test]
     fn missing_or_bad_models_do_not_pass_and_failed_download_preserves_files() {

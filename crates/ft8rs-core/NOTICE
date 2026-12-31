@@ -75,6 +75,7 @@ ft8.rs also uses these open-source components under their respective licenses.
     RustFFT          fast Fourier transform engine
     RTen             local ONNX graph loading, tensors and CPU inference
     sha2             local model integrity checks
+    hex              hexadecimal encoding of SHA-256 digests
     libm             error function for FT4 signal subtraction
     geographiclib-rs DX distance and true bearing (MIT)
     Tauri            desktop shell and WebView integration

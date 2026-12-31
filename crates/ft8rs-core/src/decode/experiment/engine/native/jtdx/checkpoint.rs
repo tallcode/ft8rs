@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 const FORMAT: &str = "jtdx.history.v2";
 
 fn digest(data: &str) -> String {
-    format!("{:x}", Sha256::digest(data.as_bytes()))
+    hex::encode(Sha256::digest(data.as_bytes()))
 }
 
 fn config_id(owner: &Owner, program: &Lane) -> String {

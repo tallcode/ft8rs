@@ -57,7 +57,7 @@ pub(crate) fn read_model(path: &Path) -> Result<Vec<u8>, &'static str> {
         .take(V5_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| UNREADABLE)?;
-    if format!("{:x}", Sha256::digest(&bytes)) != V5_SHA256 {
+    if hex::encode(Sha256::digest(&bytes)) != V5_SHA256 {
         return Err(INVALID);
     }
     Ok(bytes)
@@ -74,7 +74,7 @@ pub(crate) fn screener(path: &Path) -> Option<rten::Model> {
         .take(235980)
         .read_to_end(&mut bytes)
         .ok()?;
-    if format!("{:x}", Sha256::digest(&bytes))
+    if hex::encode(Sha256::digest(&bytes))
         != "106dbe9da9b714ea1f4bf5d51cd4dabca86965c36f09e67e4dfdac66616e8e16"
     {
         return None;

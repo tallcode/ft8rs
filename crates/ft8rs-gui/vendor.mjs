@@ -4,11 +4,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 mkdirSync('ui/vendor', { recursive: true })
 for (const [name, entry] of Object.entries({
-  preact: 'preact/dist/preact.module.js',
-  hooks: 'preact/hooks/dist/hooks.module.js',
-  htm: 'htm/dist/htm.module.js',
+  preact: 'preact',
+  hooks: 'preact/hooks',
+  htm: 'htm',
 })) {
-  const source = readFileSync(`node_modules/${entry}`, 'utf8')
+  const source = readFileSync(new URL(import.meta.resolve(entry)), 'utf8')
     .replace(/\/\/# sourceMappingURL=.*$/gm, '')
     .trimEnd()
     .replace('from"preact"', 'from"./preact.js"')

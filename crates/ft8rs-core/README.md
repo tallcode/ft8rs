@@ -35,7 +35,7 @@ For FT4, select `ft8rs::DecodeMode::Ft4` and supply a 7.5-second slot.
 ## Build requirements
 
 The crate uses `serde`, `rustfft`, `hound`, `libm` and `num-bigint`. The optional
-neural receiver uses `rten`, `rten-onnx`, `rten-tensor`, `rayon` and `sha2`. These Rust
+neural receiver uses `rten`, `rten-onnx`, `rten-tensor`, `rayon`, `sha2` and `hex`. These Rust
 dependencies build with the library. Inference requires no external ONNX
 Runtime or Python installation. The crate has no GUI or audio-capture dependency.
 

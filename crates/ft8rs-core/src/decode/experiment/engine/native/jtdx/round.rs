@@ -35,14 +35,14 @@ struct Pending {
 }
 fn digest(input: &[f32]) -> String {
     let bytes: Vec<u8> = input.iter().flat_map(|v| v.to_le_bytes()).collect();
-    format!("{:x}", Sha256::digest(bytes))
+    hex::encode(Sha256::digest(bytes))
 }
 fn seal(state: &str, pcm: &[f32]) -> String {
     let mut h = Sha256::new();
     h.update(b"jtdx.block4.v1");
     h.update(state.as_bytes());
     h.update(digest(pcm));
-    format!("{:x}", h.finalize())
+    hex::encode(h.finalize())
 }
 pub(super) fn save(frame: &Frame<'_>, time: &SlotTimestamp) {
     let lane = frame.program;

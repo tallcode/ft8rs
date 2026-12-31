@@ -49,6 +49,7 @@ num-bigint = "0.5.1"
 rten = "=0.28.0"
 rten-onnx = "=0.28.0"
 rten-tensor = "=0.28.0"
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }
+hex = "0.4.3"
 
 serde_json = { version = "1.0", features = ["float_roundtrip"] }

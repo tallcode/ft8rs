@@ -9,10 +9,9 @@ use sha2::{Digest, Sha256};
 const FORMAT: &str = "b25.ft8.boundary.v1";
 
 fn digest(value: &Value) -> String {
-    format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(value).expect("JSON value"))
-    )
+    hex::encode(Sha256::digest(
+        serde_json::to_vec(value).expect("JSON value"),
+    ))
 }
 
 fn state_compatibility(mut plan: Value) -> Value {

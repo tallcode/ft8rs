@@ -18,7 +18,8 @@ log = "0.4.35"
 hound = "3.5.1"
 serde_json = "1.0"
 semver = "1"
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }
+hex = "0.4.3"
 tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
@@ -30,16 +31,16 @@ sys-locale = "0.3.2"
 serde = { version = "1", features = ["derive"] }
 ron = "0.12.3"
 dirs = "7"
-tauri = { version = "2.12.7", features = ["custom-protocol"] }
+tauri = { version = "2.13.1", features = ["custom-protocol"] }
 open = "5.4.5"
 ft8rs = { version = "0.2.1", path = "../ft8rs-core" }
 ft8rs-engine = { path = "../ft8rs-engine" }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101.0", features = ["Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_Time", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
-tauri-build = "2.7.6"
+tauri-build = "2.8.1"
 ft8rs-build = { path = "../ft8rs-build" }
 
 # Windows-only: embed the app icon into the .exe so it shows in Explorer / the

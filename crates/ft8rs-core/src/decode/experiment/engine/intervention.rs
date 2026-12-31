@@ -345,12 +345,7 @@ pub(crate) fn plus(
         detail,
         parameter,
         mask,
-        || {
-            format!(
-                "{:x}",
-                Sha256::digest(llr.map(f64::to_le_bytes).as_flattened())
-            )
-        },
+        || hex::encode(Sha256::digest(llr.map(f64::to_le_bytes).as_flattened())),
     )? {
         Backend::Plus(p) => Some(p),
         _ => unreachable!(),
@@ -383,12 +378,7 @@ pub(crate) fn jtdx(
         detail,
         parameter as isize,
         mask,
-        || {
-            format!(
-                "{:x}",
-                Sha256::digest(llr.map(f32::to_le_bytes).as_flattened())
-            )
-        },
+        || hex::encode(Sha256::digest(llr.map(f32::to_le_bytes).as_flattened())),
     )? {
         Backend::Jtdx(j, _) => Some(j),
         _ => unreachable!(),

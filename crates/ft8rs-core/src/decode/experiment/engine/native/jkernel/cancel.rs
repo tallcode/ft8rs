@@ -53,7 +53,7 @@ fn digest(raw: &[f32]) -> String {
         }
         hash.update(&block[..4 * chunk.len()]);
     }
-    format!("{:x}", hash.finalize())
+    hex::encode(hash.finalize())
 }
 
 #[derive(serde::Deserialize)]
@@ -138,7 +138,7 @@ mod tests {
             }));
             subtractft8(&mut raw, &tones, freq, 0.5, true);
             let bytes = raw.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
-            expected.push(format!("{:x}", Sha256::digest(bytes)));
+            expected.push(hex::encode(Sha256::digest(bytes)));
         }
         assert_ne!(expected[0], expected[1]);
         assert_eq!(

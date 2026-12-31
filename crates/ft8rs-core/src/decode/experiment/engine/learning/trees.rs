@@ -31,7 +31,7 @@ enum Node {
 
 impl Model {
     fn load(bytes: &[u8]) -> Result<Self, String> {
-        if bytes.len() != MODEL_BYTES || format!("{:x}", Sha256::digest(bytes)) != SHA256 {
+        if bytes.len() != MODEL_BYTES || hex::encode(Sha256::digest(bytes)) != SHA256 {
             return Err("unexpected XGBoost model size or SHA-256".into());
         }
         Self::parse(&serde_json::from_slice(bytes).map_err(|e| e.to_string())?)

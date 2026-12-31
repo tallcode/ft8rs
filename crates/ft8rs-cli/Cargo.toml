@@ -13,7 +13,7 @@ doc = false
 [dependencies]
 ft8rs = { version = "0.2.1", path = "../ft8rs-core" }
 ft8rs-engine = { path = "../ft8rs-engine" }
-clap = { version = "4.6.7", features = ["derive"] }
+clap = { version = "4.6.10", features = ["derive"] }
 
 [build-dependencies]
 ft8rs-build = { path = "../ft8rs-build" }

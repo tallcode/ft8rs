@@ -137,7 +137,7 @@ impl<I: Wire + 'static, O: Wire + 'static> Port<I, O> {
     }
 }
 fn digest(b: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(b))
+    hex::encode(Sha256::digest(b))
 }
 impl Registry {
     pub(crate) fn add<I: Wire + 'static, O: Wire + 'static>(

@@ -82,7 +82,7 @@ fn input(samples: &[f32], window: usize) -> String {
     for sample in &samples[..window * 3456] {
         h.update(sample.to_le_bytes());
     }
-    format!("{:x}", h.finalize())
+    hex::encode(h.finalize())
 }
 #[cfg(any(test, feature = "receiver-lab"))]
 pub(super) fn save_early(
@@ -126,7 +126,7 @@ fn block(root: &Path, slot: usize, meta: &Value) -> Result<Vec<f64>, String> {
     }
     let samples = capture::file(root, slot, "samples.bin")?;
     let bytes = samples.get(offset..end).ok_or("out of range N47 block")?;
-    if meta["sha256"] != format!("{:x}", Sha256::digest(bytes)) {
+    if meta["sha256"] != hex::encode(Sha256::digest(bytes)) {
         return Err("N47 PCM digest mismatch".into());
     }
     Ok(bytes
